@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 [[ $EUID == 0 ]] || { echo 'Run with sudo on the test VM'; exit 1; }
+[[ $(cat /etc/hosting-panel/phase0-installed) == 0.2.0 ]] || { echo 'FAIL: installed release marker' >&2; exit 1; }
+[[ $(readlink -f /opt/hosting-panel/current) == /opt/hosting-panel/releases/0.2.0 ]] || { echo 'FAIL: installed release path' >&2; exit 1; }
+echo 'Release metadata: 0.2.0 (OK)'
 port=$(cat /etc/hosting-panel/port)
 [[ $port =~ ^[0-9]{4,5}$ ]] || exit 1
 url=https://127.0.0.1:$port

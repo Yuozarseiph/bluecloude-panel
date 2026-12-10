@@ -24,23 +24,31 @@ Architecture: React/TypeScript/Vite/Tailwind/Lucide UI, unprivileged Go HTTPS AP
 - [x] Owner confirmed dashboard opens by entering the address directly. The self-signed development certificate warning is expected; certificate trust for public usage is not finished.
 - [x] GitHub initial push succeeded: `1e1fcbc`, `feat: initialize BlueCloude Panel Go foundation`, branch `main`. Owner's staged listing included the navigation hotfix R2 files. No live remote inspection is claimed here.
 
+- [x] VM cloned the GitHub repository and switched to the Git checkout with the old ZIP source retained. Owner reported clean `main` at `c1dd299` (`Hello World`), tracking `origin/main`, with AGENT.md and PLAN.md present.
+- [x] Root cause of R1/R2 deployment failure confirmed from VM trace and source: sourcing `/etc/os-release` overwrote installer variable `VERSION`, so both the release marker and directory contain `24.04.5 LTS (Noble Numbat)` instead of `0.2.0`. Installed API and agent report `0.2.0`. Cross-site navigation remains HTTP 403 (test exit 1).
+
 ### Open blockers and pending acceptance
 
 - [ ] The R1 hotfix script exited silently. Latest observed VM security test still failed: cross-site top-level UI navigation returned 403 instead of 200 (`TEST EXIT CODE: 1`). R2 source was delivered and appears in the initial Git commit; successful deployment on VM is NOT yet confirmed.
-- [ ] Git Manager v1.0 staging failed because an explicitly excluded path was already ignored. R2 workstation tool changes staging to `git add -A -- .`; the exact error and fix were reproduced in a temporary Git repository. Windows execution and the next push remain unverified.
-- [ ] Commit English README and root engineering/plan documents after reviewing them. Older Persian documentation, including the legacy roadmap, still needs English translation and reconciliation with this plan.
-- [ ] Clone GitHub into a separate directory on the VM; preserve the old ZIP source checkout before switching to the verified Git checkout at `~/hosting-panel`. Confirm commit and clean Git state. Configure read-only deploy access if the repository is private.
-- [ ] Apply R2 using `bash installer/apply-navigation-hotfix.sh` as the regular user; record its exit code. Do not reinstall or disable security checks to bypass failures.
+- [ ] Git Manager v1.0 staging failed because an explicitly excluded path was already ignored. R2 workstation tool changes staging to `git add -A -- .`; the exact error and fix were reproduced in a temporary Git repository. Owner reported the fix worked; the next commit is present on the VM. Full menu execution remains unverified.
+- [ ] Verify remaining English documentation coverage. Root engineering/plan documents were confirmed present in the Git checkout; older Persian documentation, including the legacy roadmap, still needs English translation and reconciliation with this plan.
+- [ ] Apply the release metadata fix via `bash installer/update.sh` as the regular user; record its exit code. This phase-0-only entry point migrates the known legacy directory and marker, then invokes R2. Migration retains the original directory; R2 retains the previous API binary. The two steps have separate rollback boundaries. A general updater and explicit rollback command remain pending. Do not reinstall or disable security checks to bypass failures.
 - [ ] Run `sudo bash tests/test-vm.sh` and record exit code 0; require external top-level UI navigation 200, cross-site iframe and API access 403, along with existing smoke checks. Browser navigation is not the same as a complete E2E run.
 - [ ] Run independent Go/unit/contract/security tests, frontend Vitest and Playwright E2E on the current Git revision. Earlier assistant-reported local Go/race/vet checks are not a substitute for reproducible evidence on this revision.
 - [ ] Verify CI, review and commit generated dependency lockfiles; ensure deterministic build and a successful clean-VM installation from the Git source. Verify supported toolchain versions and dependency security.
 - [ ] Reboot VM; verify SSH, HTTPS, API, agent, socket activation, firewall and smoke tests again. Review security checklist and phase documentation. Create a Phase 0 checkpoint after acceptance.
 
+### Release repair verification (local, not VM acceptance)
+
+- Installer release variable changed to `PANEL_RELEASE_VERSION`; shell syntax checks passed for all changed scripts.
+- Migration fixture checks passed in a temporary filesystem with mocked systemd, curl and runuser: known legacy layout migrates, repeated execution is a no-op, simulated restart failure restores the original marker and symlink, unknown marker / conflicting target / wrong installed binary version are rejected. The certificate and original release are preserved in these fixtures.
+- Real migration, deployment and full smoke checks on the Ubuntu VM remain pending. Migration and R2 have separate rollback boundaries; a successful metadata migration remains applied if the later hotfix fails. No general cross-version upgrade or explicit rollback command is delivered yet.
+
 ### Immediate next step
 
-Review the Git Manager fix and documentation changes locally, commit and push. Then synchronize the VM to GitHub and deploy the navigation hotfix. Do not claim Phase 0 complete until the exit codes and remaining gate checks are verified.
+Extract the release metadata fix into the Windows checkout, review, commit, push and pull on the VM. Run `bash installer/update.sh` and separately `sudo bash tests/test-vm.sh`. Verify marker, current symlink and all navigation checks. Do not claim Phase 0 complete until the exit codes and remaining gate checks are verified.
 
-Suggested documentation commit: `docs: add engineering rules and master roadmap`.
+Suggested commit: `fix: repair phase zero release metadata and update flow`.
 
 ## 3. Roadmap and phase gates
 

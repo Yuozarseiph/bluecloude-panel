@@ -5,7 +5,7 @@ ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 BASE=/opt/hosting-panel
 ETC=/etc/hosting-panel
 PORT=${PANEL_PORT:-8443}
-VERSION=0.2.0
+readonly PANEL_RELEASE_VERSION=0.2.0
 UNITS=(hosting-panel-agent.socket hosting-panel-agent.service hosting-panel-api.service)
 fail(){ printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 [[ $EUID == 0 ]] || fail 'Run with sudo on a clean Ubuntu 24.04 VM.'
@@ -17,7 +17,7 @@ PORT=$((10#$PORT))
 exec 9>/run/lock/hosting-panel-install.lock
 flock -n 9 || fail 'Another installer is running.'
 if [[ -f $ETC/phase0-installed && -L $BASE/current ]]; then
-    [[ $(cat "$ETC/phase0-installed") == "$VERSION" ]] || fail 'Different release installed; upgrade is not implemented.'
+    [[ $(cat "$ETC/phase0-installed") == "$PANEL_RELEASE_VERSION" && $(readlink -f "$BASE/current") == "$BASE/releases/$PANEL_RELEASE_VERSION" ]] || fail 'Existing release needs migration or upgrade; run bash installer/update.sh as your regular user.'
     [[ -z ${PANEL_PORT:-} || $PORT == "$(cat "$ETC/port")" ]] || fail 'Port change not supported.'
     runuser -u hosting-panel-api -- "$BASE/current/bin/panel-cli" status
     exit 0
@@ -63,7 +63,7 @@ for name in hosting-panel-api hosting-panel-build; do
     created_accounts+=("$name")
 done
 created_paths=true
-release=$BASE/releases/$VERSION
+release=$BASE/releases/$PANEL_RELEASE_VERSION
 install -d -m 0755 "$release/bin" "$release/build-manifest" "$ETC"
 stage=$(mktemp -d /var/tmp/hosting-panel.XXXXXXXX)
 chmod 0755 "$stage"
@@ -118,5 +118,5 @@ for attempt in {1..15}; do
     (( attempt < 15 )) || fail 'API/agent smoke check failed.'
     sleep 1
 done
-printf '%s\n' "$VERSION" > "$ETC/phase0-installed"
+printf '%s\n' "$PANEL_RELEASE_VERSION" > "$ETC/phase0-installed"
 printf '\nPhase 0 installed: https://127.0.0.1:%s\nUse SSH local forwarding; no public access or authentication yet.\n' "$PORT"
