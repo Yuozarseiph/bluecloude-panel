@@ -6,6 +6,7 @@ BASE=/opt/hosting-panel
 ETC=/etc/hosting-panel
 PORT=${PANEL_PORT:-8443}
 readonly PANEL_RELEASE_VERSION=0.2.0
+readonly PANEL_NODE_VERSION=v22.24.0
 UNITS=(hosting-panel-agent.socket hosting-panel-agent.service hosting-panel-api.service)
 fail(){ printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 [[ $EUID == 0 ]] || fail 'Run with sudo on a clean Ubuntu 24.04 VM.'
@@ -32,6 +33,7 @@ for d in panel-ui panel-api panel-agent panel-cli contracts; do
     [[ -d $ROOT/$d && -z $(find "$ROOT/$d" -type l -print -quit) ]] || fail "Missing source or symlink: $d"
 done
 [[ ! -e $ROOT/panel-ui/node_modules && ! -e $ROOT/panel-ui/dist && ! -e $ROOT/build ]] || fail 'Use a fresh source archive.'
+[[ -f $ROOT/panel-ui/package-lock.json ]] || fail "Missing panel-ui/package-lock.json; use a checkout with the reviewed lockfile."
 case $(dpkg --print-architecture) in amd64) arch=x64;; arm64) arch=arm64;; *) fail 'Unsupported architecture';; esac
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
@@ -70,11 +72,11 @@ chmod 0755 "$stage"
 install -d -o hosting-panel-build -g hosting-panel-build -m 0750 "$stage/work" "$stage/home"
 cp -a -- "$ROOT/go.mod" "$ROOT/panel-ui" "$ROOT/panel-api" "$ROOT/panel-agent" "$ROOT/panel-cli" "$ROOT/contracts" "$stage/work/"
 chown -R hosting-panel-build:hosting-panel-build "$stage/work"
-node_url=https://nodejs.org/dist/latest-v22.x
+node_url=https://nodejs.org/dist/$PANEL_NODE_VERSION
+node_file=node-$PANEL_NODE_VERSION-linux-$arch.tar.xz
 curl --proto '=https' --tlsv1.2 -fsSL --retry 2 "$node_url/SHASUMS256.txt" -o "$stage/SHASUMS256.txt"
-node_line=$(grep -E "^[a-f0-9]{64}  node-v22\.[0-9]+\.[0-9]+-linux-$arch\.tar\.xz$" "$stage/SHASUMS256.txt") || fail 'No matching Node 22 checksum.'
-[[ $(printf '%s\n' "$node_line" | wc -l) == 1 ]] || fail 'Ambiguous Node checksum.'
-node_file=${node_line##*  }
+node_line=$(awk -v f="$node_file" '$2==f && $1 ~ /^[a-f0-9]+$/ && length($1)==64 {print $1 "  " $2}' "$stage/SHASUMS256.txt")
+[[ -n $node_line && $(printf '%s\n' "$node_line" | wc -l) == 1 ]] || fail 'No unique pinned Node checksum.'
 curl --proto '=https' --tlsv1.2 -fsSL --retry 2 "$node_url/$node_file" -o "$stage/$node_file"
 (cd "$stage" && printf '%s\n' "$node_line" | sha256sum --check --strict)
 install -d -m 0755 "$stage/node"
@@ -88,7 +90,7 @@ install -m 0755 agent-bin "$release/bin/panel-agent"
 cp -a "$ROOT/contracts" "$release/"
 chown -R root:root "$release/contracts"
 chmod -R go-w "$release/contracts"
-(cd panel-ui && if [[ -f package-lock.json ]]; then build npm ci --no-audit --no-fund; else build npm install --no-audit --no-fund; fi && build npm run build)
+(cd panel-ui && build npm ci --no-audit --no-fund && build npm run build)
 [[ -f panel-ui/dist/index.html && -z $(find panel-ui/dist -type l -print -quit) ]] || fail 'Invalid UI build output.'
 build bash -c 'rm -rf panel-api/web/dist; mkdir -p panel-api/web/dist; cp -a panel-ui/dist/. panel-api/web/dist/; go build -trimpath -o api-bin ./panel-api/cmd/panel-api; go build -trimpath -o cli-bin ./panel-cli/cmd/panel-cli'
 # Read the output as the build user rather than following build-controlled paths as root.
@@ -97,6 +99,7 @@ for name in api cli; do
     chmod 0755 "$release/bin/panel-$name"
 done
 build cat panel-ui/package-lock.json > "$release/build-manifest/package-lock.json"
+cmp -s "$ROOT/panel-ui/package-lock.json" "$release/build-manifest/package-lock.json" || fail 'Build lockfile differs from source.'
 # Retire build account and any remaining build processes before activating services.
 pkill -KILL -u hosting-panel-build 2>/dev/null || true
 userdel hosting-panel-build

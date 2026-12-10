@@ -10,7 +10,7 @@ Architecture: React/TypeScript/Vite/Tailwind/Lucide UI, unprivileged Go HTTPS AP
 
 ## 2. Current checkpoint — Phase 0 / v0.2.0 alpha
 
-**Status: OPEN. Do not start Phase 1 implementation before the foundation acceptance gate.**
+**Status: OPEN — final foundation acceptance. Phase 1.1 design preparation may proceed; implementation and deployment remain gated.**
 
 ### Verified from the owner's reported terminal output
 
@@ -36,22 +36,26 @@ Architecture: React/TypeScript/Vite/Tailwind/Lucide UI, unprivileged Go HTTPS AP
 
 ### Open blockers and pending acceptance
 
-- [ ] Independent Go and frontend tests and Playwright E2E on the committed VM checkout. `bash tests/test-foundation.sh` runs them as a regular user using a temporary copy of the committed source and the deployed npm lockfile. Optional `--install-browser-deps` explicitly permits Playwright to install browser OS dependencies. Browser E2E is separate from build and deployment.
-- [ ] Verify CI results for the intended revision, review and commit the installed `build-manifest/package-lock.json`, verify dependency/toolchain security and a successful clean-VM installation from the corrected Git source with the committed lockfile.
+- [x] Independent tests passed on VM at `55bf898847974ea55f1e16c3a082db6d63b9fe45`: Go 1.22.2 race/unit/contract tests and vet; Node v22.24.0/npm 10.9.9; Vitest 3/3; live Chromium E2E 1/1 (dashboard, API, search, theme). `bash tests/test-foundation.sh --install-browser-deps` exited 0. Installed npm lockfile SHA-256: `ee04e46b7011a51199ac69990d86eddd4afce60714745e0dd541b385385c4165`. Owner terminal output is the evidence.
+- [x] Public GitHub Actions listing checked on 2026-12-11: Foundation CI #4 at `55bf898` completed successfully (as did the three earlier runs). This CI used the previous fallback dependency installation logic, so a new CI run is required after locking dependencies.
+- [ ] Export the installed `build-manifest/package-lock.json` to the workstation, compare SHA-256 to the recorded value, review and commit it with this change. New build/install/CI paths require `npm ci`; the installer and CI pin the Node version used on the successful VM test. Do not synthesize a replacement lockfile or declare it reviewed before seeing its contents.
+- [ ] Verify the new CI run, review dependency/toolchain security and verify a clean-VM installation from the corrected Git source with the committed lockfile. Keep the existing working VM intact.
 - [ ] Verify remaining English documentation coverage, including the legacy Persian roadmap. General cross-version update and explicit rollback commands remain pending; the current updater is phase-0-specific.
 - [ ] Confirm reboot evidence, review phase security/documentation checklist, and obtain owner acceptance. Create `BlueCloude-v0.2.0-Foundation` checkpoint without deleting the clean Ubuntu checkpoint.
 
 ### Additional local verification (not VM acceptance)
 
 - Reconstructed the source from the original v0.2.0 archive, navigation R2 archive and release-fix archive. `go test -race ./...` and `go vet ./...` completed successfully in the development container (Go 1.23.2). This is not a live Git checkout or CI run.
-- The acceptance runner is a separate test tool; it does not deploy or change the panel configuration. The browser configuration replaces unrestricted TLS-error suppression with an optional, local-only Chromium SPKI exception for the installed development public key. The live HTTPS certificate is verified independently with curl. Actual Chromium execution on the VM is pending.
+- The acceptance runner is a separate test tool; it does not deploy or change the panel configuration. The browser configuration replaces unrestricted TLS-error suppression with an optional, local-only Chromium SPKI exception for the installed development public key. The live HTTPS certificate is verified independently with curl. Actual Chromium execution on the VM subsequently passed, as recorded above.
 - Historical migration fixture checks passed for the known legacy layout, repeated execution, simulated restart failure, unknown marker, conflicting destination and wrong binary version. Real VM update and smoke checks are now also verified as above.
+
+- Strict build/install/CI patch: Bash syntax and CI YAML parsing passed locally; unprivileged build preflight rejected a missing lockfile and mismatched Node version before producing any build output. The new clean install and locked CI have not run yet; the actual lockfile is not available in the development container.
 
 ### Immediate next step
 
-Commit the acceptance runner, browser configuration and this plan. Pull on the VM, run `bash tests/test-foundation.sh --install-browser-deps` as the regular user after installing any missing Go race-test compiler packages, and record its exit code. Copy the installed npm lockfile back to the workstation for review and commit. Verify remaining clean-install, CI, security and documentation gates before starting Phase 1.1. No panel deployment is required for this test-only change.
+Import the exact deployed lockfile from the working VM and commit it together with the strict build/install/CI changes and this plan. Check the new CI result. Test clean installation on a separate Ubuntu 24.04 VM, then run the independent VM and foundation suites; retain the working VM. Record reboot evidence, review outstanding acceptance items and create the foundation checkpoint. The authentication design proposal is in `docs/adr/0003-authentication-state.md`; it is not implemented. No deployment is needed on the existing VM for the lockfile/CI/documentation change.
 
-Suggested commit: `test: add foundation acceptance runner and record VM verification`.
+Suggested commit: `build: lock foundation dependencies and prepare authentication design`.
 
 ## 3. Roadmap and phase gates
 

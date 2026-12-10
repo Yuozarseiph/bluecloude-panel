@@ -10,7 +10,7 @@ BlueCloude Panel separates the unprivileged HTTPS API from a privileged system a
 
 The foundation provides a dashboard, API health checks and real agent connectivity. Authentication, user management, site provisioning, databases, DNS, email, SSL management and backups are planned features, not available in this release.
 
-The initial Ubuntu installation and core VM smoke checks have passed. The cross-site navigation hotfix still requires deployment verification; browser E2E and post-reboot validation are also pending. See `docs/test-report.md` for the original test report.
+The owner reported a successful release metadata repair, navigation hotfix, VM smoke checks, Go race/vet tests, frontend unit tests and live Chromium E2E. Foundation CI also succeeded at commit `55bf898`. See `PLAN.md` for current acceptance status and `docs/test-report.md` for the historical report. Clean installation with the reviewed lockfile and the final checkpoint still require verification.
 
 **Development use only.** This release has no authentication. Do not expose it to a public network.
 
@@ -31,7 +31,7 @@ cd bluecloude-panel
 sudo bash installer/install.sh
 ```
 
-The installer obtains Go, Node.js 22 and frontend dependencies for the source build. No PHP, Nginx or MariaDB services are installed in Phase 0. A failed installation attempts to clean up panel files and services; APT packages may remain installed.
+The installer obtains Go, the tested Node.js v22.24.0 distribution (with checksum verification), and the locked frontend dependencies for the source build. The tracked `panel-ui/package-lock.json` is required. No PHP, Nginx or MariaDB services are installed in Phase 0. A failed installation attempts to clean up panel files and services; APT packages may remain installed.
 
 The default HTTPS port is 8443. To select a different port on initial installation:
 
@@ -68,7 +68,7 @@ git pull --ff-only origin main
 Pulling source changes does not replace the running binaries. For the Phase 0 navigation hotfix only, run the following as a regular user:
 
 ```bash
-bash installer/apply-navigation-hotfix.sh
+bash installer/update.sh
 ```
 
 A general-purpose release updater and rollback command are planned. Follow the deployment instructions for each release.
@@ -82,7 +82,7 @@ sudo bash tests/test-vm.sh
 sudo -u hosting-panel-api /opt/hosting-panel/current/bin/panel-cli status
 ```
 
-For local development, use Go 1.22+ and Node.js 22.12+ as a non-root user:
+For this foundation build, use Go 1.22+ and Node.js v22.24.0 as a non-root user. This tested toolchain is not a production security certification:
 
 ```bash
 bash installer/build.sh
@@ -94,12 +94,12 @@ For browser E2E tests in an environment with Node.js and access to the installed
 
 ```bash
 cd panel-ui
-npm install
+npm ci
 npx playwright install chromium
 npm run test:e2e
 ```
 
-Set `PANEL_E2E_URL` if the panel uses a different address or port.
+Prefer the independent VM runner, `bash tests/test-foundation.sh`, which verifies TLS and uses the installed development certificate for the local browser test. Set `PANEL_E2E_URL` for the target HTTPS URL and `PANEL_E2E_CERT` for the development public certificate if invoking Playwright directly.
 
 ## Local development
 
