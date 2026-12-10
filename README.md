@@ -1,35 +1,88 @@
-# Hosting Panel Go — Foundation v0.2.0
+# BlueCloude Panel
 
-نسخه آزمایشی فاز صفر. API و Agent هر دو Go هستند؛ UI همان React/Vite/Tailwind/Lucide است و بعد از Build داخل باینری API قرار می‌گیرد. PHP، Laravel، Composer و وب‌سرور مستقل برای خود پنل لازم نیست. فعلاً فقط داشبورد اتصال و Ping واقعی Agent فعال هستند؛ ورود، کاربران و دامنه‌ها در فاز ۱ قرار دارند.
+A lightweight, self-hosted web hosting control panel built with Go and React.
 
-## نصب روی Ubuntu 24.04 LTS تمیز
+**Current version:** 0.2.0 — Phase 0 (Foundation, alpha)
 
-پیش‌نیاز: ۲ vCPU، ۴ گیگ رم، ۴۰ گیگ دیسک، اینترنت، sudo و systemd. فقط محیط آزمایشی. بسته ZIP را در یک پوشه خالی استخراج کنید و از Root پروژه اجرا کنید:
+BlueCloude Panel separates the unprivileged HTTPS API from a privileged system agent using a local Unix socket. The React interface is embedded into the API binary after building. The panel itself does not require PHP, Laravel, Composer, Nginx or Apache at runtime.
+
+## Project status
+
+The foundation provides a dashboard, API health checks and real agent connectivity. Authentication, user management, site provisioning, databases, DNS, email, SSL management and backups are planned features, not available in this release.
+
+The initial Ubuntu installation and core VM smoke checks have passed. The cross-site navigation hotfix still requires deployment verification; browser E2E and post-reboot validation are also pending. See `docs/test-report.md` for the original test report.
+
+**Development use only.** This release has no authentication. Do not expose it to a public network.
+
+## Requirements
+
+- Ubuntu Server 24.04 LTS with systemd and sudo access
+- Recommended test VM: 2 vCPUs, 4 GB RAM and 40 GB storage
+- Internet access for source builds and dependencies
+- A clean VM checkpoint before installation
+
+## Installation
+
+Clone the repository into a clean directory and run the installer from its root:
 
 ```bash
+git clone https://github.com/Yuozarseiph/bluecloude-panel.git
+cd bluecloude-panel
 sudo bash installer/install.sh
 ```
 
-پورت پیش‌فرض 8443 است (`sudo PANEL_PORT=9443 bash installer/install.sh` برای نصب اولیه با پورت دیگر). نصب‌کننده Go و Node 22 و وابستگی‌های UI را برای Build دریافت می‌کند؛ Node موقت است. هیچ PHP، Nginx یا MariaDB در این فاز نصب نمی‌شود. در صورت شکست، فایل‌ها و سرویس‌های پنل تا حد امکان پاک می‌شوند؛ بسته‌های APT باقی می‌مانند. نصب مجدد موفق فقط وضعیت نسخه موجود را چک می‌کند. ارتقا/حذف هنوز پیاده نشده؛ از Checkpoint استفاده کنید.
+The installer obtains Go, Node.js 22 and frontend dependencies for the source build. No PHP, Nginx or MariaDB services are installed in Phase 0. A failed installation attempts to clean up panel files and services; APT packages may remain installed.
 
-## تست جدا از Build
+The default HTTPS port is 8443. To select a different port on initial installation:
 
 ```bash
-sudo bash tests/test-vm.sh
-/opt/hosting-panel/current/bin/panel-cli status
+sudo PANEL_PORT=9443 bash installer/install.sh
 ```
 
-از ویندوز، گزینه 3 یا 4 ابزار Panel-SSH.bat یا دستور `ssh -L 8443:127.0.0.1:8443 yousef@192.168.250.10` را اجرا کنید. در مرورگر `https://localhost:8443` را باز کنید. گواهی self-signed است؛ فقط برای محیط تست با بررسی fingerprint از آن استفاده کنید. در VM:
+The installer is not a general upgrade or uninstall tool. Re-running it against a successful installation checks the existing release. Use a VM checkpoint for recovery.
+
+## Accessing the panel
+
+The HTTPS API binds only to `127.0.0.1`. Open an SSH tunnel from your workstation (replace the username and server address):
+
+```bash
+ssh -L 8443:127.0.0.1:8443 USER@SERVER_IP
+```
+
+Keep the SSH session open and navigate directly to `https://localhost:8443/` in your browser. The development TLS certificate is self-signed. Verify its fingerprint before accepting it:
 
 ```bash
 openssl x509 -in /etc/hosting-panel/tls/cert.pem -noout -fingerprint -sha256
 ```
 
-پورت پنل فقط روی 127.0.0.1 است؛ هیچ قانون UFW تغییر نمی‌کند. پنل فاقد احراز هویت است؛ به شبکه عمومی عرضه نشود.
+The installer does not open UFW ports. Do not expose the unauthenticated API publicly.
 
-## توسعه محلی (کاربر غیر root)
+## Updating from Git
 
-از Root پروژه با Go 1.22+ و Node 22.12+:
+Review and commit changes on the development workstation, then update the server source checkout:
+
+```bash
+git pull --ff-only origin main
+```
+
+Pulling source changes does not replace the running binaries. For the Phase 0 navigation hotfix only, run the following as a regular user:
+
+```bash
+bash installer/apply-navigation-hotfix.sh
+```
+
+A general-purpose release updater and rollback command are planned. Follow the deployment instructions for each release.
+
+## Testing
+
+Tests are separate from builds. On an installed VM:
+
+```bash
+sudo bash tests/test-vm.sh
+sudo -u hosting-panel-api /opt/hosting-panel/current/bin/panel-cli status
+```
+
+For local development, use Go 1.22+ and Node.js 22.12+ as a non-root user:
 
 ```bash
 bash installer/build.sh
@@ -37,7 +90,20 @@ bash tests/test-local.sh
 (cd panel-ui && npm test)
 ```
 
-در ترمینال‌های جداگانه:
+For browser E2E tests in an environment with Node.js and access to the installed panel:
+
+```bash
+cd panel-ui
+npm install
+npx playwright install chromium
+npm run test:e2e
+```
+
+Set `PANEL_E2E_URL` if the panel uses a different address or port.
+
+## Local development
+
+Run the following commands in separate terminals from the repository root:
 
 ```bash
 mkdir -p -m 700 "$HOME/.hosting-panel-dev"
@@ -53,18 +119,39 @@ cd panel-ui
 npm run dev
 ```
 
-UI توسعه: http://127.0.0.1:5173. برای E2E روی VM نصب‌شده و در محیط دارای Node: `cd panel-ui && npm install && npx playwright install chromium && npm run test:e2e`. تست‌ها مستقل از Build هستند. برای کار با پورت متفاوت، PANEL_E2E_URL را تنظیم کنید.
+The development UI is available at `http://127.0.0.1:5173`.
 
-## مسیرهای نصب
+## Repository structure
 
-- `/opt/hosting-panel/current/bin/` — panel-api، panel-agent و panel-cli
-- `/opt/hosting-panel/releases/0.2.0/` — نسخه نصب شده و lockfile ثبت‌شده در build-manifest
-- `/etc/hosting-panel/` — کانفیگ پورت و TLS
-- `/run/hosting-panel/agent.sock` — Unix socket با مجوز 0660
+```text
+panel-ui/       React, TypeScript, Vite, Tailwind CSS and Lucide
+panel-api/      Unprivileged Go HTTPS API and embedded frontend
+panel-agent/    Privileged Go system agent and service drivers
+panel-cli/      Go command-line interface
+contracts/      API and agent protocol contracts
+installer/      Build, installation and deployment scripts
+tests/         Independent test scripts
+docs/          Architecture, decisions and roadmap
+```
+
+## Installed paths
+
+| Path | Purpose |
+| --- | --- |
+| `/opt/hosting-panel/current/bin/` | API, agent and CLI binaries |
+| `/opt/hosting-panel/releases/0.2.0/` | Installed release and build manifest |
+| `/etc/hosting-panel/` | Port and TLS configuration |
+| `/run/hosting-panel/agent.sock` | Local agent socket (mode 0660) |
+
+Service diagnostics:
 
 ```bash
 sudo systemctl status hosting-panel-api.service hosting-panel-agent.socket hosting-panel-agent.service --no-pager
 sudo journalctl -u hosting-panel-api.service -u hosting-panel-agent.service -n 100 --no-pager
 ```
 
-`docs/test-report.md` وضعیت واقعی تست‌ها را ثبت می‌کند. فاز ۱ بعد از تایید فاز صفر آغاز می‌شود. در این نسخه ابزارها و وابستگی‌ها برای توسعه محلی‌اند و هنوز release امضاشده، lockfile بررسی‌شده، و نصب بدون Build ارائه نشده‌اند.
+## Development roadmap
+
+Phase 0 establishes the foundation. Subsequent phases cover authentication and domains, TLS certificate management, file management, databases, cron and backups, DNS, email, additional web servers and distributions, and production hardening.
+
+The production release process, signed artifacts, reviewed dependency lockfiles and commercial licensing are not finalized.

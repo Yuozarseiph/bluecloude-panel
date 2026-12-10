@@ -1,0 +1,56 @@
+# BlueCloude Panel — Engineering Rules
+
+## Purpose
+
+Build a secure, lightweight, independent, multi-user web hosting control panel, initially for personal use on Ubuntu 24.04 LTS and eventually suitable for commercial distribution without rewriting the core. The project is not a wrapper around cPanel or DirectAdmin. Central multi-server management and billing are outside the current scope.
+
+Read this file and `PLAN.md` before changing anything. Inspect the actual current checkout, not a remembered or assumed version. If required source is missing, request only the necessary files (at most ten per request). Do not ask for unchanged files that are already available and verified. Do not silently change architectural decisions; record significant changes as ADRs in `docs/adr/` and update the plan.
+
+## Fixed architecture
+
+- `panel-ui/`: React, TypeScript, Vite, Tailwind CSS, Lucide. All visual source belongs here. Build assets are embedded in the Go API; no backend-generated UI templates.
+- `panel-api/`: unprivileged Go HTTPS API, authentication, RBAC, business logic, persistence and job orchestration. Use `net/http` and small reviewed dependencies where needed. SQLite first; keep the data access layer and migrations suitable for a later MariaDB option.
+- `panel-agent/`: separate privileged Go process with explicit operation allowlists, validation, audit and system service drivers. `panel-agent/drivers/` holds independent drivers. No generic command runner.
+- `panel-cli/`: Go CLI for administration and diagnostics.
+- `contracts/`: shared versioned API/OpenAPI and agent JSON contracts. Keep implementations and tests consistent with these contracts.
+- `installer/`: reproducible build, installation and deployment scripts, systemd units; add general upgrade, rollback and uninstall incrementally.
+- `tests/`: independent unit/contract/integration/security/E2E entry points. Tests are never an implicit part of the build command.
+- `docs/`: English architecture, ADRs, test reports and technical documentation. Root `PLAN.md` is the canonical roadmap and progress ledger.
+
+Use Go for both API and agent, but never combine them into a single privileged process. PHP is a hosted workload only, not a panel dependency. The panel must remain usable when the hosted Nginx/Apache/PHP-FPM services fail. Release artifacts should ultimately run without Go, Node.js or Composer installed on the target server.
+
+## Security invariants
+
+- The browser talks only to the API over HTTPS. The API never runs as root and cannot execute arbitrary privileged commands. Agent access is restricted to a local Unix socket with least-privilege permissions and validated callers. No public agent listener.
+- Allow only well-defined, bounded, validated operations and arguments. Never interpolate untrusted input into a shell. Validate domains, paths and identities; defend against symlink races, traversal, command injection and resource exhaustion. Use timeouts, locking and explicit errors.
+- Use safe config templates, atomic writes, config validation, rollback and reconciliation. Make operations idempotent where possible. Record audit events without passwords, tokens or private keys.
+- For authentication: Argon2id, secure HttpOnly SameSite session cookies, rotation and expiration, CSRF defenses, origin/fetch-metadata checks, login throttling, and deny-by-default server-side authorization. External top-level navigation to the UI must not weaken API or mutation protections. Add TOTP before public release.
+- Each hosted site has its own Linux user, document root and PHP-FPM pool. Enforce filesystem permissions; `open_basedir` is supplementary, not a security boundary. Add cgroups v2 and further isolation before production.
+- Keep the current unauthenticated alpha bound to `127.0.0.1`. Do not expose port 8443 publicly until authentication and security gates pass. Keep TLS verification enabled for automated checks. Never commit secrets, TLS keys, personal connection settings or real customer data.
+- Use reviewed and pinned dependencies, lockfiles, checksums and eventually signed release artifacts. Prefer supported patched toolchain releases; verify compatibility rather than assuming an old baseline is safe forever.
+
+## UI and language
+
+Preserve the existing layout, components, navigation, spacing and visual identity unless the owner explicitly requests a redesign. Use Claude-inspired warm neutral surfaces, blue accents, soft edges, clear status text, light/dark themes and responsive layouts. Use CSS theme variables and logical properties. Keep English strings in locale files; prepare for RTL without adding Persian text to the default UI. Use local font assets. Use meaningful loading, error, empty and success states. Destructive operations require explicit confirmation; domain deletion requires typing its name.
+
+All default UI, CLI, logs, errors, source comments, READMEs, ADRs, commit suggestions and release notes are English. Persian is for collaboration with the owner and an optional future locale. Translate legacy Persian documentation without losing requirements; do not mark it translated until verified.
+
+## Development and delivery workflow
+
+1. Read `PLAN.md`, inspect source and Git status, identify the active phase and acceptance criteria. Fix blockers before adding unrelated features.
+2. Make the smallest coherent change, preserving folder structure and backward compatibility where possible. Document migrations, new dependencies and operational effects.
+3. Run relevant tests separately from the build. Include negative/security tests, and record actual commands, results and untested environments. Never claim a test, CI run or server deployment happened without evidence.
+4. Provide a root-relative ZIP of only the changed/new files for updates (full source only when requested), plus individually accessible changed files, exact copy paths, an English commit message, update instructions and rollback/recovery instructions. Do not overwrite unrelated local configuration.
+5. The owner extracts into the local Windows repository root, reviews changes and pushes to `main` on `https://github.com/Yuozarseiph/bluecloude-panel.git`. GitHub is the canonical source. The test server pulls via `git pull --ff-only origin main`; never force push, hard reset, or silently overwrite divergent work.
+6. Pulling source is not deployment. Use the explicit release-specific build/update procedure, keeping tests separate. Preserve existing TLS, config, data and user files. Privileged deployment must be narrow and explicit; build unprivileged. Do not treat `install.sh` as a general updater until implemented and tested.
+7. Update `PLAN.md` with completed work, exact verified commit/version where known, evidence, remaining failures and the next step. Advance only after the current gate passes and the owner confirms it. Keep failures and pending tests visible.
+
+## Test environment (development only)
+
+- Hyper-V VM: Ubuntu 24.04 LTS, 2 vCPU / 4 GB RAM / 40 GB disk.
+- Dedicated internal management NIC with a static private address; Default Switch provides DHCP/internet. Keep actual workstation paths, usernames, addresses and VPN settings in local untracked configuration.
+- SSH port 22; panel HTTPS loopback port 8443, accessed by SSH local forwarding. Optional Windows SOCKS5 reverse tunnel is a developer convenience, not a product requirement.
+- Server source: `~/hosting-panel`; installed releases: `/opt/hosting-panel/`; config and TLS: `/etc/hosting-panel/`; agent socket: `/run/hosting-panel/agent.sock`.
+- Services: `hosting-panel-api.service`, `hosting-panel-agent.socket`, `hosting-panel-agent.service`.
+- Clean VM checkpoint: `Ubuntu-24.04-Clean-Base`. Take a verified phase checkpoint after each accepted phase. Do not confuse a checkpoint with an independent backup.
+- `Panel-SSH.bat` and `Panel-Git.bat` are workstation tools. Keep their local configuration and the tools themselves outside tracked product source unless the owner explicitly decides otherwise.
