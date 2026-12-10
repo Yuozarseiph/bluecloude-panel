@@ -38,8 +38,11 @@ Architecture: React/TypeScript/Vite/Tailwind/Lucide UI, unprivileged Go HTTPS AP
 
 - [x] Independent tests passed on VM at `55bf898847974ea55f1e16c3a082db6d63b9fe45`: Go 1.22.2 race/unit/contract tests and vet; Node v22.24.0/npm 10.9.9; Vitest 3/3; live Chromium E2E 1/1 (dashboard, API, search, theme). `bash tests/test-foundation.sh --install-browser-deps` exited 0. Installed npm lockfile SHA-256: `ee04e46b7011a51199ac69990d86eddd4afce60714745e0dd541b385385c4165`. Owner terminal output is the evidence.
 - [x] Public GitHub Actions listing checked on 2026-12-11: Foundation CI #4 at `55bf898` completed successfully (as did the three earlier runs). This CI used the previous fallback dependency installation logic, so a new CI run is required after locking dependencies.
-- [ ] Export the installed `build-manifest/package-lock.json` to the workstation, compare SHA-256 to the recorded value, review and commit it with this change. New build/install/CI paths require `npm ci`; the installer and CI pin the Node version used on the successful VM test. Do not synthesize a replacement lockfile or declare it reviewed before seeing its contents.
-- [ ] Verify the new CI run, review dependency/toolchain security and verify a clean-VM installation from the corrected Git source with the committed lockfile. Keep the existing working VM intact.
+- [x] Owner exported the installed lockfile, verified the recorded SHA-256, committed it, and pulled `ed624d8954c5bcb09882a3c9786850f62fc3ebdf`. The exact lockfile contents were not provided to the development container.
+- [x] At `ed624d8`, owner reran VM smoke and independent foundation tests: exit 0 for both; Go race/unit/contract and vet; Vitest 3/3; live Playwright 1/1. Previous public CI verification reported Foundation CI #5 green for that commit.
+- [ ] **Security blocker:** owner ran `npm audit --package-lock-only` and reported three vulnerable packages (one moderate, two critical). The Vitest development dependency tree contains `@vitest/mocker` (GHSA-82fw-gwwq-j7x9, GHSA-qxg6-89mg-rqv8) and `tinypool` (GHSA-5gmw-xhrv-c9v3, GHSA-85c8-ppgw-ccpr). This does not establish a compromise or an exposed production endpoint. Do not run `npm audit fix --force`.
+- [ ] Replace the three existing Vitest assertions with native Node.js unit tests, remove obsolete Vitest files and refresh the existing tracked lockfile without forced updates. Keep Playwright. Confirm all three tests, TypeScript/Vite build, audit, dependency diff, and new CI before acceptance. No new runtime dependency is introduced.
+- [ ] Verify CI after the security change, review dependency/toolchain security and verify a clean-VM installation from the corrected Git source with the newly committed lockfile. Keep the existing working VM intact.
 - [ ] Verify remaining English documentation coverage, including the legacy Persian roadmap. General cross-version update and explicit rollback commands remain pending; the current updater is phase-0-specific.
 - [ ] Confirm reboot evidence, review phase security/documentation checklist, and obtain owner acceptance. Create `BlueCloude-v0.2.0-Foundation` checkpoint without deleting the clean Ubuntu checkpoint.
 
@@ -49,13 +52,15 @@ Architecture: React/TypeScript/Vite/Tailwind/Lucide UI, unprivileged Go HTTPS AP
 - The acceptance runner is a separate test tool; it does not deploy or change the panel configuration. The browser configuration replaces unrestricted TLS-error suppression with an optional, local-only Chromium SPKI exception for the installed development public key. The live HTTPS certificate is verified independently with curl. Actual Chromium execution on the VM subsequently passed, as recorded above.
 - Historical migration fixture checks passed for the known legacy layout, repeated execution, simulated restart failure, unknown marker, conflicting destination and wrong binary version. Real VM update and smoke checks are now also verified as above.
 
-- Strict build/install/CI patch: Bash syntax and CI YAML parsing passed locally; unprivileged build preflight rejected a missing lockfile and mismatched Node version before producing any build output. The new clean install and locked CI have not run yet; the actual lockfile is not available in the development container.
+- Strict build/install/CI patch: Bash syntax and CI YAML parsing passed locally; unprivileged build preflight rejected a missing lockfile and mismatched Node version before producing any build output. At the time of that patch, the new clean install and locked CI had not run; the subsequent CI and VM results are recorded above. The actual lockfile is still not available in the development container.
+
+- Security patch local verification: all three migrated Node.js unit tests passed using Node v22.16.0 and npm 10.9.2 against the existing API parser. CI YAML parsed successfully. The actual updated lockfile, fresh npm audit, full UI build, Node v22.24.0 test run and clean VM installation have not yet been verified.
 
 ### Immediate next step
 
-Import the exact deployed lockfile from the working VM and commit it together with the strict build/install/CI changes and this plan. Check the new CI result. Test clean installation on a separate Ubuntu 24.04 VM, then run the independent VM and foundation suites; retain the working VM. Record reboot evidence, review outstanding acceptance items and create the foundation checkpoint. The authentication design proposal is in `docs/adr/0003-authentication-state.md`; it is not implemented. No deployment is needed on the existing VM for the lockfile/CI/documentation change.
+Resolve the development dependency audit blocker first. On the workstation, remove `panel-ui/src/api.test.ts` and `panel-ui/vitest.config.ts` after applying the replacement test files, then use `npm install --package-lock-only --ignore-scripts --no-audit --no-fund` to update the existing lockfile. Review the diff, run `npm audit --package-lock-only --audit-level=moderate`, `npm ci`, `npm test` and `npm run build` separately. Confirm the three vulnerable package names are absent from the new lockfile; record the new SHA-256. Do not invent a lockfile or silently regenerate unrelated dependencies. The live v0.2.0 UI manifest still has the old lockfile; the existing foundation runner intentionally rejects a mismatched deployed manifest. Use a separate clean VM for the new locked build and full foundation suite, then obtain owner acceptance and create the checkpoint. Do not overwrite the installed manifest manually. Authentication design is in `docs/adr/0003-authentication-state.md`; implementation remains pending.
 
-Suggested commit: `build: lock foundation dependencies and prepare authentication design`.
+Suggested commit: `security: replace vulnerable Vitest dependency with native Node tests`.
 
 ## 3. Roadmap and phase gates
 
@@ -108,7 +113,7 @@ Target series: v0.3.x, subject to acceptance.
 ## 5. Definition of done (every phase)
 
 - [ ] Requirements and API/agent contracts implemented; no unapproved architectural drift.
-- [ ] Go unit tests, race detector, vet, relevant fuzz/contract tests and frontend Vitest pass; CI verified on the intended commit.
+- [ ] Go unit tests, race detector, vet, relevant fuzz/contract tests and frontend Node.js unit tests pass; CI verified on the intended commit.
 - [ ] Real service integration tests and Playwright E2E pass in a supported environment; clean installation and reboot verified.
 - [ ] Security review closes release-blocking issues; least privilege, ownership, rollback and negative cases tested.
 - [ ] Install/update/rollback behavior verified; config, data and unrelated system services preserved. Removal cleans only owned artifacts.

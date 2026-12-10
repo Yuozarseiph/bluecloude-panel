@@ -20,6 +20,8 @@ jobs:
         with:
           node-version: '22.24.0'
       - working-directory: panel-ui
+        run: npm audit --package-lock-only --audit-level=moderate
+      - working-directory: panel-ui
         run: npm ci --no-audit --no-fund
       - working-directory: panel-ui
         run: npm run build

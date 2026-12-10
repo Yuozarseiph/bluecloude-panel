@@ -10,7 +10,7 @@ BlueCloude Panel separates the unprivileged HTTPS API from a privileged system a
 
 The foundation provides a dashboard, API health checks and real agent connectivity. Authentication, user management, site provisioning, databases, DNS, email, SSL management and backups are planned features, not available in this release.
 
-The owner reported a successful release metadata repair, navigation hotfix, VM smoke checks, Go race/vet tests, frontend unit tests and live Chromium E2E. Foundation CI also succeeded at commit `55bf898`. See `PLAN.md` for current acceptance status and `docs/test-report.md` for the historical report. Clean installation with the reviewed lockfile and the final checkpoint still require verification.
+The owner reported a successful release metadata repair, navigation hotfix, VM smoke checks, Go race/vet tests, frontend unit tests and live Chromium E2E. Foundation CI succeeded at commit `ed624d8` (as previously checked). The owner also repeated the independent VM and browser tests at this revision successfully. See `PLAN.md` for current acceptance status and `docs/test-report.md` for the historical report. The owner subsequently reported npm audit findings in development-only Vitest dependencies. The replacement Node.js test runner is being validated. A fresh audit, locked build, CI, clean installation and final checkpoint are still required.
 
 **Development use only.** This release has no authentication. Do not expose it to a public network.
 
@@ -89,6 +89,8 @@ bash installer/build.sh
 bash tests/test-local.sh
 (cd panel-ui && npm test)
 ```
+
+Frontend unit tests use the built-in Node.js test runner and native TypeScript type stripping. Keep Playwright for browser E2E tests. Run `npm audit --package-lock-only --audit-level=moderate` before installing dependencies; do not use forced upgrades as an automatic repair.
 
 For browser E2E tests in an environment with Node.js and access to the installed panel:
 

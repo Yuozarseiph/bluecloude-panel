@@ -10,7 +10,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "vitest run",
+    "test": "node --experimental-strip-types --test \"tests/*.test.mjs\"",
     "test:e2e": "playwright test"
   },
   "dependencies": {
@@ -28,7 +28,6 @@
     "tailwindcss": "^3.4.17",
     "typescript": "~5.8.3",
     "vite": "^6.4.0",
-    "vitest": "^3.2.0",
     "@playwright/test": "^1.51.1"
   }
 }
