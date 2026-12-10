@@ -25,30 +25,33 @@ Architecture: React/TypeScript/Vite/Tailwind/Lucide UI, unprivileged Go HTTPS AP
 - [x] GitHub initial push succeeded: `1e1fcbc`, `feat: initialize BlueCloude Panel Go foundation`, branch `main`. Owner's staged listing included the navigation hotfix R2 files. No live remote inspection is claimed here.
 
 - [x] VM cloned the GitHub repository and switched to the Git checkout with the old ZIP source retained. Owner reported clean `main` at `c1dd299` (`Hello World`), tracking `origin/main`, with AGENT.md and PLAN.md present.
-- [x] Root cause of R1/R2 deployment failure confirmed from VM trace and source: sourcing `/etc/os-release` overwrote installer variable `VERSION`, so both the release marker and directory contain `24.04.5 LTS (Noble Numbat)` instead of `0.2.0`. Installed API and agent report `0.2.0`. Cross-site navigation remains HTTP 403 (test exit 1).
+- [x] Root cause of R1/R2 deployment failure confirmed from VM trace and source: sourcing `/etc/os-release` overwrote installer variable `VERSION`, so both the release marker and directory contain `24.04.5 LTS (Noble Numbat)` instead of `0.2.0`. Installed API and agent report `0.2.0`. At that point cross-site navigation returned HTTP 403 (test exit 1). The subsequent release repair resolved both issues, as recorded below.
+
+### Release repair and VM verification (owner-reported)
+
+- [x] Git fast-forward to `1402f5f` on `main`; `bash installer/update.sh` returned 0. The installed marker and current release now use `0.2.0`; the legacy directory was retained.
+- [x] UI recovery, API rebuild and deployment succeeded. The prior API binary was retained. Both API and agent report healthy; top-level cross-site navigation returned 200, while cross-site iframe and API access returned 403.
+- [x] `sudo bash tests/test-vm.sh` returned 0 after deployment and again after the owner's reconnect. `git status --short` was empty and `systemctl --failed --no-pager` reported zero failed units. The reconnect alone does not establish a reboot; record uptime/boot ID or owner confirmation if needed.
+- [x] Git Manager staging fix was reported working by the owner; Git clone/pull workflow is verified.
 
 ### Open blockers and pending acceptance
 
-- [ ] The R1 hotfix script exited silently. Latest observed VM security test still failed: cross-site top-level UI navigation returned 403 instead of 200 (`TEST EXIT CODE: 1`). R2 source was delivered and appears in the initial Git commit; successful deployment on VM is NOT yet confirmed.
-- [ ] Git Manager v1.0 staging failed because an explicitly excluded path was already ignored. R2 workstation tool changes staging to `git add -A -- .`; the exact error and fix were reproduced in a temporary Git repository. Owner reported the fix worked; the next commit is present on the VM. Full menu execution remains unverified.
-- [ ] Verify remaining English documentation coverage. Root engineering/plan documents were confirmed present in the Git checkout; older Persian documentation, including the legacy roadmap, still needs English translation and reconciliation with this plan.
-- [ ] Apply the release metadata fix via `bash installer/update.sh` as the regular user; record its exit code. This phase-0-only entry point migrates the known legacy directory and marker, then invokes R2. Migration retains the original directory; R2 retains the previous API binary. The two steps have separate rollback boundaries. A general updater and explicit rollback command remain pending. Do not reinstall or disable security checks to bypass failures.
-- [ ] Run `sudo bash tests/test-vm.sh` and record exit code 0; require external top-level UI navigation 200, cross-site iframe and API access 403, along with existing smoke checks. Browser navigation is not the same as a complete E2E run.
-- [ ] Run independent Go/unit/contract/security tests, frontend Vitest and Playwright E2E on the current Git revision. Earlier assistant-reported local Go/race/vet checks are not a substitute for reproducible evidence on this revision.
-- [ ] Verify CI, review and commit generated dependency lockfiles; ensure deterministic build and a successful clean-VM installation from the Git source. Verify supported toolchain versions and dependency security.
-- [ ] Reboot VM; verify SSH, HTTPS, API, agent, socket activation, firewall and smoke tests again. Review security checklist and phase documentation. Create a Phase 0 checkpoint after acceptance.
+- [ ] Independent Go and frontend tests and Playwright E2E on the committed VM checkout. `bash tests/test-foundation.sh` runs them as a regular user using a temporary copy of the committed source and the deployed npm lockfile. Optional `--install-browser-deps` explicitly permits Playwright to install browser OS dependencies. Browser E2E is separate from build and deployment.
+- [ ] Verify CI results for the intended revision, review and commit the installed `build-manifest/package-lock.json`, verify dependency/toolchain security and a successful clean-VM installation from the corrected Git source with the committed lockfile.
+- [ ] Verify remaining English documentation coverage, including the legacy Persian roadmap. General cross-version update and explicit rollback commands remain pending; the current updater is phase-0-specific.
+- [ ] Confirm reboot evidence, review phase security/documentation checklist, and obtain owner acceptance. Create `BlueCloude-v0.2.0-Foundation` checkpoint without deleting the clean Ubuntu checkpoint.
 
-### Release repair verification (local, not VM acceptance)
+### Additional local verification (not VM acceptance)
 
-- Installer release variable changed to `PANEL_RELEASE_VERSION`; shell syntax checks passed for all changed scripts.
-- Migration fixture checks passed in a temporary filesystem with mocked systemd, curl and runuser: known legacy layout migrates, repeated execution is a no-op, simulated restart failure restores the original marker and symlink, unknown marker / conflicting target / wrong installed binary version are rejected. The certificate and original release are preserved in these fixtures.
-- Real migration, deployment and full smoke checks on the Ubuntu VM remain pending. Migration and R2 have separate rollback boundaries; a successful metadata migration remains applied if the later hotfix fails. No general cross-version upgrade or explicit rollback command is delivered yet.
+- Reconstructed the source from the original v0.2.0 archive, navigation R2 archive and release-fix archive. `go test -race ./...` and `go vet ./...` completed successfully in the development container (Go 1.23.2). This is not a live Git checkout or CI run.
+- The acceptance runner is a separate test tool; it does not deploy or change the panel configuration. The browser configuration replaces unrestricted TLS-error suppression with an optional, local-only Chromium SPKI exception for the installed development public key. The live HTTPS certificate is verified independently with curl. Actual Chromium execution on the VM is pending.
+- Historical migration fixture checks passed for the known legacy layout, repeated execution, simulated restart failure, unknown marker, conflicting destination and wrong binary version. Real VM update and smoke checks are now also verified as above.
 
 ### Immediate next step
 
-Extract the release metadata fix into the Windows checkout, review, commit, push and pull on the VM. Run `bash installer/update.sh` and separately `sudo bash tests/test-vm.sh`. Verify marker, current symlink and all navigation checks. Do not claim Phase 0 complete until the exit codes and remaining gate checks are verified.
+Commit the acceptance runner, browser configuration and this plan. Pull on the VM, run `bash tests/test-foundation.sh --install-browser-deps` as the regular user after installing any missing Go race-test compiler packages, and record its exit code. Copy the installed npm lockfile back to the workstation for review and commit. Verify remaining clean-install, CI, security and documentation gates before starting Phase 1.1. No panel deployment is required for this test-only change.
 
-Suggested commit: `fix: repair phase zero release metadata and update flow`.
+Suggested commit: `test: add foundation acceptance runner and record VM verification`.
 
 ## 3. Roadmap and phase gates
 
