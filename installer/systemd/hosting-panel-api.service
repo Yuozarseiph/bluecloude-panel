@@ -1,0 +1,27 @@
+[Unit]
+Description=Hosting Panel unprivileged HTTPS API
+Requires=hosting-panel-agent.socket
+After=hosting-panel-agent.socket
+
+[Service]
+Type=simple
+User=hosting-panel-api
+Group=hosting-panel-api
+EnvironmentFile=/etc/hosting-panel/api.env
+ExecStart=/opt/hosting-panel/current/bin/panel-api --port ${PANEL_PORT} --contracts /opt/hosting-panel/current/contracts/agent/v1
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+umask 022
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+BASE=/opt/hosting-panel
+ETC=/etc/hosting-panel
+PORT=${PANEL_PORT:-8443}
+VERSION=0.2.0
+UNITS=(hosting-panel-agent.socket hosting-panel-agent.service hosting-panel-api.service)
+fail(){ printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+[[ $EUID == 0 ]] || fail 'Run with sudo on a clean Ubuntu 24.04 VM.'
+. /etc/os-release
+[[ $ID == ubuntu && $VERSION_ID == 24.04 ]] || fail 'Ubuntu 24.04 only in phase 0.'
+[[ -d /run/systemd/system ]] || fail 'A booted systemd VM is required.'
+[[ $PORT =~ ^[0-9]{4,5}$ ]] && (( 10#$PORT >= 1024 && 10#$PORT <= 65535 )) || fail 'Invalid PANEL_PORT.'
+PORT=$((10#$PORT))
+exec 9>/run/lock/hosting-panel-install.lock
+flock -n 9 || fail 'Another installer is running.'
+if [[ -f $ETC/phase0-installed && -L $BASE/current ]]; then
+    [[ $(cat "$ETC/phase0-installed") == "$VERSION" ]] || fail 'Different release installed; upgrade is not implemented.'
+    [[ -z ${PANEL_PORT:-} || $PORT == "$(cat "$ETC/port")" ]] || fail 'Port change not supported.'
+    runuser -u hosting-panel-api -- "$BASE/current/bin/panel-cli" status
+    exit 0
+fi
+[[ ! -e $BASE && ! -L $BASE && ! -e $ETC && ! -L $ETC ]] || fail 'Existing or partial installation detected.'
+for unit in "${UNITS[@]}"; do [[ ! -e /etc/systemd/system/$unit && ! -L /etc/systemd/system/$unit ]] || fail "Existing unit: $unit"; done
+for name in hosting-panel-api hosting-panel-build; do
+    ! getent passwd "$name" >/dev/null && ! getent group "$name" >/dev/null || fail "Existing account or group: $name"
+done
+[[ -z $(ss -H -ltn "sport = :$PORT") ]] || fail "Port $PORT occupied."
+for d in panel-ui panel-api panel-agent panel-cli contracts; do
+    [[ -d $ROOT/$d && -z $(find "$ROOT/$d" -type l -print -quit) ]] || fail "Missing source or symlink: $d"
+done
+[[ ! -e $ROOT/panel-ui/node_modules && ! -e $ROOT/panel-ui/dist && ! -e $ROOT/build ]] || fail 'Use a fresh source archive.'
+case $(dpkg --print-architecture) in amd64) arch=x64;; arm64) arch=arm64;; *) fail 'Unsupported architecture';; esac
+export DEBIAN_FRONTEND=noninteractive
+apt-get update
+apt-get install -y --no-install-recommends ca-certificates curl openssl golang-go git unzip xz-utils
+created_accounts=()
+created_paths=false
+stage=''
+rollback(){
+    rc=$?; trap - EXIT
+    if [[ -n $stage && -d $stage ]]; then rm -rf -- "$stage"; fi
+    if (( rc != 0 )); then
+        echo 'Installation failed; rolling back panel files. APT packages remain.' >&2
+        if $created_paths; then
+            systemctl stop hosting-panel-api.service hosting-panel-agent.socket hosting-panel-agent.service 2>/dev/null || true
+            systemctl disable hosting-panel-api.service hosting-panel-agent.socket 2>/dev/null || true
+            for unit in "${UNITS[@]}"; do rm -f -- "/etc/systemd/system/$unit"; done
+            systemctl daemon-reload || true
+            rm -rf -- "$BASE" "$ETC"
+        fi
+        for name in "${created_accounts[@]}"; do userdel "$name" 2>/dev/null || true; if getent group "$name" >/dev/null; then groupdel "$name" 2>/dev/null || true; fi; done
+    fi
+    exit "$rc"
+}
+trap rollback EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+for name in hosting-panel-api hosting-panel-build; do
+    useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "$name"
+    created_accounts+=("$name")
+done
+created_paths=true
+release=$BASE/releases/$VERSION
+install -d -m 0755 "$release/bin" "$release/build-manifest" "$ETC"
+stage=$(mktemp -d /var/tmp/hosting-panel.XXXXXXXX)
+chmod 0755 "$stage"
+install -d -o hosting-panel-build -g hosting-panel-build -m 0750 "$stage/work" "$stage/home"
+cp -a -- "$ROOT/go.mod" "$ROOT/panel-ui" "$ROOT/panel-api" "$ROOT/panel-agent" "$ROOT/panel-cli" "$ROOT/contracts" "$stage/work/"
+chown -R hosting-panel-build:hosting-panel-build "$stage/work"
+node_url=https://nodejs.org/dist/latest-v22.x
+curl --proto '=https' --tlsv1.2 -fsSL --retry 2 "$node_url/SHASUMS256.txt" -o "$stage/SHASUMS256.txt"
+node_line=$(grep -E "^[a-f0-9]{64}  node-v22\.[0-9]+\.[0-9]+-linux-$arch\.tar\.xz$" "$stage/SHASUMS256.txt") || fail 'No matching Node 22 checksum.'
+[[ $(printf '%s\n' "$node_line" | wc -l) == 1 ]] || fail 'Ambiguous Node checksum.'
+node_file=${node_line##*  }
+curl --proto '=https' --tlsv1.2 -fsSL --retry 2 "$node_url/$node_file" -o "$stage/$node_file"
+(cd "$stage" && printf '%s\n' "$node_line" | sha256sum --check --strict)
+install -d -m 0755 "$stage/node"
+tar -xJf "$stage/$node_file" -C "$stage/node" --strip-components=1 --no-same-owner
+BUILD_PATH="$stage/node/bin:/usr/local/bin:/usr/bin:/bin"
+build(){ runuser -u hosting-panel-build -- env HOME="$stage/home" PATH="$BUILD_PATH" GOTOOLCHAIN=local CGO_ENABLED=0 "$@"; }
+cd "$stage/work"
+# Seal the privileged executable and its contracts before npm can run.
+build go build -trimpath -o agent-bin ./panel-agent/cmd/panel-agent
+install -m 0755 agent-bin "$release/bin/panel-agent"
+cp -a "$ROOT/contracts" "$release/"
+chown -R root:root "$release/contracts"
+chmod -R go-w "$release/contracts"
+(cd panel-ui && if [[ -f package-lock.json ]]; then build npm ci --no-audit --no-fund; else build npm install --no-audit --no-fund; fi && build npm run build)
+[[ -f panel-ui/dist/index.html && -z $(find panel-ui/dist -type l -print -quit) ]] || fail 'Invalid UI build output.'
+build bash -c 'rm -rf panel-api/web/dist; mkdir -p panel-api/web/dist; cp -a panel-ui/dist/. panel-api/web/dist/; go build -trimpath -o api-bin ./panel-api/cmd/panel-api; go build -trimpath -o cli-bin ./panel-cli/cmd/panel-cli'
+# Read the output as the build user rather than following build-controlled paths as root.
+for name in api cli; do
+    build cat "$name-bin" > "$release/bin/panel-$name"
+    chmod 0755 "$release/bin/panel-$name"
+done
+build cat panel-ui/package-lock.json > "$release/build-manifest/package-lock.json"
+# Retire build account and any remaining build processes before activating services.
+pkill -KILL -u hosting-panel-build 2>/dev/null || true
+userdel hosting-panel-build
+if getent group hosting-panel-build >/dev/null; then groupdel hosting-panel-build; fi
+cd /
+install -d -m 0750 -o root -g hosting-panel-api "$ETC/tls"
+openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 365 -subj '/CN=localhost' -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' -keyout "$ETC/tls/key.pem" -out "$ETC/tls/cert.pem"
+chown root:hosting-panel-api "$ETC/tls/key.pem"; chmod 0640 "$ETC/tls/key.pem"; chmod 0644 "$ETC/tls/cert.pem"
+# Certificate is readable to local CLI users, not the private key.
+chmod 0755 "$ETC/tls"
+printf 'PANEL_PORT=%s\n' "$PORT" > "$ETC/api.env"
+printf '%s\n' "$PORT" > "$ETC/port"
+ln -s "$release" "$BASE/current"
+for unit in "${UNITS[@]}"; do install -m 0644 "$ROOT/installer/systemd/$unit" "/etc/systemd/system/$unit"; done
+systemctl daemon-reload
+systemctl enable --now hosting-panel-agent.socket hosting-panel-api.service
+for attempt in {1..15}; do
+    if curl --noproxy '*' -fsS --max-time 5 --cacert "$ETC/tls/cert.pem" "https://127.0.0.1:$PORT/api/v1/agent/ping" >/dev/null; then break; fi
+    (( attempt < 15 )) || fail 'API/agent smoke check failed.'
+    sleep 1
+done
+printf '%s\n' "$VERSION" > "$ETC/phase0-installed"
+printf '\nPhase 0 installed: https://127.0.0.1:%s\nUse SSH local forwarding; no public access or authentication yet.\n' "$PORT"

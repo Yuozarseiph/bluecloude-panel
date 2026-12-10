@@ -1,0 +1,23 @@
+/panel-ui/node_modules/
+/panel-ui/dist/
+/panel-ui/test-results/
+/panel-ui/playwright-report/
+/panel-api/web/dist/*
+!/panel-api/web/dist/.keep
+/build/
+*.log
+
+# Local development
+*.zip
+Panel-SSH.bat
+README.txt
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3

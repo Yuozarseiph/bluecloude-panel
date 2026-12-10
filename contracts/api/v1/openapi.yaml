@@ -1,0 +1,48 @@
+openapi: 3.1.0
+info:
+  title: Hosting Panel API
+  version: 0.2.0
+servers:
+  - url: /api/v1
+paths:
+  /health:
+    get:
+      operationId: health
+      responses:
+        '200':
+          description: API process is responsive
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                additionalProperties: false
+                properties:
+                  status: {type: string, const: ok}
+  /agent/ping:
+    get:
+      operationId: pingAgent
+      responses:
+        '200':
+          description: Agent responded and passed contract validation
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, agent_version]
+                additionalProperties: false
+                properties:
+                  status: {type: string, const: ok}
+                  agent_version: {type: string, pattern: '^[0-9]+\.[0-9]+\.[0-9]+$'}
+        '503':
+          description: Agent unavailable or invalid response
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                additionalProperties: false
+                properties:
+                  status: {type: string, const: unavailable}
+        '429':
+          description: Rate limit exceeded

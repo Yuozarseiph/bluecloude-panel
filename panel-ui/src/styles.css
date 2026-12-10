@@ -1,0 +1,6 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+:root { color-scheme:light; --on-accent:#fff; --bg:#faf9f5; --surface:#fff; --border:#e8e6dc; --text:#1f1e1d; --text-muted:#6b6a65; --accent:#2f6feb; --accent-hover:#2559c4; --accent-soft:#e8f0fe; --danger:#c0392b; --success:#2e7d32; }
+[data-theme="dark"] { color-scheme:dark; --on-accent:#171717; --bg:#262624; --surface:#30302e; --border:#43423e; --text:#ecebe6; --text-muted:#a3a29b; --accent:#6c9cff; --accent-hover:#8cb1ff; --accent-soft:#1f2d4d; --danger:#ff9489; --success:#83d58a; }
+@layer base { body { @apply m-0 bg-bg font-sans text-ink antialiased; } button, input { @apply focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent; } }

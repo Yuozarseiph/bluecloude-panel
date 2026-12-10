@@ -1,0 +1,23 @@
+[Unit]
+Description=Hosting Panel privileged agent (phase 0: ping only)
+Requires=hosting-panel-agent.socket
+After=hosting-panel-agent.socket
+
+[Service]
+Type=simple
+User=root
+Group=root
+ExecStart=/opt/hosting-panel/current/bin/panel-agent --contracts /opt/hosting-panel/current/contracts/agent/v1
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+UMask=0077

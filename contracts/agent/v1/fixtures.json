@@ -1,0 +1,17 @@
+{
+  "request": [
+    {"valid": true, "value": {"version":1,"request_id":"0123456789abcdef0123456789abcdef","operation":"ping","arguments":{}}},
+    {"valid": false, "value": {"version":1,"request_id":"0123456789abcdef0123456789abcdef","operation":"exec","arguments":{}}},
+    {"valid": false, "value": {"version":1,"request_id":"0123456789abcdef0123456789abcdef","operation":"ping","arguments":{"command":"id"}}},
+    {"valid": false, "value": {"version":1,"request_id":"bad","operation":"ping","arguments":{}}},
+    {"valid": false, "value": {"version":1,"request_id":"0123456789abcdef0123456789abcdef","operation":"ping","arguments":[]}},
+    {"valid": false, "value": {"version":1,"request_id":"0123456789abcdef0123456789abcdef","operation":"ping","arguments":{},"extra":true}},
+    {"valid": false, "value": {"version":"1","request_id":"0123456789abcdef0123456789abcdef","operation":"ping","arguments":{}}},
+    {"valid": false, "value": {"version":1,"request_id":"0123456789abcdef0123456789abcdef","operation":"ping"}}
+  ],
+  "response": [
+    {"valid": true, "value": {"version":1,"request_id":"0123456789abcdef0123456789abcdef","result":{"status":"ok","agent_version":"0.2.0"}}},
+    {"valid": false, "value": {"version":1,"request_id":"0123456789abcdef0123456789abcdef","result":{"status":"error","agent_version":"0.2.0"}}},
+    {"valid": false, "value": {"version":1,"request_id":"0123456789abcdef0123456789abcdef","result":{"status":"ok","agent_version":"broken"}}}
+  ]
+}

@@ -1,0 +1,3 @@
+# ADR 0001 — Go API and Agent
+Status: accepted by project owner (supersedes original PHP/Laravel proposal).
+Use Go for the non-root API, root Agent and CLI. Keep React, Vite, TypeScript, Tailwind, Lucide and local Inter for UI; preserve the monorepo. Use Go net/http and embed for the panel's own HTTPS and assets. SQLite is planned for phase 1; no database required for ping. Ubuntu 24.04 first, with Nginx for hosted sites later. This removes runtime PHP and web server dependencies from the panel itself. Separate processes and Unix socket remain the privilege boundary. Auth, persistent jobs and migrations need explicit implementation and testing in later phases.
