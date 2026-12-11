@@ -33,5 +33,7 @@ for f in bluecloude-site-create.socket bluecloude-site-create@.service bluecloud
         install -m 0644 "$ROOT/installer/systemd/$f" "$target"
     fi
 done
+install -m 0644 "$ROOT/installer/systemd/bluecloude-panel.tmpfiles" /etc/tmpfiles.d/bluecloude-panel.conf
+systemd-tmpfiles --create /etc/tmpfiles.d/bluecloude-panel.conf
 systemctl daemon-reload
 systemctl enable --now bluecloude-root-recovery.timer bluecloude-mariadb.socket

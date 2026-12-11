@@ -211,8 +211,8 @@ while IFS= read -r usr; do
     fi
 done < <(collect_managed_users)
 
-# Remove residual lock files owned by BlueCloude.
-rm -f -- /run/lock/bluecloude-preview-sites.lock
+# Remove residual lock files and tmpfiles config owned by BlueCloude.
+rm -f -- /run/lock/bluecloude-preview-sites.lock /etc/tmpfiles.d/bluecloude-panel.conf
 
 systemctl daemon-reload
 systemctl reset-failed 2>/dev/null || true
