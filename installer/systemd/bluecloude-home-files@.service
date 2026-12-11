@@ -3,8 +3,6 @@ Description=BlueCloude native account home File Manager worker
 
 [Service]
 Type=simple
-User=root
-Group=root
 ExecStart=/usr/bin/python3 -I /opt/hosting-panel/current/hosting-tools/installer/home-files-request.py
 StandardInput=socket
 StandardOutput=socket

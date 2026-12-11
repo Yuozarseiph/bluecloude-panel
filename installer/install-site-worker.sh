@@ -25,7 +25,7 @@ for f in bluecloude-site-create.socket bluecloude-site-create@.service bluecloud
         if [[ $f == bluecloude-static-publish.socket ]] &&
             sed -e '/^# Allow a retiring worker /d' -e 's/^MaxConnections=17$/MaxConnections=1/' -e 's/^Backlog=17$/Backlog=2/' "$ROOT/installer/systemd/$f" | cmp -s - "$target"; then
             install -m 0644 "$ROOT/installer/systemd/$f" "$target"
-        elif [[ $f == bluecloude-account@.service ]]; then
+        elif [[ $f == bluecloude-account@.service || $f == bluecloude-home-files@.service ]]; then
             install -m 0644 "$ROOT/installer/systemd/$f" "$target"
         else
             echo "Unexpected existing worker unit: $target" >&2
