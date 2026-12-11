@@ -1,0 +1,15 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {buildHomeFolders,inventoryEndpoint} from '../src/fileManagerHome.ts';
+const alice={user_id:2,login:'alice',role:'user'},bob={user_id:3,login:'bob',role:'custom:viewer'},admin={user_id:1,login:'admin',role:'admin'};
+const site=domain=>({domain,document_root:'/var/lib/bluecloude-preview-sites/'+domain,php_preview:false});
+const inventory={accounts:[{user_id:2,login:'alice',enabled:true},{user_id:3,login:'bob',enabled:true}],owners:[{domain:'alice.test',user_id:2,login:'alice'},{domain:'sub.alice.test',user_id:2,login:'alice'},{domain:'bob.test',user_id:3,login:'bob'}],sites:['alice.test','sub.alice.test','bob.test','admin.test'].map(site)};
+const names=folders=>folders.map(f=>[f.name,f.sites.map(s=>s.domain)]);
+test('admin groups managed sites by actual owner and unassigned pool',()=>assert.deepEqual(names(buildHomeFolders(inventory,admin)),[['Administrator websites',['admin.test']],['alice',['alice.test','sub.alice.test']],['bob',['bob.test']]]));
+test('ordinary account sees only owned domains even with a global inventory response',()=>assert.deepEqual(names(buildHomeFolders(inventory,alice)),[['alice',['alice.test','sub.alice.test']]]));
+test('custom roles never switch to administrator inventory',()=>{assert.equal(inventoryEndpoint(bob),'/api/v1/account/sites');assert.equal(inventoryEndpoint(admin),'/api/v1/admin/hosting');assert.deepEqual(names(buildHomeFolders(inventory,bob)),[['bob',['bob.test']]]);});
+test('no assigned account does not expose sites',()=>assert.deepEqual(names(buildHomeFolders(inventory,{user_id:7,login:'newuser',role:'user'})),[['newuser',[]]]));
+test('disabled account has no file navigation',()=>assert.deepEqual(names(buildHomeFolders({...inventory,accounts:inventory.accounts.map(a=>({...a,enabled:false}))},alice)),[['alice',[]]]));
+test('duplicate owners and missing admin owner mapping fail closed',()=>{assert.throws(()=>buildHomeFolders({...inventory,owners:[...inventory.owners,inventory.owners[0]]},alice));assert.throws(()=>buildHomeFolders({...inventory,accounts:[]},admin));});
+test('reject malformed domains and duplicate site inventory',()=>{assert.throws(()=>buildHomeFolders({...inventory,sites:[site('../alice.test')]},alice));assert.throws(()=>buildHomeFolders({...inventory,sites:[...inventory.sites,inventory.sites[0]]},alice));});
+test('revoked ownership disappears on refresh',()=>assert.deepEqual(names(buildHomeFolders({...inventory,owners:inventory.owners.filter(o=>o.user_id!==2)},alice)),[['alice',[]]]));
