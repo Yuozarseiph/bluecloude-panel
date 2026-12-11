@@ -47,6 +47,7 @@ CORE_UNITS=(
     bluecloude-site-create.socket
     bluecloude-static-publish.socket
     bluecloude-mariadb.socket
+    bluecloude-account.socket
     bluecloude-root-recovery.timer
     bluecloude-root-recovery.service
     bluecloude-preview-nginx.service
@@ -55,12 +56,14 @@ TEMPLATE_UNITS=(
     bluecloude-site-create@.service
     bluecloude-static-publish@.service
     bluecloude-mariadb@.service
+    bluecloude-account@.service
     bluecloude-php-preview@.service
 )
 MANAGED_PATHS_BIN=(/opt/hosting-panel /run/hosting-panel)
 MANAGED_PATHS_DATA=(
     /etc/hosting-panel
     /var/lib/hosting-panel
+    /var/lib/hosting-panel-homes
     /var/lib/bluecloude-preview-sites
     /var/lib/bluecloude-php-preview
     /etc/bluecloude-php-preview

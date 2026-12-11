@@ -1,0 +1,21 @@
+[Unit]
+Description=BlueCloude restricted account provisioning and resource limit request
+
+[Service]
+Type=simple
+User=root
+Group=root
+ExecStart=/usr/bin/python3 -I /opt/hosting-panel/current/hosting-tools/installer/account-request.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=45s
+TimeoutStopSec=10s
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ReadWritePaths=/home /etc/systemd/system /etc/passwd /etc/group /etc/shadow /etc/gshadow /etc/subuid /etc/subgid /etc/hosting-panel /var/lib/hosting-panel-homes /run/lock
+RestrictAddressFamilies=AF_UNIX
+UMask=0022

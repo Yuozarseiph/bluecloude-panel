@@ -369,6 +369,13 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 		if e = m.store.PutHostingAccountPackageLimits(ctx, d, login, max, x.PackageName, limits, time.Now()); e != nil {
 			return fail(e)
 		}
+		if uid, err := m.store.HostingAccountIDByLogin(ctx, d, login, time.Now()); err == nil && uid > 0 {
+			if max == 0 && x.PackageName == "" {
+				_ = callAccountWorker(ctx, "remove_limits", uid)
+			} else {
+				_ = callAccountWorker(ctx, "provision", uid)
+			}
+		}
 	case "/api/v1/admin/hosting/package", "/api/v1/admin/hosting/package/delete":
 		if !mutation(w, r, s) {
 			return true
@@ -415,6 +422,13 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 		}
 		if e = m.store.PutHostingPackageLimits(ctx, d, x.Name, max, limits, remove, time.Now()); e != nil {
 			return fail(e)
+		}
+		if !remove {
+			if linkedIDs, err := m.store.HostingAccountIDsByPackage(ctx, d, x.Name, time.Now()); err == nil {
+				for _, uid := range linkedIDs {
+					_ = callAccountWorker(ctx, "limits", uid)
+				}
+			}
 		}
 	case "/api/v1/admin/hosting/assign":
 		if !mutation(w, r, s) {

@@ -529,3 +529,47 @@ func (s *Store) DeleteHostingDatabase(ctx context.Context, d [32]byte, admin boo
 	}
 	return ownerID, tx.Commit()
 }
+
+// HostingAccountIDByLogin resolves a panel login to its stable user ID.
+func (s *Store) HostingAccountIDByLogin(ctx context.Context, d [32]byte, login string, now time.Time) (int64, error) {
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return 0, e
+	}
+	defer tx.Rollback()
+	if _, _, e = actor(ctx, tx, d, true, now.Unix()); e != nil {
+		return 0, e
+	}
+	var id int64
+	e = tx.QueryRowContext(ctx, `SELECT id FROM users WHERE login_name=?`, login).Scan(&id)
+	if errors.Is(e, sql.ErrNoRows) {
+		return 0, ErrAccountNotFound
+	}
+	return id, e
+}
+
+// HostingAccountIDsByPackage returns all enabled hosting account user IDs linked to a package.
+func (s *Store) HostingAccountIDsByPackage(ctx context.Context, d [32]byte, packageName string, now time.Time) ([]int64, error) {
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return nil, e
+	}
+	defer tx.Rollback()
+	if _, _, e = actor(ctx, tx, d, true, now.Unix()); e != nil {
+		return nil, e
+	}
+	rows, e := tx.QueryContext(ctx, `SELECT h.user_id FROM hosting_accounts h JOIN users u ON u.id=h.user_id WHERE h.package_name=? AND u.enabled=1 ORDER BY h.user_id LIMIT 101`, packageName)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if e = rows.Scan(&id); e != nil {
+			return nil, e
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}

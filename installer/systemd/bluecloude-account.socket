@@ -1,0 +1,16 @@
+[Unit]
+Description=BlueCloude restricted account provisioning and resource limit socket
+
+[Socket]
+ListenStream=/run/hosting-panel/account.sock
+SocketUser=root
+SocketGroup=hosting-panel-api
+SocketMode=0660
+DirectoryMode=0755
+Accept=yes
+MaxConnections=4
+Backlog=8
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target
