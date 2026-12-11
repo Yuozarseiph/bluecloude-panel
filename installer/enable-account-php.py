@@ -45,9 +45,6 @@ def ensure_bind_mount(account_name: str, home: pathlib.Path) -> pathlib.Path:
     MOUNT_BASE.mkdir(mode=0o755, exist_ok=True)
     target = MOUNT_BASE / account_name
     target.mkdir(mode=0o755, exist_ok=True)
-    chk = subprocess.run(["mountpoint", "-q", str(target)], check=False)
-    if chk.returncode != 0:
-        run(["mount", "--bind", str(home), str(target)])
     return target
 
 
@@ -98,7 +95,9 @@ def ensure_nginx_group_dropin(account_name: str) -> None:
     drop_dir = SYSTEMD_DIR / "bluecloude-preview-nginx.service.d"
     drop_dir.mkdir(mode=0o755, exist_ok=True)
     dropin = drop_dir / f"60-home-{account_name}.conf"
-    content = f"[Service]\nSupplementaryGroups={account_name}\n"
+    home = pathlib.Path(f"/home/{account_name}")
+    target = MOUNT_BASE / account_name
+    content = f"[Service]\nSupplementaryGroups={account_name}\nBindReadOnlyPaths={home}:{target}\n"
     if not dropin.is_file() or dropin.read_text(encoding="utf-8") != content:
         dropin.write_text(content, encoding="utf-8")
         os.chmod(dropin, 0o644)
