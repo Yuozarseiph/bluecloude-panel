@@ -2,7 +2,7 @@
 
 A lightweight, self-hosted web hosting control panel built with Go and React.
 
-**Current development target:** v0.5.7 — standalone administrator File Manager, atomic multi-file operations, ZIP extraction/export and stronger shared light/dark contrast. v0.5.6 installed acceptance passed; v0.5.7 installed acceptance is pending.
+**Current release:** v0.5.26 — Gate 1–6 multi-tenant hosting milestone: isolated Linux accounts (`bcacct-<id>`), shared systemd cgroup v2 resource limits, MariaDB loopback isolation & self-service databases, Native Account File Manager directly on `/home/bcacct-<id>`, isolated dynamic PHP 8.3 FPM hosting, and uninstaller (`installer/uninstall.sh`). See `PLAN.md` for verified VM test evidence.
 
 The unprivileged Go HTTPS API embeds a React interface and communicates with a separate privileged Go agent using a Unix socket. SQLite stores identity state outside the release directory. No PHP, Laravel, Composer, Nginx or Apache is required for the panel itself.
 
