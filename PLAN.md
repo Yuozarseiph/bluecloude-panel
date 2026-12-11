@@ -10,7 +10,7 @@ Architecture: React/TypeScript/Vite/Tailwind/Lucide UI, unprivileged Go HTTPS AP
 
 ## 2. Current checkpoint — Phase 0 / v0.2.0 alpha
 
-**Status: Foundation remains OPEN for final acceptance. The owner authorized starting Phase 1.1 implementation in parallel; no authenticated release may be deployed or certified until the open gates pass.**
+**Status: Foundation remains OPEN for final acceptance. The owner authorized starting Phase 1.1 implementation in parallel; the owner has authorized an integrated authenticated preview on the existing isolated development VM. Public exposure and release acceptance remain blocked until the gates pass.**
 
 ### Verified from the owner's reported terminal output
 
@@ -72,15 +72,20 @@ The owner has authorized Phase 1.1 development while outstanding Foundation acce
 - [x] At `b5d2288498acbf681dee2546c465b4418ddf01f4`, `tests/test-identity.sh` exited 0 using the existing SOCKS5 tunnel and Go 1.27.5. Storage, Argon2id known vector/verification, limiter and cancellation, atomic/concurrent administrator bootstrap, audit rollback, policy, race and vet passed. The CLI refused noninteractive input and hid the synthetic password; private DB, normalized admin and audit verified. Measured hash time 85.75615 ms for one reported sample (not a load benchmark).
 - [x] Test dependencies: modernc.org/sqlite v1.64.0, golang.org/x/crypto v0.61.0, golang.org/x/term v0.49.0; selected golang.org/x/sys v0.51.0. All modules verified; test go.sum SHA-256 `ffe7e4522a1bb51a781be0a56c2969b036f2d28e85962b71d9036696fc18419b`. No live files changed. Production lock and vulnerability/license review remain open.
 
-**Active delivery: Phase 1.1.3–1.1.4 — Sessions and authenticated HTTP.** Add opaque 256-bit bearer tokens/digests, separate random CSRF secrets, sliding 30-minute idle/12-hour absolute expiry, current account checks, per-account session cap, atomic login/logout audit, bounded process-local global/account throttling and the isolated login service. See ADR 0006. No schema, UI, root module, executable or installed service change. An isolated authenticated HTTP handler now enforces same-origin JSON mutations, cookie attributes, CSRF, default-deny API access, and admin-only agent ping. It is not wired to the installed API entry point. Rate limits reset on process restart; global session cleanup, audit retention and account-management revocation remain planned.
+### Phase 1.1.3–1.1.4 — VM integration evidence (owner-reported)
 
-Development evidence: reconstructed checkout with Go 1.23.2 `go test -race ./...` and `go vet ./...` passed. Tagged storage integration tests compiled without running (`CGO_ENABLED=0 go test -tags sqlite_integration -run '^$' ./panel-api/internal/storage`). Python SQLite executed the actual new SQL queries against the existing identity migration, including expiry, role, disable, audit rollback, persistence and cleanup. Network DNS prevents downloading the external modules here, so real Go SQLite/Argon2id login integration is pending on VM. Bash syntax passed.
+- [x] `56c000cc8289bedaf3ce4d4f270e2d5e0bc6562d`: `tests/test-sessions.sh` exited 0 with Go 1.27.5, real SQLite, Argon2id, session lifecycle, throttling, real HTTP identity integration, CSRF/authorization boundary checks, race/vet, and synthetic CLI bootstrap. Verified dependency manifest SHA-256 `ffe7e4522a1bb51a781be0a56c2969b036f2d28e85962b71d9036696fc18419b`. No live files changed by that test.
 
-Local verification for the combined delivery: reconstructed source, Go 1.23.2 `go test -race ./...` and `go vet ./...` passed, including HTTP boundary tests with an identity double. Real SQLite/Argon2id/HTTP integration is included in the independent VM runner but was not executed in the development container.
+### Active delivery — v0.3.0 integrated authentication preview
 
-Next: run `tests/test-sessions.sh` on VM as an ordinary user and verify exit 0. Then group the login UI, authenticated runtime/CLI, contract update, dependency lock, deployment/rollback and acceptance runner into the next functional delivery, rather than requiring a separate owner round trip for each substep. Keep build and test commands independent. Foundation acceptance, dependency/security review and public-exposure restrictions remain open.
+- Implemented: authenticated API executable, private SQLite state under `/var/lib/hosting-panel`, English login/logout UI preserving the dashboard and themes, interactive initial-admin setup in fresh install and upgrade, CLI status/bootstrap, secure cookie/CSRF flow, API contract, pinned scratch build manifest, transactional release-switch recovery and explicit development rollback. Existing agent and its v0.2.0 contract remain unchanged during upgrade.
+- Installer asks for a username (default `admin`) and hidden password twice only if the database is empty. Existing enabled administrator is retained. Non-empty databases without an enabled admin fail closed; password recovery is not included yet.
+- Build resolves dependencies only in a scratch source tree and compares generated go.sum SHA-256 against the owner-verified manifest. The root module remains the dependency-free test baseline; generated runtime manifests are retained with the installed release. Committing runtime go.mod/go.sum as canonical lockfiles remains a follow-up; dependency vulnerability/license review remains open.
+- Development checks for this delivery: untagged Go race tests and vet (Go 1.23.2), tagged storage test compilation, native Node tests 3/3 (Node v22.16.0), TypeScript transpilation syntax (not full type check), YAML and Bash/Python syntax, locale keys and actual SQLite bootstrap-state query passed. External module and npm registry DNS is unavailable in the development container. Full tagged Go build, Vite build, systemd deployment and browser acceptance have not run here.
+- VM deployment and final acceptance are pending: `bash installer/update.sh` (from v0.2.0), then `bash tests/test-auth-live.sh` (real TLS API, invalid password, foreign origin, administrator agent ping, CSRF denial, systemd restart persistence, logout, live Chromium). Verify browser manually through SSH. Do not expose port publicly.
+- The user requested fewer delivery round trips; combine implementation, deployment and real acceptance into one functional package. Do not claim a green deployed release until actual evidence is returned. Clean install, final CI, rollback and foundation checkpoint remain open. Next after authentication acceptance: user management/RBAC and monitoring.
 
-Suggested commit: `feat: add persistent sessions and authenticated HTTP endpoints`.
+Suggested commit: `feat: deploy integrated authentication preview v0.3.0`.
 
 ## 3. Roadmap and phase gates
 
@@ -108,8 +113,8 @@ Target series: v0.3.x, subject to acceptance.
 ### 1.1 — Authentication and persistent state
 
 - [ ] SQLite database, migrations, data directory and permissions; future MariaDB compatibility considered. Initial migration/connection layer added and isolated real-driver integration passed at `55fc62f`; root dependency lock, service provisioning and runtime integration remain pending.
-- [ ] Secure first-admin bootstrap and Argon2id implemented in isolated development scope; real dependency/CLI test gate passed at `b5d2288`. Session lifecycle, login/logout service and rate limits implemented in isolated development scope; real integration pending. HTTP, secure cookies and CSRF enforcement implemented in an isolated handler; real integration and runtime wiring remain pending.
-- [ ] Authentication UI matching existing design, i18n and access controls; unauthenticated API requests denied except explicitly public endpoints.
+- [ ] Secure first-admin bootstrap and Argon2id implemented in isolated development scope; real dependency/CLI test gate passed at `b5d2288`. Session lifecycle, login/logout service, rate limits and authenticated HTTP passed isolated VM integration at `56c000c`. Runtime wiring is implemented in this preview; live deployment and acceptance remain pending.
+- [ ] Authentication UI matching existing design and English locale implemented; live browser and unauthenticated API acceptance pending.
 - [ ] Test persistence across restart, login failure, session fixation/rotation, expiry, logout, CSRF, origin checks, bootstrap reuse and concurrent requests.
 - [ ] Deployment/rollback plan preserves existing settings and data. A general updater with atomic release switching and safe migration compatibility is needed before routine upgrades.
 

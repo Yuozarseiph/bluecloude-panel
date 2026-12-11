@@ -1,3 +1,5 @@
+//go:build linux && phase1_auth
+
 package main
 
 import (
@@ -8,9 +10,12 @@ import (
 	"fmt"
 	"hosting-panel/contracts/protocol"
 	"hosting-panel/panel-api/internal/api"
+	"hosting-panel/panel-api/internal/auth"
+	"hosting-panel/panel-api/internal/storage"
 	"hosting-panel/panel-api/web"
 	"io/fs"
 	"log"
+	_ "modernc.org/sqlite"
 	"net"
 	"net/http"
 	"os"
@@ -20,7 +25,7 @@ import (
 	"time"
 )
 
-const version = "0.2.0"
+const version = "0.3.0"
 
 func main() {
 	port := flag.Int("port", 8443, "loopback HTTPS port")
@@ -28,7 +33,7 @@ func main() {
 	contracts := flag.String("contracts", "contracts/agent/v1", "agent schemas")
 	cert := flag.String("cert", "/etc/hosting-panel/tls/cert.pem", "TLS certificate")
 	key := flag.String("key", "/etc/hosting-panel/tls/key.pem", "TLS key")
-	dev := flag.Bool("dev-http", false, "development loopback HTTP only")
+	state := flag.String("state-dir", "/var/lib/hosting-panel", "private SQLite state directory")
 	showVersion := flag.Bool("version", false, "print version")
 	flag.Parse()
 	if *showVersion {
@@ -47,19 +52,22 @@ func main() {
 		logger.Fatal(err)
 	}
 	assets := web.Files()
-	if _, err = fs.Stat(assets, "index.html"); err != nil && !*dev {
+	if _, err = fs.Stat(assets, "index.html"); err != nil {
 		logger.Fatal("UI not embedded; run installer/build.sh")
 	}
-	srv := &http.Server{Addr: net.JoinHostPort("127.0.0.1", strconv.Itoa(*port)), Handler: api.New(api.AgentClient{Socket: *socket, Contracts: c}, assets, logger), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 12 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
+	initCtx, cancelInit := context.WithTimeout(context.Background(), 30*time.Second)
+	store, err := storage.Open(initCtx, *state)
+	cancelInit()
+	if err != nil {
+		logger.Fatal(err)
+	}
+	defer store.Close()
+	srv := &http.Server{Addr: net.JoinHostPort("127.0.0.1", strconv.Itoa(*port)), Handler: api.NewAuthenticated(api.AgentClient{Socket: *socket, Contracts: c}, assets, logger, auth.NewLoginService(store)), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 12 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	done := make(chan error, 1)
 	go func() {
-		if *dev {
-			done <- srv.ListenAndServe()
-		} else {
-			done <- srv.ListenAndServeTLS(*cert, *key)
-		}
+		done <- srv.ListenAndServeTLS(*cert, *key)
 	}()
 	select {
 	case err = <-done:

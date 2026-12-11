@@ -2,28 +2,22 @@
 
 A lightweight, self-hosted web hosting control panel built with Go and React.
 
-**Current version:** 0.2.0 — Phase 0 (Foundation, alpha)
+**Current development target:** v0.3.0 — Phase 1.1 integrated authentication preview. Deployment and acceptance are pending; this is not a production release.
 
-BlueCloude Panel separates the unprivileged HTTPS API from a privileged system agent using a local Unix socket. The React interface is embedded into the API binary after building. The panel itself does not require PHP, Laravel, Composer, Nginx or Apache at runtime.
+The unprivileged Go HTTPS API embeds a React interface and communicates with a separate privileged Go agent using a Unix socket. SQLite stores identity state outside the release directory. No PHP, Laravel, Composer, Nginx or Apache is required for the panel itself.
 
-## Project status
+## Status and scope
 
-The foundation provides a dashboard, API health checks and real agent connectivity. Authentication, user management, site provisioning, databases, DNS, email, SSL management and backups are planned features, not available in this release.
-
-The owner reported a successful release metadata repair, navigation hotfix, VM smoke checks, Go race/vet tests, frontend unit tests and live Chromium E2E. Foundation CI succeeded at commit `ed624d8` (as previously checked). The owner also repeated the independent VM and browser tests at this revision successfully. See `PLAN.md` for current acceptance status and `docs/test-report.md` for the historical report. The owner subsequently reported npm audit findings in development-only Vitest dependencies. The replacement Node.js test runner is being validated. A fresh audit, locked build, CI, clean installation and final checkpoint are still required.
-
-**Development use only.** This release has no authentication. Do not expose it to a public network.
+The preview implements first-administrator setup, Argon2id passwords, login/logout, persistent sessions, role enforcement for agent access, CSRF, login throttling, audit events and the existing dashboard. Site provisioning, user-management UI, hosting services, password recovery, TOTP and further hardening remain planned. See `PLAN.md` for verified evidence and outstanding acceptance gates. **Keep the panel bound to loopback and access via SSH.**
 
 ## Requirements
 
-- Ubuntu Server 24.04 LTS with systemd and sudo access
+- Ubuntu Server 24.04 LTS with systemd, sudo and an interactive terminal
 - Recommended test VM: 2 vCPUs, 4 GB RAM and 40 GB storage
-- Internet access for source builds and dependencies
-- A clean VM checkpoint before installation
+- Internet access for dependencies; a clean VM checkpoint or backup before deployment
+- Reviewed `panel-ui/package-lock.json` in the committed checkout
 
-## Installation
-
-Clone the repository into a clean directory and run the installer from its root:
+## Fresh installation
 
 ```bash
 git clone https://github.com/Yuozarseiph/bluecloude-panel.git
@@ -31,129 +25,87 @@ cd bluecloude-panel
 sudo bash installer/install.sh
 ```
 
-The installer obtains Go, the tested Node.js v22.24.0 distribution (with checksum verification), and the locked frontend dependencies for the source build. The tracked `panel-ui/package-lock.json` is required. No PHP, Nginx or MariaDB services are installed in Phase 0. A failed installation attempts to clean up panel files and services; APT packages may remain installed.
+The installer builds unprivileged, uses Node v22.24.0 and Go 1.27.5, checks the frontend lock and verified Go checksum manifest, creates a private SQLite directory and asks for the first administrator username (default `admin`), password and confirmation. Choose a password at least 15 characters long and no more than 256 UTF-8 bytes. Input is hidden, never passed as a command argument or saved to Git. The default HTTPS port is 8443; `sudo PANEL_PORT=9443 bash installer/install.sh` selects another port for initial installation. Installation failure attempts to remove newly created panel files and accounts; APT packages can remain.
 
-The default HTTPS port is 8443. To select a different port on initial installation:
+## Upgrade from v0.2.0
+
+From the regular SSH user, on the development VM only:
 
 ```bash
-sudo PANEL_PORT=9443 bash installer/install.sh
+git pull --ff-only origin main
+bash installer/update.sh
 ```
 
-The installer is not a general upgrade or uninstall tool. Re-running it against a successful installation checks the existing release. Use a VM checkpoint for recovery.
+The updater builds the committed revision in a temporary directory, retains the existing root agent and contracts, prompts for the initial administrator before activating the authenticated release, preserves TLS and the previous release, and restores the old API on a caught deployment failure. Existing enabled administrators are retained. The updater supports this specific transition, not arbitrary future upgrades. If a valid admin does not exist in a non-empty DB, setup fails closed.
 
-## Accessing the panel
-
-The HTTPS API binds only to `127.0.0.1`. Open an SSH tunnel from your workstation (replace the username and server address):
+## Access
 
 ```bash
 ssh -L 8443:127.0.0.1:8443 USER@SERVER_IP
 ```
 
-Keep the SSH session open and navigate directly to `https://localhost:8443/` in your browser. The development TLS certificate is self-signed. Verify its fingerprint before accepting it:
+Open `https://localhost:8443/` with the SSH session running. Verify the development TLS certificate fingerprint before trusting it:
 
 ```bash
 openssl x509 -in /etc/hosting-panel/tls/cert.pem -noout -fingerprint -sha256
 ```
 
-The installer does not open UFW ports. Do not expose the unauthenticated API publicly.
+Sign in using the credentials chosen during setup. There is no default password. The dashboard retains its light/dark theme and feature layout; planned hosting actions are still disabled. The installer does not open firewall ports.
 
-## Updating from Git
+## Independent tests
 
-Review and commit changes on the development workstation, then update the server source checkout:
+Build and test are separate. On the existing development VM after deployment:
 
 ```bash
-git pull --ff-only origin main
+bash tests/test-auth-live.sh
 ```
 
-Pulling source changes does not replace the running binaries. For the Phase 0 navigation hotfix only, run the following as a regular user:
+The interactive test checks installed TLS, real credentials, invalid credentials, forbidden origins, administrator-only agent access, CSRF, persistence across API systemd restart, logout/revocation, and real Chromium UI login, dashboard, theme and logout. It asks for the administrator credentials again; a private temporary tmpfs file is used solely for the Playwright worker and removed when the runner exits. Browser screenshots, video and traces are disabled. The test briefly restarts only the panel API. Run `sudo bash tests/test-vm.sh` for the noncredential smoke checks alone.
+
+To validate source separately (requires gcc for race tests):
 
 ```bash
-bash installer/update.sh
-```
-
-A general-purpose release updater and rollback command are planned. Follow the deployment instructions for each release.
-
-## Testing
-
-Tests are separate from builds. On an installed VM:
-
-```bash
-sudo bash tests/test-vm.sh
-sudo -u hosting-panel-api /opt/hosting-panel/current/bin/panel-cli status
-```
-
-For this foundation build, use Go 1.22+ and Node.js v22.24.0 as a non-root user. This tested toolchain is not a production security certification:
-
-```bash
-bash installer/build.sh
 bash tests/test-local.sh
-(cd panel-ui && npm test)
+bash tests/test-sessions.sh
+bash installer/build.sh
 ```
 
-Frontend unit tests use the built-in Node.js test runner and native TypeScript type stripping. Keep Playwright for browser E2E tests. Run `npm audit --package-lock-only --audit-level=moderate` before installing dependencies; do not use forced upgrades as an automatic repair.
+The root Go module remains the dependency-free baseline; the full authenticated build uses the pinned generated manifest in an isolated source tree. Runtime manifests are retained in the release build manifest. Use the build script rather than building the authenticated API with an untagged `go build`. The frontend uses native Node tests and Playwright; audit the npm lock before installing. Do not use forced upgrades as an automatic repair.
 
-For browser E2E tests in an environment with Node.js and access to the installed panel:
+## Rollback
+
+For an existing upgraded development VM with the retained v0.2.0 release:
 
 ```bash
-cd panel-ui
-npm ci
-npx playwright install chromium
-npm run test:e2e
+sudo bash installer/rollback.sh --allow-unauthenticated-loopback
 ```
 
-Prefer the independent VM runner, `bash tests/test-foundation.sh`, which verifies TLS and uses the installed development certificate for the local browser test. Set `PANEL_E2E_URL` for the target HTTPS URL and `PANEL_E2E_CERT` for the development public certificate if invoking Playwright directly.
+**This restores the unauthenticated loopback-only foundation.** It retains the SQLite database and archives the inactive authenticated release. It is not a production rollback mechanism or a database restore. Keep a VM checkpoint and an independent backup as appropriate. Do not use it to expose the old API.
 
-## Local development
-
-Run the following commands in separate terminals from the repository root:
-
-```bash
-mkdir -p -m 700 "$HOME/.hosting-panel-dev"
-go run ./panel-agent/cmd/panel-agent --contracts contracts/agent/v1 --socket "$HOME/.hosting-panel-dev/agent.sock"
-```
-
-```bash
-go run ./panel-api/cmd/panel-api --dev-http --port 8000 --socket "$HOME/.hosting-panel-dev/agent.sock"
-```
-
-```bash
-cd panel-ui
-npm run dev
-```
-
-The development UI is available at `http://127.0.0.1:5173`.
-
-## Repository structure
-
-```text
-panel-ui/       React, TypeScript, Vite, Tailwind CSS and Lucide
-panel-api/      Unprivileged Go HTTPS API and embedded frontend
-panel-agent/    Privileged Go system agent and service drivers
-panel-cli/      Go command-line interface
-contracts/      API and agent protocol contracts
-installer/      Build, installation and deployment scripts
-tests/         Independent test scripts
-docs/          Architecture, decisions and roadmap
-```
-
-## Installed paths
+## Repository and installed paths
 
 | Path | Purpose |
 | --- | --- |
-| `/opt/hosting-panel/current/bin/` | API, agent and CLI binaries |
-| `/opt/hosting-panel/releases/0.2.0/` | Installed release and build manifest |
-| `/etc/hosting-panel/` | Port and TLS configuration |
-| `/run/hosting-panel/agent.sock` | Local agent socket (mode 0660) |
+| `panel-ui/` | React, TypeScript, Vite, Tailwind, Lucide |
+| `panel-api/` | HTTPS API, auth and SQLite storage |
+| `panel-agent/` | Privileged agent and future drivers |
+| `panel-cli/` | CLI |
+| `contracts/` | API/agent contracts |
+| `installer/` | Separate build, install, upgrade and rollback |
+| `tests/` | Independent tests |
+| `docs/`, `AGENT.md`, `PLAN.md` | Architecture, rules, roadmap and evidence |
+| `/opt/hosting-panel/current/` | Active release |
+| `/opt/hosting-panel/releases/` | Retained release directories |
+| `/etc/hosting-panel/` | Configuration and TLS |
+| `/var/lib/hosting-panel/panel.sqlite3` | Private persistent state |
+| `/run/hosting-panel/agent.sock` | Local Unix socket |
 
 Service diagnostics:
 
 ```bash
 sudo systemctl status hosting-panel-api.service hosting-panel-agent.socket hosting-panel-agent.service --no-pager
 sudo journalctl -u hosting-panel-api.service -u hosting-panel-agent.service -n 100 --no-pager
+sudo -u hosting-panel-api /opt/hosting-panel/current/bin/panel-cli status
 ```
 
-## Development roadmap
-
-Phase 0 establishes the foundation. Subsequent phases cover authentication and domains, TLS certificate management, file management, databases, cron and backups, DNS, email, additional web servers and distributions, and production hardening.
-
-The production release process, signed artifacts, reviewed dependency lockfiles and commercial licensing are not finalized.
+The status CLI reports public API health without bypassing authentication. The integrated preview keeps the agent protocol at 0.2.0. Public release, signed artifacts, full dependency security review and commercial licensing are not finalized.

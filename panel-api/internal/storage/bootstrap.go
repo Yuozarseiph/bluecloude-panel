@@ -52,3 +52,11 @@ func (s *Store) CreateInitialAdmin(ctx context.Context, login, passwordHash stri
 	}
 	return id, nil
 }
+
+// BootstrapState distinguishes a new database from an already configured one.
+// A database with users but without an enabled administrator requires explicit
+// recovery; it must never be treated as a fresh installation.
+func (s *Store) BootstrapState(ctx context.Context) (users, admins int, err error) {
+	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(CASE WHEN role='admin' AND enabled=1 THEN 1 ELSE 0 END),0) FROM users`).Scan(&users, &admins)
+	return
+}

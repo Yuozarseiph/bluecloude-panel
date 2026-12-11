@@ -91,3 +91,24 @@ func TestBootstrapRejectsExistingNonAdmin(t *testing.T) {
 		t.Fatalf("existing user: %v", err)
 	}
 }
+
+func TestBootstrapState(t *testing.T) {
+	ctx := testContext(t)
+	s := testOpen(t, privateTempDir(t))
+	check := func(users, admins int) {
+		t.Helper()
+		u, a, err := s.BootstrapState(ctx)
+		if err != nil || u != users || a != admins {
+			t.Fatalf("bootstrap state: %d %d %v", u, a, err)
+		}
+	}
+	check(0, 0)
+	if _, err := s.CreateInitialAdmin(ctx, "admin", "fixture-only-hash"); err != nil {
+		t.Fatal(err)
+	}
+	check(1, 1)
+	if _, err := s.db.ExecContext(ctx, `UPDATE users SET enabled=0 WHERE login_name='admin'`); err != nil {
+		t.Fatal(err)
+	}
+	check(1, 0)
+}

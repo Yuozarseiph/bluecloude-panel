@@ -53,7 +53,7 @@ python3 - "$work/bootstrap" "$work/cli-state" <<'PY'
 import errno, os, pty, select, sqlite3, subprocess, sys, termios, time
 binary, directory = sys.argv[1:]
 os.mkdir(directory, 0o700)
-args = [binary, '--state-dir', directory, '--login', 'AdMin']
+args = [binary, '--state-dir', directory, '--ensure']
 p = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
 assert p.returncode != 0 and b'interactive terminal required' in p.stderr
 assert not os.path.exists(os.path.join(directory, 'panel.sqlite3'))
@@ -88,6 +88,9 @@ try:
                 raise TimeoutError('terminal echo was not disabled')
             time.sleep(0.01)
         os.write(fd, password + b'\n')
+    while b'Administrator username [admin]: ' not in output:
+        if not read_more(): raise AssertionError('missing username prompt')
+    os.write(fd, b'AdMin\n')
     reply(b'New administrator password: ')
     reply(b'Confirm password: ')
     while read_more():
@@ -113,7 +116,33 @@ with sqlite3.connect(path) as db:
     assert row[0][1].startswith('$argon2id$v=19$m=65536,t=3,p=2$')
     assert password.decode() not in row[0][1]
     assert db.execute("SELECT count(*) FROM audit_events WHERE event_code='auth.bootstrap' AND outcome='success'").fetchone()[0] == 1
-print('CLI: noninteractive refusal, hidden input, private DB, normalized administrator and audit PASS')
+pid, fd = pty.fork()
+if pid == 0:
+    os.execv(binary, args)
+repeat = bytearray()
+try:
+    deadline = time.monotonic() + 30
+    while True:
+        if not select.select([fd], [], [], max(0, deadline-time.monotonic()))[0]:
+            raise TimeoutError('repeat bootstrap unexpectedly prompted or stalled')
+        try: data = os.read(fd, 4096)
+        except OSError as err:
+            if err.errno == errno.EIO: break
+            raise
+        if not data: break
+        repeat.extend(data)
+    _, status = os.waitpid(pid, 0)
+    pid = 0
+    assert os.waitstatus_to_exitcode(status) == 0
+    assert b'Existing enabled administrator retained.' in repeat
+    assert b'password:' not in repeat.lower()
+finally:
+    os.close(fd)
+    if pid:
+        try: os.kill(pid, 9)
+        except ProcessLookupError: pass
+        os.waitpid(pid, 0)
+print('CLI: interactive setup, hidden input, repeat setup preserves administrator, private DB and audit PASS')
 PY
 printf '\n[sessions] Test dependency manifest (not installed)\n'
 cat go.mod

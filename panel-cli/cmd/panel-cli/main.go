@@ -8,18 +8,35 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
 func run() error {
+	if len(os.Args) > 1 && os.Args[1] == "bootstrap" {
+		if len(os.Args) != 3 {
+			return fmt.Errorf("usage: panel-cli bootstrap LOGIN (run as hosting-panel-api)")
+		}
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		exe, err = filepath.EvalSymlinks(exe)
+		if err != nil {
+			return err
+		}
+		bin := filepath.Join(filepath.Dir(exe), "panel-admin-bootstrap")
+		return syscall.Exec(bin, []string{bin, "--state-dir", "/var/lib/hosting-panel", "--login", os.Args[2]}, os.Environ())
+	}
 	flag.Parse()
 	if flag.NArg() != 1 {
-		return fmt.Errorf("usage: panel-cli status | version")
+		return fmt.Errorf("usage: panel-cli status | version | bootstrap LOGIN")
 	}
 	if flag.Arg(0) == "version" {
-		fmt.Println("0.2.0")
+		fmt.Println("0.3.0")
 		return nil
 	}
 	if flag.Arg(0) != "status" {
@@ -42,7 +59,7 @@ func run() error {
 		return fmt.Errorf("invalid certificate")
 	}
 	client := &http.Client{Timeout: 6 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: roots, MinVersion: tls.VersionTLS12}}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	for _, path := range []string{"health", "agent/ping"} {
+	for _, path := range []string{"health"} {
 		res, e := client.Get(fmt.Sprintf("https://127.0.0.1:%d/api/v1/%s", port, path))
 		if e != nil {
 			return e

@@ -1,9 +1,10 @@
 //go:build linux && phase1_auth
 
-// Development-only local bootstrap command. Not installed by Phase 0.
+// Local first-administrator bootstrap command.
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -12,6 +13,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -34,23 +36,18 @@ func run() error {
 	flags := flag.NewFlagSet("panel-admin-bootstrap", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	login := flags.String("login", "", "administrator login")
-	stateDir := flags.String("state-dir", "", "absolute private development state directory")
-	if err := flags.Parse(os.Args[1:]); err != nil || flags.NArg() != 0 || *stateDir == "" || *login == "" {
-		return errors.New("usage: panel-admin-bootstrap --state-dir /absolute/private/directory --login admin (interactive terminal required)")
-	}
-	name, err := auth.NormalizeLogin(*login)
-	if err != nil {
-		return err
+	ensure := flags.Bool("ensure", false, "interactively create an admin only if no users exist")
+	stateDir := flags.String("state-dir", "", "absolute private state directory")
+	if err := flags.Parse(os.Args[1:]); err != nil || flags.NArg() != 0 || *stateDir == "" || (*ensure == (*login != "")) {
+		return errors.New("usage: panel-admin-bootstrap --state-dir /absolute/private/directory (--login admin | --ensure) (interactive terminal required)")
 	}
 	if !term.IsTerminal(int(os.Stdin.Fd())) {
 		return errors.New("interactive terminal required; passwords are never accepted from arguments, environment or a pipe")
 	}
-	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
-	if err != nil {
-		return errors.New("cannot open controlling terminal")
-	}
-	defer tty.Close()
-	fd := int(tty.Fd())
+	// Use the inherited terminal descriptor. The service identity need not
+	// be able to reopen the SSH user's /dev/tty after runuser.
+	tty := os.Stderr
+	fd := int(os.Stdin.Fd())
 	original, err := term.GetState(fd)
 	if err != nil {
 		return errors.New("cannot read terminal settings")
@@ -70,6 +67,40 @@ func run() error {
 		case <-done:
 		}
 	}()
+	if *ensure {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		s, err := storage.Open(ctx, *stateDir)
+		if err != nil {
+			cancel()
+			return err
+		}
+		users, admins, err := s.BootstrapState(ctx)
+		s.Close()
+		cancel()
+		if err != nil {
+			return err
+		}
+		if admins > 0 {
+			fmt.Println("Existing enabled administrator retained.")
+			return nil
+		}
+		if users > 0 {
+			return errors.New("users exist but no enabled administrator; explicit recovery required")
+		}
+		fmt.Fprint(tty, "Administrator username [admin]: ")
+		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
+		if err != nil {
+			return errors.New("cannot read administrator username")
+		}
+		*login = strings.TrimSpace(line)
+		if *login == "" {
+			*login = "admin"
+		}
+	}
+	name, err := auth.NormalizeLogin(*login)
+	if err != nil {
+		return err
+	}
 	fmt.Fprint(tty, "New administrator password: ")
 	password, err := term.ReadPassword(fd)
 	fmt.Fprintln(tty)

@@ -1,4 +1,4 @@
-name: Foundation CI
+name: BlueCloude CI
 on: [push, pull_request]
 permissions:
   contents: read
@@ -9,9 +9,14 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.23.x'
+          go-version: '1.27.5'
           cache: false
       - run: bash tests/test-local.sh
+      - run: bash tests/test-sessions.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.24.0'
+      - run: bash installer/build.sh
   ui-build-and-tests:
     runs-on: ubuntu-24.04
     steps:

@@ -5,13 +5,14 @@ ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 BASE=/opt/hosting-panel
 ETC=/etc/hosting-panel
 PORT=${PANEL_PORT:-8443}
-readonly PANEL_RELEASE_VERSION=0.2.0
+readonly PANEL_RELEASE_VERSION=0.3.0
 readonly PANEL_NODE_VERSION=v22.24.0
 UNITS=(hosting-panel-agent.socket hosting-panel-agent.service hosting-panel-api.service)
 fail(){ printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+[[ -t 0 ]] || fail 'Run interactively to initialize the administrator.'
 [[ $EUID == 0 ]] || fail 'Run with sudo on a clean Ubuntu 24.04 VM.'
 . /etc/os-release
-[[ $ID == ubuntu && $VERSION_ID == 24.04 ]] || fail 'Ubuntu 24.04 only in phase 0.'
+[[ $ID == ubuntu && $VERSION_ID == 24.04 ]] || fail 'Ubuntu 24.04 only.'
 [[ -d /run/systemd/system ]] || fail 'A booted systemd VM is required.'
 [[ $PORT =~ ^[0-9]{4,5}$ ]] && (( 10#$PORT >= 1024 && 10#$PORT <= 65535 )) || fail 'Invalid PANEL_PORT.'
 PORT=$((10#$PORT))
@@ -23,7 +24,7 @@ if [[ -f $ETC/phase0-installed && -L $BASE/current ]]; then
     runuser -u hosting-panel-api -- "$BASE/current/bin/panel-cli" status
     exit 0
 fi
-[[ ! -e $BASE && ! -L $BASE && ! -e $ETC && ! -L $ETC ]] || fail 'Existing or partial installation detected.'
+[[ ! -e $BASE && ! -L $BASE && ! -e $ETC && ! -L $ETC && ! -e /var/lib/hosting-panel && ! -L /var/lib/hosting-panel ]] || fail 'Existing or partial installation detected.'
 for unit in "${UNITS[@]}"; do [[ ! -e /etc/systemd/system/$unit && ! -L /etc/systemd/system/$unit ]] || fail "Existing unit: $unit"; done
 for name in hosting-panel-api hosting-panel-build; do
     ! getent passwd "$name" >/dev/null && ! getent group "$name" >/dev/null || fail "Existing account or group: $name"
@@ -51,7 +52,7 @@ rollback(){
             systemctl disable hosting-panel-api.service hosting-panel-agent.socket 2>/dev/null || true
             for unit in "${UNITS[@]}"; do rm -f -- "/etc/systemd/system/$unit"; done
             systemctl daemon-reload || true
-            rm -rf -- "$BASE" "$ETC"
+            rm -rf -- "$BASE" "$ETC" /var/lib/hosting-panel
         fi
         for name in "${created_accounts[@]}"; do userdel "$name" 2>/dev/null || true; if getent group "$name" >/dev/null; then groupdel "$name" 2>/dev/null || true; fi; done
     fi
@@ -70,7 +71,7 @@ install -d -m 0755 "$release/bin" "$release/build-manifest" "$ETC"
 stage=$(mktemp -d /var/tmp/hosting-panel.XXXXXXXX)
 chmod 0755 "$stage"
 install -d -o hosting-panel-build -g hosting-panel-build -m 0750 "$stage/work" "$stage/home"
-cp -a -- "$ROOT/go.mod" "$ROOT/panel-ui" "$ROOT/panel-api" "$ROOT/panel-agent" "$ROOT/panel-cli" "$ROOT/contracts" "$stage/work/"
+cp -a -- "$ROOT/go.mod" "$ROOT/panel-ui" "$ROOT/panel-api" "$ROOT/panel-agent" "$ROOT/panel-cli" "$ROOT/contracts" "$ROOT/installer" "$stage/work/"
 chown -R hosting-panel-build:hosting-panel-build "$stage/work"
 node_url=https://nodejs.org/dist/$PANEL_NODE_VERSION
 node_file=node-$PANEL_NODE_VERSION-linux-$arch.tar.xz
@@ -82,23 +83,27 @@ curl --proto '=https' --tlsv1.2 -fsSL --retry 2 "$node_url/$node_file" -o "$stag
 install -d -m 0755 "$stage/node"
 tar -xJf "$stage/$node_file" -C "$stage/node" --strip-components=1 --no-same-owner
 BUILD_PATH="$stage/node/bin:/usr/local/bin:/usr/bin:/bin"
-build(){ runuser -u hosting-panel-build -- env HOME="$stage/home" PATH="$BUILD_PATH" GOTOOLCHAIN=local CGO_ENABLED=0 "$@"; }
+build(){ runuser -u hosting-panel-build -- env HOME="$stage/home" PATH="$BUILD_PATH" GOTOOLCHAIN=go1.27.5 CGO_ENABLED=0 "$@"; }
 cd "$stage/work"
+build bash -c 'source installer/prepare-auth-go.sh'
 # Seal the privileged executable and its contracts before npm can run.
-build go build -trimpath -o agent-bin ./panel-agent/cmd/panel-agent
-install -m 0755 agent-bin "$release/bin/panel-agent"
+build go build -mod=readonly -trimpath -o agent-bin ./panel-agent/cmd/panel-agent
+build cat agent-bin > "$release/bin/panel-agent"
+chmod 0755 "$release/bin/panel-agent"
 cp -a "$ROOT/contracts" "$release/"
 chown -R root:root "$release/contracts"
 chmod -R go-w "$release/contracts"
 (cd panel-ui && build npm ci --no-audit --no-fund && build npm run build)
 [[ -f panel-ui/dist/index.html && -z $(find panel-ui/dist -type l -print -quit) ]] || fail 'Invalid UI build output.'
-build bash -c 'rm -rf panel-api/web/dist; mkdir -p panel-api/web/dist; cp -a panel-ui/dist/. panel-api/web/dist/; go build -trimpath -o api-bin ./panel-api/cmd/panel-api; go build -trimpath -o cli-bin ./panel-cli/cmd/panel-cli'
+build bash -c 'rm -rf panel-api/web/dist; mkdir -p panel-api/web/dist; cp -a panel-ui/dist/. panel-api/web/dist/; go build -mod=readonly -tags phase1_auth -trimpath -o api-bin ./panel-api/cmd/panel-api; go build -mod=readonly -tags phase1_auth -trimpath -o admin-bootstrap-bin ./panel-api/cmd/panel-admin-bootstrap; go build -mod=readonly -trimpath -o cli-bin ./panel-cli/cmd/panel-cli'
 # Read the output as the build user rather than following build-controlled paths as root.
-for name in api cli; do
+for name in api cli admin-bootstrap; do
     build cat "$name-bin" > "$release/bin/panel-$name"
     chmod 0755 "$release/bin/panel-$name"
 done
 build cat panel-ui/package-lock.json > "$release/build-manifest/package-lock.json"
+build cat go.mod > "$release/build-manifest/go.mod"
+build cat go.sum > "$release/build-manifest/go.sum"
 cmp -s "$ROOT/panel-ui/package-lock.json" "$release/build-manifest/package-lock.json" || fail 'Build lockfile differs from source.'
 # Retire build account and any remaining build processes before activating services.
 pkill -KILL -u hosting-panel-build 2>/dev/null || true
@@ -112,14 +117,19 @@ chown root:hosting-panel-api "$ETC/tls/key.pem"; chmod 0640 "$ETC/tls/key.pem"; 
 chmod 0755 "$ETC/tls"
 printf 'PANEL_PORT=%s\n' "$PORT" > "$ETC/api.env"
 printf '%s\n' "$PORT" > "$ETC/port"
+install -d -o hosting-panel-api -g hosting-panel-api -m 0700 /var/lib/hosting-panel
+printf '\n[install] Administrator account setup\n'
+runuser -u hosting-panel-api -- "$release/bin/panel-admin-bootstrap" --state-dir /var/lib/hosting-panel --ensure
 ln -s "$release" "$BASE/current"
 for unit in "${UNITS[@]}"; do install -m 0644 "$ROOT/installer/systemd/$unit" "/etc/systemd/system/$unit"; done
 systemctl daemon-reload
 systemctl enable --now hosting-panel-agent.socket hosting-panel-api.service
 for attempt in {1..15}; do
-    if curl --noproxy '*' -fsS --max-time 5 --cacert "$ETC/tls/cert.pem" "https://127.0.0.1:$PORT/api/v1/agent/ping" >/dev/null; then break; fi
+    if curl --noproxy '*' -fsS --max-time 5 --cacert "$ETC/tls/cert.pem" "https://127.0.0.1:$PORT/api/v1/health" >/dev/null; then break; fi
     (( attempt < 15 )) || fail 'API/agent smoke check failed.'
     sleep 1
 done
+[[ $(curl --noproxy '*' -sS --max-time 8 -o /dev/null -w '%{http_code}' --cacert "$ETC/tls/cert.pem" "https://127.0.0.1:$PORT/api/v1/agent/ping") == 401 ]] || fail 'Agent endpoint must require authentication.'
+[[ $(stat -c '%U:%G:%a' /var/lib/hosting-panel/panel.sqlite3) == hosting-panel-api:hosting-panel-api:600 ]] || fail 'Invalid SQLite state permissions.'
 printf '%s\n' "$PANEL_RELEASE_VERSION" > "$ETC/phase0-installed"
-printf '\nPhase 0 installed: https://127.0.0.1:%s\nUse SSH local forwarding; no public access or authentication yet.\n' "$PORT"
+printf '\nBlueCloude v0.3.0 installed: https://127.0.0.1:%s\nAdministrator configured. Keep access local.\n' "$PORT"

@@ -21,6 +21,8 @@ ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+StateDirectory=hosting-panel
+StateDirectoryMode=0700
 UMask=0077
 
 [Install]
