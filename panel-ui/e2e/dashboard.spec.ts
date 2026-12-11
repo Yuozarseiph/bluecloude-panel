@@ -13,6 +13,24 @@ test('real administrator signs in, uses dashboard and signs out',async({page})=>
  await page.getByRole('button',{name:'Sign in',exact:true}).click();
  await expect(page.getByRole('heading',{name:'Overview'})).toBeVisible();
  await expect(page.getByText('Connected',{exact:true})).toHaveCount(2);
+ await expect(page.getByText('CPU usage',{exact:true})).toBeVisible();
+ await expect(page.getByText('Memory usage',{exact:true})).toBeVisible();
+ for (const viewport of [{width:1280,height:600},{width:390,height:600}]) {
+  await page.setViewportSize(viewport);
+  await page.evaluate(()=>window.scrollTo(0,document.documentElement.scrollHeight));
+  await expect.poll(()=>page.evaluate(()=>window.scrollY)).toBeGreaterThan(0);
+  await expect.poll(()=>page.locator('header').evaluate(el=>Math.round(el.getBoundingClientRect().top))).toBe(0);
+ }
+ await page.setViewportSize({width:1280,height:720});
+ await page.getByRole('navigation').getByRole('button',{name:'Users',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Create user'})).toBeVisible();
+ await expect(page.getByRole('cell',{name:login.toLowerCase()+' (you)',exact:true})).toBeVisible();
+ await page.getByRole('navigation').getByRole('button',{name:'Audit log',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Audit log',exact:true})).toBeVisible();
+ await page.getByRole('navigation').getByRole('button',{name:'Account settings',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Change password',exact:true})).toBeVisible();
+ await page.getByRole('navigation').getByRole('button',{name:'Dashboard',exact:true}).click();
+
  await page.reload();
  await expect(page.getByRole('heading',{name:'Overview'})).toBeVisible();
  await page.getByRole('textbox',{name:'Find a feature…'}).fill('database');

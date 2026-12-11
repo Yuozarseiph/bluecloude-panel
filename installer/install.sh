@@ -5,7 +5,7 @@ ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 BASE=/opt/hosting-panel
 ETC=/etc/hosting-panel
 PORT=${PANEL_PORT:-8443}
-readonly PANEL_RELEASE_VERSION=0.3.0
+readonly PANEL_RELEASE_VERSION=0.4.0
 readonly PANEL_NODE_VERSION=v22.24.0
 UNITS=(hosting-panel-agent.socket hosting-panel-agent.service hosting-panel-api.service)
 fail(){ printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -132,4 +132,4 @@ done
 [[ $(curl --noproxy '*' -sS --max-time 8 -o /dev/null -w '%{http_code}' --cacert "$ETC/tls/cert.pem" "https://127.0.0.1:$PORT/api/v1/agent/ping") == 401 ]] || fail 'Agent endpoint must require authentication.'
 [[ $(stat -c '%U:%G:%a' /var/lib/hosting-panel/panel.sqlite3) == hosting-panel-api:hosting-panel-api:600 ]] || fail 'Invalid SQLite state permissions.'
 printf '%s\n' "$PANEL_RELEASE_VERSION" > "$ETC/phase0-installed"
-printf '\nBlueCloude v0.3.0 installed: https://127.0.0.1:%s\nAdministrator configured. Keep access local.\n' "$PORT"
+printf '\nBlueCloude v0.4.0 installed: https://127.0.0.1:%s\nAdministrator configured. Keep access local.\n' "$PORT"

@@ -2,13 +2,13 @@
 
 A lightweight, self-hosted web hosting control panel built with Go and React.
 
-**Current development target:** v0.3.0 — Phase 1.1 integrated authentication preview. Deployment and acceptance are pending; this is not a production release.
+**Current development target:** v0.4.0 — Phase 1.2–1.3 account management and monitoring preview. v0.4.0 deployment and acceptance are pending; this is not a production release.
 
 The unprivileged Go HTTPS API embeds a React interface and communicates with a separate privileged Go agent using a Unix socket. SQLite stores identity state outside the release directory. No PHP, Laravel, Composer, Nginx or Apache is required for the panel itself.
 
 ## Status and scope
 
-The preview implements first-administrator setup, Argon2id passwords, login/logout, persistent sessions, role enforcement for agent access, CSRF, login throttling, audit events and the existing dashboard. Site provisioning, user-management UI, hosting services, password recovery, TOTP and further hardening remain planned. See `PLAN.md` for verified evidence and outstanding acceptance gates. **Keep the panel bound to loopback and access via SSH.**
+The preview implements first-administrator setup, Argon2id passwords, login/logout, persistent sessions, role enforcement for agent access, CSRF, login throttling, audit events, real account management, role/status changes, password reset/change, bulk session revocation and on-demand host metrics. The header remains visible while scrolling. Physical account deletion, individual session listing, general service management, site provisioning, forgotten-admin recovery, TOTP and further hardening remain planned. See `PLAN.md` for verified evidence and outstanding acceptance gates. **Keep the panel bound to loopback and access via SSH.**
 
 ## Requirements
 
@@ -27,7 +27,7 @@ sudo bash installer/install.sh
 
 The installer builds unprivileged, uses Node v22.24.0 and Go 1.27.5, checks the frontend lock and verified Go checksum manifest, creates a private SQLite directory and asks for the first administrator username (default `admin`), password and confirmation. Choose a password at least 15 characters long and no more than 256 UTF-8 bytes. Input is hidden, never passed as a command argument or saved to Git. The default HTTPS port is 8443; `sudo PANEL_PORT=9443 bash installer/install.sh` selects another port for initial installation. Installation failure attempts to remove newly created panel files and accounts; APT packages can remain.
 
-## Upgrade from v0.2.0
+## Upgrade from v0.3.0
 
 From the regular SSH user, on the development VM only:
 
@@ -36,7 +36,7 @@ git pull --ff-only origin main
 bash installer/update.sh
 ```
 
-The updater builds the committed revision in a temporary directory, retains the existing root agent and contracts, prompts for the initial administrator before activating the authenticated release, preserves TLS and the previous release, and restores the old API on a caught deployment failure. Existing enabled administrators are retained. The updater supports this specific transition, not arbitrary future upgrades. If a valid admin does not exist in a non-empty DB, setup fails closed.
+The updater builds the committed revision in a temporary directory, retains the existing root agent and contracts, preserves TLS, SQLite state and the previous authenticated release, and restores the old API on a caught deployment failure. There is no new administrator prompt and no schema migration. The updater supports this specific transition, not arbitrary future upgrades.
 
 ## Access
 
@@ -60,7 +60,7 @@ Build and test are separate. On the existing development VM after deployment:
 bash tests/test-auth-live.sh
 ```
 
-The interactive test checks installed TLS, real credentials, invalid credentials, forbidden origins, administrator-only agent access, CSRF, persistence across API systemd restart, logout/revocation, and real Chromium UI login, dashboard, theme and logout. It asks for the administrator credentials again; a private temporary tmpfs file is used solely for the Playwright worker and removed when the runner exits. Browser screenshots, video and traces are disabled. The test briefly restarts only the panel API. Run `sudo bash tests/test-vm.sh` for the noncredential smoke checks alone.
+The interactive test checks installed TLS, real credentials, invalid credentials, forbidden origins, administrator-only agent access, CSRF, persistence across API systemd restart, logout/revocation, and real user creation, RBAC denial, password change, account disable/revocation, host metrics, audit listing and real Chromium UI login, dashboard, sticky header, management navigation, theme and logout. A uniquely named synthetic user is disabled at the end and retained for audit. It asks for the administrator credentials again; a private temporary tmpfs file is used solely for the Playwright worker and removed when the runner exits. Browser screenshots, video and traces are disabled. The test briefly restarts only the panel API. Run `sudo bash tests/test-vm.sh` for the noncredential smoke checks alone.
 
 To validate source separately (requires gcc for race tests):
 
@@ -74,13 +74,13 @@ The root Go module remains the dependency-free baseline; the full authenticated 
 
 ## Rollback
 
-For an existing upgraded development VM with the retained v0.2.0 release:
+For an existing upgraded development VM with the retained v0.3.0 release:
 
 ```bash
-sudo bash installer/rollback.sh --allow-unauthenticated-loopback
+sudo bash installer/rollback.sh
 ```
 
-**This restores the unauthenticated loopback-only foundation.** It retains the SQLite database and archives the inactive authenticated release. It is not a production rollback mechanism or a database restore. Keep a VM checkpoint and an independent backup as appropriate. Do not use it to expose the old API.
+**This restores authenticated v0.3.0.** It retains the SQLite database and archives the inactive authenticated release. It is not a production rollback mechanism or a database restore. Keep a VM checkpoint and an independent backup as appropriate. Keep both versions loopback-only.
 
 ## Repository and installed paths
 

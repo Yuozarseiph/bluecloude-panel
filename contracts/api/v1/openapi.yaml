@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Hosting Panel API
-  version: 0.3.0
+  version: 0.4.0
 servers:
   - url: /api/v1
 paths:
@@ -117,6 +117,495 @@ paths:
         '413': {description: Request too large}
         '415': {description: JSON required}
         '503': {description: Authentication unavailable}
+  /admin/users:
+    get:
+      operationId: listUsers
+      description: Administrator only; 50 records per page.
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  users:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        login:
+                          type: string
+                        role:
+                          type: string
+                          enum:
+                          - admin
+                          - user
+                        enabled:
+                          type: boolean
+                        created_at:
+                          type: integer
+                        updated_at:
+                          type: integer
+                      required:
+                      - id
+                      - login
+                      - role
+                      - enabled
+                      - created_at
+                      - updated_at
+                      additionalProperties: false
+                  next:
+                    type: integer
+                required:
+                - users
+                - next
+                additionalProperties: false
+        '401':
+          description: Authentication required or invalid credentials
+        '403':
+          description: Forbidden role, origin, CSRF, or operation
+        '503':
+          description: Service unavailable
+      parameters:
+      - name: after
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+  /admin/users/create:
+    post:
+      operationId: createUser
+      description: Administrator only; create enabled account.
+      security:
+      - sessionCookie: []
+      responses:
+        '201':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id:
+                    type: integer
+                required:
+                - id
+                additionalProperties: false
+        '401':
+          description: Authentication required or invalid credentials
+        '403':
+          description: Forbidden role, origin, CSRF, or operation
+        '503':
+          description: Service unavailable
+        '400':
+          description: Invalid request or credential policy
+        '404':
+          description: Account not found
+        '409':
+          description: Account conflict
+        '413':
+          description: Request too large
+        '415':
+          description: JSON required
+        '429':
+          description: Rate limited
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - login
+              - role
+              - password
+              additionalProperties: false
+              properties:
+                login:
+                  type: string
+                role:
+                  type: string
+                  enum:
+                  - admin
+                  - user
+                password:
+                  type: string
+                  format: password
+  /admin/users/update:
+    post:
+      operationId: updateUser
+      description: Administrator only; self-administration forbidden; changes revoke target sessions.
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+        '401':
+          description: Authentication required or invalid credentials
+        '403':
+          description: Forbidden role, origin, CSRF, or operation
+        '503':
+          description: Service unavailable
+        '400':
+          description: Invalid request or credential policy
+        '404':
+          description: Account not found
+        '409':
+          description: Account conflict
+        '413':
+          description: Request too large
+        '415':
+          description: JSON required
+        '429':
+          description: Rate limited
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - id
+              - role
+              - enabled
+              additionalProperties: false
+              properties:
+                id:
+                  type: integer
+                role:
+                  type: string
+                  enum:
+                  - admin
+                  - user
+                enabled:
+                  type: boolean
+  /admin/users/reset-password:
+    post:
+      operationId: resetUserPassword
+      description: Administrator only; reset another account password and revoke sessions.
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+        '401':
+          description: Authentication required or invalid credentials
+        '403':
+          description: Forbidden role, origin, CSRF, or operation
+        '503':
+          description: Service unavailable
+        '400':
+          description: Invalid request or credential policy
+        '404':
+          description: Account not found
+        '409':
+          description: Account conflict
+        '413':
+          description: Request too large
+        '415':
+          description: JSON required
+        '429':
+          description: Rate limited
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - id
+              - password
+              additionalProperties: false
+              properties:
+                id:
+                  type: integer
+                password:
+                  type: string
+                  format: password
+  /admin/users/revoke-sessions:
+    post:
+      operationId: revokeUserSessions
+      description: Administrator only; revoke another account sessions.
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+        '401':
+          description: Authentication required or invalid credentials
+        '403':
+          description: Forbidden role, origin, CSRF, or operation
+        '503':
+          description: Service unavailable
+        '400':
+          description: Invalid request or credential policy
+        '404':
+          description: Account not found
+        '409':
+          description: Account conflict
+        '413':
+          description: Request too large
+        '415':
+          description: JSON required
+        '429':
+          description: Rate limited
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - id
+              additionalProperties: false
+              properties:
+                id:
+                  type: integer
+  /admin/audit:
+    get:
+      operationId: listAudit
+      description: Administrator only; 100 latest records per page.
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  events:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id:
+                          type: integer
+                        actor:
+                          type:
+                          - string
+                          - 'null'
+                        target:
+                          type:
+                          - string
+                          - 'null'
+                        event_code:
+                          type: string
+                        outcome:
+                          type: string
+                        created_at:
+                          type: integer
+                      required:
+                      - id
+                      - actor
+                      - target
+                      - event_code
+                      - outcome
+                      - created_at
+                      additionalProperties: false
+                  next:
+                    type: integer
+                required:
+                - events
+                - next
+                additionalProperties: false
+        '401':
+          description: Authentication required or invalid credentials
+        '403':
+          description: Forbidden role, origin, CSRF, or operation
+        '503':
+          description: Service unavailable
+      parameters:
+      - name: before
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 0
+  /admin/metrics:
+    get:
+      operationId: readMetrics
+      description: Administrator only; on-demand host measurements in bytes and seconds.
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  cpu_percent:
+                    type: number
+                  cpu_count:
+                    type: integer
+                  memory_total:
+                    type: integer
+                  memory_available:
+                    type: integer
+                  disk_total:
+                    type: integer
+                  disk_available:
+                    type: integer
+                  network_rx:
+                    type: integer
+                  network_tx:
+                    type: integer
+                  uptime_seconds:
+                    type: number
+                  hostname:
+                    type: string
+                  os:
+                    type: string
+                  sampled_at:
+                    type: integer
+                required:
+                - cpu_percent
+                - cpu_count
+                - memory_total
+                - memory_available
+                - disk_total
+                - disk_available
+                - network_rx
+                - network_tx
+                - uptime_seconds
+                - hostname
+                - os
+                - sampled_at
+                additionalProperties: false
+        '401':
+          description: Authentication required or invalid credentials
+        '403':
+          description: Forbidden role, origin, CSRF, or operation
+        '503':
+          description: Service unavailable
+        '429':
+          description: Concurrent sample limit
+  /account/password:
+    post:
+      operationId: changeOwnPassword
+      description: Verify current password; change password and revoke all sessions.
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+        '401':
+          description: Authentication required or invalid credentials
+        '403':
+          description: Forbidden role, origin, CSRF, or operation
+        '503':
+          description: Service unavailable
+        '400':
+          description: Invalid request or credential policy
+        '404':
+          description: Account not found
+        '409':
+          description: Account conflict
+        '413':
+          description: Request too large
+        '415':
+          description: JSON required
+        '429':
+          description: Rate limited
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+              - current_password
+              - password
+              additionalProperties: false
+              properties:
+                current_password:
+                  type: string
+                  format: password
+                password:
+                  type: string
+                  format: password
+  /account/revoke-sessions:
+    post:
+      operationId: revokeOwnSessions
+      description: Sign out everywhere.
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Success
+        '401':
+          description: Authentication required or invalid credentials
+        '403':
+          description: Forbidden role, origin, CSRF, or operation
+        '503':
+          description: Service unavailable
+        '400':
+          description: Invalid request or credential policy
+        '404':
+          description: Account not found
+        '409':
+          description: Account conflict
+        '413':
+          description: Request too large
+        '415':
+          description: JSON required
+        '429':
+          description: Rate limited
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: []
+              additionalProperties: false
+              properties: {}
+
 components:
   securitySchemes:
     sessionCookie:

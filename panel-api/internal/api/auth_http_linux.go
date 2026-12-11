@@ -28,7 +28,11 @@ type Identity interface {
 
 // NewAuthenticated is the Phase 1 HTTP handler. The existing Phase 0 entry
 // point deliberately does not call it until deployment is implemented.
-func NewAuthenticated(p Pinger, assets fs.FS, logger *log.Logger, identity Identity) http.Handler {
+type Management interface {
+	ServeManagement(http.ResponseWriter, *http.Request, storage.Session, string) bool
+}
+
+func NewAuthenticated(p Pinger, assets fs.FS, logger *log.Logger, identity Identity, extensions ...Management) http.Handler {
 	if identity == nil {
 		panic("authentication service required")
 	}
@@ -134,6 +138,11 @@ func NewAuthenticated(p Pinger, assets fs.FS, logger *log.Logger, identity Ident
 			}
 			base.ServeHTTP(w, r)
 		default:
+			for _, extension := range extensions {
+				if extension.ServeManagement(w, r, session, token) {
+					return
+				}
+			}
 			authStatus(w, 404, "not_found")
 		}
 	})

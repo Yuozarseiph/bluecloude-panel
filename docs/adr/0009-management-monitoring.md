@@ -1,0 +1,11 @@
+# ADR 0009 — Account administration and on-demand host metrics
+
+Status: implemented in v0.4.0 development preview; VM acceptance pending.
+
+- Keep the existing identity schema and the v0.2.0 privileged agent. The API remains unprivileged, and the upgrade from 0.3.0 changes no schema or TLS configuration.
+- Admin-only account listing, creation, role/status updates, password reset and session revocation. No account is physically deleted in this preview: disable it to retain its identity and audit history. Administrative mutations reauthorize the acting session in a SQLite write transaction and reject self-administration. Account role/status changes and password resets revoke target sessions. Own password changes require the current password and revoke every session; own session revocation signs out everywhere. Audit writes are atomic with mutations.
+- List users with an increasing ID cursor (50/page); list audit records by decreasing ID (100/page). No password hashes, bearer tokens or CSRF secrets in these responses.
+- All management endpoints are authenticated. All writes require JSON, exact HTTPS Origin and a valid CSRF token. Only administrators can read host metrics and audit events. No root commands or arbitrary service operations are added.
+- Read CPU ticks from `/proc/stat` over a 250 ms sample, RAM from `MemAvailable`, disk capacity/available blocks from the state filesystem, cumulative non-loopback network byte counters, `/proc/uptime`, hostname and OS. No invented measurements or automatic background polling. Two concurrent samples at most. Disk unavailable space includes reserved blocks. The API/agent connectivity cards remain the only service checks; no general systemd control yet.
+- Sticky header on desktop and mobile, shared navigation/theme, same design system. The UI displays only implemented management actions; other hosting features remain marked Planned.
+- v0.4.0 update requires authenticated v0.3.0. Existing state and account retained without credentials prompt; v0.3.0 retained for explicit authenticated rollback. The original clean installer is versioned to 0.4.0, but clean installation is still unverified. No new dependencies or schema migration.

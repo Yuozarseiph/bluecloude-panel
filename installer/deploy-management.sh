@@ -1,0 +1,80 @@
+#!/usr/bin/env bash
+# Root deployment from authenticated v0.3.0; schema unchanged.
+set -Eeuo pipefail
+umask 022
+fail(){ echo "ERROR: $*" >&2; exit 1; }
+[[ $EUID == 0 && $# == 3 ]] || fail 'Use installer/update.sh as your regular user.'
+build=$1; commit=$2; unit_source=$3
+[[ $commit =~ ^[0-9a-f]{40}$ ]] || fail 'Invalid Git revision.'
+base=/opt/hosting-panel; etc=/etc/hosting-panel; old=$base/releases/0.3.0; new=$base/releases/0.4.0
+unit=/etc/systemd/system/hosting-panel-api.service
+state=/var/lib/hosting-panel
+exec 9>/run/lock/hosting-panel-install.lock
+flock -n 9 || fail 'Another deployment is running.'
+[[ $(cat "$etc/phase0-installed") == 0.3.0 && $(readlink -f "$base/current") == "$old" ]] || fail 'Expected active v0.3.0.'
+[[ -d $old && ! -L $old && -f $unit && ! -L $unit ]] || fail 'Invalid installed paths.'
+[[ ! -e $new && ! -L $new ]] || fail 'v0.4.0 release already exists; preserve it for review before redeployment.'
+[[ $(stat -c '%U:%G' "$old") == root:root ]] || fail 'Previous release is not root-owned.'
+[[ $(runuser -u hosting-panel-api -- "$old/bin/panel-api" --version) == 0.3.0 && $(runuser -u hosting-panel-api -- "$old/bin/panel-agent" --version) == 0.2.0 ]] || fail 'Unexpected existing binary version.'
+port=$(cat "$etc/port"); [[ $port =~ ^[0-9]{4,5}$ ]] && ((10#$port >= 1024 && 10#$port <= 65535)) || fail 'Invalid port.'
+[[ $(ss -H -ltn "sport = :$port" | awk '{print $4}') == "127.0.0.1:$port" ]] || fail 'Existing API must be loopback-only.'
+[[ -d $state && ! -L $state && $(stat -c '%U:%G:%a' "$state") == hosting-panel-api:hosting-panel-api:700 ]] || fail 'Unexpected persistent state directory.'
+[[ -f $state/panel.sqlite3 && ! -L $state/panel.sqlite3 && $(stat -c '%U:%G:%a' "$state/panel.sqlite3") == hosting-panel-api:hosting-panel-api:600 ]] || fail 'Existing SQLite database required.'
+systemctl is-active --quiet hosting-panel-api.service
+systemctl is-active --quiet hosting-panel-agent.socket
+stage=$(mktemp -d "$base/releases/.management-stage.XXXXXXXX")
+chmod 0755 "$stage"
+activated=0; published=0; unit_changed=0
+switch_to(){ ln -s "$1" "$base/.current-next.$$"; mv -Tf "$base/.current-next.$$" "$base/current"; }
+metadata(){ printf '%s\n' "$1" > "$etc/.release-next.$$"; chmod 0644 "$etc/.release-next.$$"; mv -Tf "$etc/.release-next.$$" "$etc/phase0-installed"; }
+cleanup(){
+    rc=$?; trap - EXIT; set +e
+    if (( rc != 0 )); then
+        echo 'Deployment failed. Restoring the previous API release; persistent state is retained.' >&2
+        restored=1
+        if (( activated )); then systemctl stop hosting-panel-api.service; switch_to "$old" || restored=0; metadata 0.3.0 || restored=0; fi
+        if (( unit_changed )); then install -m 0644 "$new/build-manifest/previous-api.service" "$unit" || restored=0; systemctl daemon-reload || restored=0; fi
+        if (( activated || unit_changed )); then systemctl start hosting-panel-api.service || restored=0; fi
+        if (( published && restored )); then mv "$new" "$base/releases/.failed-0.4.0-$(date +%s)-$$"; fi
+        (( restored )) || echo 'Automatic restore incomplete; inspect systemd and release paths before retrying.' >&2
+    fi
+    [[ ! -d $stage ]] || rm -rf -- "$stage"
+    rm -f -- "$base/.current-next.$$" "$etc/.release-next.$$"
+    exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+install -d -m 0755 "$stage/bin" "$stage/build-manifest"
+install -m 0755 "$old/bin/panel-agent" "$stage/bin/panel-agent"
+cp -a -- "$old/contracts" "$stage/"
+# Only unprivileged API and CLI artifacts are taken from the new build.
+for f in panel-api panel-cli panel-admin-bootstrap; do install -m 0755 "$build/$f" "$stage/bin/$f"; done
+for f in go.mod go.sum package-lock.json; do install -m 0644 "$build/$f" "$stage/build-manifest/$f"; done
+install -m 0644 "$unit" "$stage/build-manifest/previous-api.service"
+install -m 0644 "$unit_source" "$stage/build-manifest/api.service"
+printf '%s\n' "$commit" > "$stage/build-manifest/git-commit"
+# Do not run newly built programs as root, even for version checks.
+[[ $(runuser -u hosting-panel-api -- "$stage/bin/panel-api" --version) == 0.4.0 ]] || fail 'Wrong API version.'
+[[ $(runuser -u hosting-panel-api -- "$stage/bin/panel-cli" version) == 0.4.0 ]] || fail 'Wrong CLI version.'
+# Existing SQLite is deliberately untouched; no bootstrap or password prompt.
+mv -T "$stage" "$new"; published=1
+unit_changed=1
+install -m 0644 "$new/build-manifest/api.service" "$unit"
+systemctl daemon-reload
+activated=1
+systemctl stop hosting-panel-api.service
+switch_to "$new"
+systemctl start hosting-panel-api.service
+url="https://127.0.0.1:$port"; cert=$etc/tls/cert.pem
+for attempt in {1..20}; do
+    if curl --noproxy '*' --cacert "$cert" -fsS --max-time 5 "$url/api/v1/health" >/dev/null 2>&1; then break; fi
+    (( attempt < 20 )) || fail 'New API health check failed.'
+    sleep 1
+done
+[[ $(curl --noproxy '*' --cacert "$cert" -sS --max-time 8 -o /dev/null -w '%{http_code}' "$url/api/v1/agent/ping") == 401 ]] || fail 'Unauthenticated agent endpoint is not denied.'
+[[ $(curl --noproxy '*' --cacert "$cert" -sS --max-time 8 -o /dev/null -w '%{http_code}' "$url/api/v1/auth/session") == 401 ]] || fail 'Unauthenticated session endpoint is not denied.'
+[[ $(stat -c '%U:%G:%a' "$state/panel.sqlite3") == hosting-panel-api:hosting-panel-api:600 ]] || fail 'Invalid state file permissions.'
+[[ $(curl --noproxy '*' --cacert "$cert" -sS --max-time 8 -o /dev/null -w '%{http_code}' "$url/api/v1/admin/users") == 401 ]] || fail 'Anonymous management access is not denied.'
+metadata 0.4.0
+printf '[deploy] Active v0.4.0; v0.3.0 retained. Agent stays on 0.2.0.\n'

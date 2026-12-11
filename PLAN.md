@@ -94,6 +94,14 @@ Suggested commit: `feat: deploy integrated authentication preview v0.3.0`.
 - Display English username and password requirements before input. Retain the 15-character minimum for single-factor authentication (NIST SP 800-63B-4); maximum 256 UTF-8 bytes, no mandatory character mixture. Consider minimum-length policy when MFA is implemented.
 - Add prompt unit tests and extend the independent CLI PTY test to cover invalid input and mismatch retries. Live upgrade and actual browser acceptance remain pending.
 
+### Active delivery — v0.4.0 account management and monitoring preview
+
+- Owner VM evidence for `ff722429977fb8ce1556804a92572ac6e8171df2`: v0.3.0 build and update exit 0; first administrator created interactively. `tests/test-auth-live.sh` exit 0, including real TLS login/negative tests, SQLite permissions, privileged agent connection, actual systemd API restart with preserved session, CSRF, logout/revocation, and live Chromium login/dashboard/refresh/theme/logout. Authentication runtime acceptance is confirmed; clean install, explicit rollback, CI/security reviews and checkpoint remain open.
+- v0.4.0 implements account listing, creation, role/status changes, admin password reset, own password change, bulk session revocation, audit listing and real Linux metrics. No physical deletion or arbitrary systemd commands. Existing agent and schema retained. Sticky header requested by owner and implemented for both desktop and mobile. Admin-only controls enforced server-side. No new dependencies. See ADR 0009.
+- Delivery includes update from v0.3.0 and authenticated rollback to v0.3.0, a versioned clean installer, API contract, live acceptance runner and browser sticky-header checks. Existing administrator, TLS and state retained. Real v0.4.0 build, deployment, full tagged integration tests, CI and browser acceptance remain pending.
+- Development tests: Go untagged race tests and vet (Go 1.23.2) passed, including real local Linux metric reading. External module and npm registry access is unavailable in this container; do not claim full dependency-based build or VM acceptance. No live server changes performed here.
+- Next: deploy v0.4.0, run `tests/test-auth-live.sh` separately (creates and then disables a uniquely named synthetic user, preserving the audit record). Verify manually, then proceed to domain/site provisioning once accepted. Continue to keep management loopback-only.
+
 ## 3. Roadmap and phase gates
 
 All phases below are planned unless explicitly recorded as accepted. Version numbers after v0.2.0 are provisional; do not use them to imply features have shipped.
@@ -119,20 +127,20 @@ Target series: v0.3.x, subject to acceptance.
 
 ### 1.1 — Authentication and persistent state
 
-- [ ] SQLite database, migrations, data directory and permissions; future MariaDB compatibility considered. Initial migration/connection layer added and isolated real-driver integration passed at `55fc62f`; root dependency lock, service provisioning and runtime integration remain pending.
-- [ ] Secure first-admin bootstrap and Argon2id implemented in isolated development scope; real dependency/CLI test gate passed at `b5d2288`. Session lifecycle, login/logout service, rate limits and authenticated HTTP passed isolated VM integration at `56c000c`. Runtime wiring is implemented in this preview; live deployment and acceptance remain pending.
-- [ ] Authentication UI matching existing design and English locale implemented; live browser and unauthenticated API acceptance pending.
+- [ ] SQLite database, migrations, data directory and permissions; future MariaDB compatibility considered. Initial migration/connection layer added and isolated real-driver integration passed at `55fc62f`; service provisioning and runtime integration passed at `ff72242`; canonical root dependency lock remains open.
+- [ ] Secure first-admin bootstrap and Argon2id implemented in isolated development scope; real dependency/CLI test gate passed at `b5d2288`. Session lifecycle, login/logout service, rate limits and authenticated HTTP passed isolated VM integration at `56c000c`. Runtime wiring and live authentication acceptance passed at `ff72242`.
+- [ ] Authentication UI and live browser/unauthenticated API acceptance passed at `ff72242`.
 - [ ] Test persistence across restart, login failure, session fixation/rotation, expiry, logout, CSRF, origin checks, bootstrap reuse and concurrent requests.
 - [ ] Deployment/rollback plan preserves existing settings and data. A general updater with atomic release switching and safe migration compatibility is needed before routine upgrades.
 
 ### 1.2 — User management and RBAC
 
-- [ ] Admin/user roles with server-side authorization, user CRUD, password reset/change, disable accounts and session revocation.
+- [ ] Admin/user roles, account creation/list/update/disable, password reset/change and bulk session revocation implemented in v0.4.0; live acceptance pending. Physical deletion and individual session listing/revocation deferred.
 - [ ] Ownership enforcement and audit log; role escalation and cross-user negative tests.
 
 ### 1.3 — Server monitoring
 
-- [ ] Real CPU, RAM, disk, network, uptime and service status; sensible bounded refresh and error states.
+- [ ] Real on-demand CPU, RAM, disk, cumulative network, uptime and existing API/agent connectivity implemented in v0.4.0; live acceptance pending. General service monitoring/control and historical charts deferred.
 - [ ] Test permissions, sampling accuracy, missing services and resource cost. No invented operational data.
 
 ### 1.4 — Domain and site management

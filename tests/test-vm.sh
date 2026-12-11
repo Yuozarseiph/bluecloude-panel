@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 [[ $EUID == 0 ]] || { echo 'Run with sudo on the test VM'; exit 1; }
-[[ $(cat /etc/hosting-panel/phase0-installed) == 0.3.0 ]] || { echo 'FAIL: installed release marker' >&2; exit 1; }
-[[ $(readlink -f /opt/hosting-panel/current) == /opt/hosting-panel/releases/0.3.0 ]] || { echo 'FAIL: installed release path' >&2; exit 1; }
-echo 'Release metadata: 0.3.0 (OK)'
+[[ $(cat /etc/hosting-panel/phase0-installed) == 0.4.0 ]] || { echo 'FAIL: installed release marker' >&2; exit 1; }
+[[ $(readlink -f /opt/hosting-panel/current) == /opt/hosting-panel/releases/0.4.0 ]] || { echo 'FAIL: installed release path' >&2; exit 1; }
+echo 'Release metadata: 0.4.0 (OK)'
 port=$(cat /etc/hosting-panel/port)
 [[ $port =~ ^[0-9]{4,5}$ ]] || exit 1
 url=https://127.0.0.1:$port
@@ -15,6 +15,8 @@ get /api/v1/health | python3 -c 'import json,sys; assert json.load(sys.stdin)=={
 status(){ curl --noproxy '*' --cacert "$cert" -sS --max-time 8 -o /dev/null -w '%{http_code}' "$url$1"; }
 [[ $(status /api/v1/agent/ping) == 401 ]]
 [[ $(status /api/v1/auth/session) == 401 ]]
+[[ $(status /api/v1/admin/users) == 401 ]]
+[[ $(status /api/v1/admin/metrics) == 401 ]]
 [[ $(stat -c '%U:%G:%a' /var/lib/hosting-panel) == hosting-panel-api:hosting-panel-api:700 ]]
 [[ $(stat -c '%U:%G:%a' /var/lib/hosting-panel/panel.sqlite3) == hosting-panel-api:hosting-panel-api:600 ]]
 echo 'Anonymous API denied; private SQLite permissions OK.' 
@@ -38,4 +40,4 @@ assert_nav document / 200
 assert_nav iframe / 403
 assert_nav document /api/v1/health 403
 assert_nav document /api/v1/agent/ping 403
-echo 'v0.3.0 VM smoke checks passed. Run tests/test-auth-live.sh for authenticated checks.'
+echo 'v0.4.0 VM smoke checks passed. Run tests/test-auth-live.sh for authenticated checks.'

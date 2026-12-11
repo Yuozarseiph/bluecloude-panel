@@ -5,7 +5,7 @@ set -Eeuo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd "$ROOT"
 [[ $# == 0 ]] || { echo 'Usage: bash tests/test-auth-live.sh' >&2; exit 1; }
-[[ $(cat /etc/hosting-panel/phase0-installed) == 0.3.0 ]]
+[[ $(cat /etc/hosting-panel/phase0-installed) == 0.4.0 ]]
 sudo bash tests/test-vm.sh
 port=$(cat /etc/hosting-panel/port)
 [[ $port =~ ^[0-9]{4,5}$ ]]
@@ -29,7 +29,7 @@ sudo -v
 # The private file contains real credentials only during this interactive test.
 # Neither credentials nor session tokens are printed or passed as CLI arguments.
 python3 - "$port" "$cert" "$credential_dir/credentials.json" <<'PY'
-import getpass, http.client, json, os, ssl, subprocess, sys, time
+import getpass, http.client, json, os, ssl, subprocess, sys, time, secrets
 port, cert, credential_file = sys.argv[1:]
 port = int(port)
 origin = f'https://127.0.0.1:{port}'
@@ -70,6 +70,44 @@ try:
     csrf=r[1]['csrf_token']
     r=expect(call('GET','agent/ping',cookie=cookie),200,'real privileged agent connection')
     assert r[1]['status']=='ok' and r[1]['agent_version']=='0.2.0'
+    expect(call('GET','admin/users'),401,'anonymous users denied')
+    m=expect(call('GET','admin/metrics',cookie=cookie),200,'real Linux metrics')[1]
+    assert 0<=m['cpu_percent']<=100 and 0<=m['memory_available']<=m['memory_total'] and 0<m['disk_total'] and 0<=m['disk_available']<=m['disk_total'] and m['hostname']
+    fixture='qa-'+secrets.token_hex(6)
+    fixture_password=secrets.token_urlsafe(32)
+    data={'login':fixture,'role':'user','password':fixture_password}
+    expect(call('POST','admin/users/create',data,cookie=cookie),403,'missing CSRF denied')
+    uid=expect(call('POST','admin/users/create',data,cookie=cookie,csrf=csrf),201,'create real test user')[1]['id']
+    try:
+        u=expect(call('POST','auth/login',{'login':fixture,'password':fixture_password}),200,'real normal-user login')
+        uc=u[2].split(';',1)[0]
+        us=expect(call('GET','auth/session',cookie=uc),200,'normal-user session')[1]
+        assert us['role']=='user'
+        for path in ('admin/users','admin/audit','admin/metrics','agent/ping'):
+            expect(call('GET',path,cookie=uc),403,'normal user denied '+path)
+        expect(call('POST','admin/users/update',{'id':uid,'role':'admin','enabled':True},cookie=uc,csrf=us['csrf_token']),403,'role escalation denied')
+        new_password=secrets.token_urlsafe(32)
+        expect(call('POST','account/password',{'current_password':fixture_password,'password':new_password},cookie=uc,csrf=us['csrf_token']),200,'change own password')
+        expect(call('GET','auth/session',cookie=uc),401,'password change revoked old session')
+        u=expect(call('POST','auth/login',{'login':fixture,'password':new_password}),200,'new password works')
+        uc=u[2].split(';',1)[0]
+        reset_password=secrets.token_urlsafe(32)
+        expect(call('POST','admin/users/reset-password',{'id':uid,'password':reset_password},cookie=cookie,csrf=csrf),200,'administrator reset test-user password')
+        expect(call('GET','auth/session',cookie=uc),401,'reset revoked test-user session')
+        u=expect(call('POST','auth/login',{'login':fixture,'password':reset_password}),200,'reset password works')
+        uc=u[2].split(';',1)[0]
+        expect(call('POST','admin/users/revoke-sessions',{'id':uid},cookie=cookie,csrf=csrf),200,'administrator revokes test-user sessions')
+        expect(call('GET','auth/session',cookie=uc),401,'revoked user session denied')
+        u=expect(call('POST','auth/login',{'login':fixture,'password':reset_password}),200,'test user can sign in after revocation')
+        uc=u[2].split(';',1)[0]
+        expect(call('POST','admin/users/update',{'id':uid,'role':'user','enabled':False},cookie=cookie,csrf=csrf),200,'disable user')
+        expect(call('GET','auth/session',cookie=uc),401,'disable revoked user session')
+        expect(call('GET','admin/users',cookie=cookie),200,'list accounts')
+        expect(call('GET','admin/audit',cookie=cookie),200,'read actual audit events')
+    finally:
+        # Keep a disabled synthetic account as an auditable test record.
+        expect(call('POST','admin/users/update',{'id':uid,'role':'user','enabled':False},cookie=cookie,csrf=csrf),200,'fixture cleanup (disabled)')
+        print('Disabled synthetic account retained for audit:',fixture,flush=True)
     expect(call('POST','auth/logout',{},cookie=cookie),403,'logout without CSRF denied')
     print('Restarting only panel API to test persisted session...',flush=True)
     subprocess.run(['sudo','systemctl','restart','hosting-panel-api.service'],check=True)
@@ -96,4 +134,4 @@ printf '\n[live] Real Chromium login, dashboard, refresh, theme and logout\n'
 env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u http_proxy -u https_proxy -u all_proxy \
     PANEL_E2E_URL="https://127.0.0.1:$port" PANEL_E2E_CERT="$cert" PANEL_E2E_CREDENTIAL_FILE="$credential_dir/credentials.json" npm run test:e2e
 rm -f -- "$credential_dir/credentials.json"
-echo 'Live authentication acceptance passed. Actual installed service and Chromium verified.'
+echo 'Live authentication, user management and monitoring acceptance passed. Actual installed service and Chromium verified.'
