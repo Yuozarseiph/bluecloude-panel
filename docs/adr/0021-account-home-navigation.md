@@ -30,3 +30,7 @@ The physical migration requires a journal under the common hosting mutation lock
 Use a root-controlled active mapping separate from the desired SQLite layout. Expose only its managed homes to service namespaces through explicit mounts. An account must be able to traverse its own home, while private snapshot directories stay under root-only storage. Evaluate bind mounts at the account-directory boundary so a document-root rename or atomic exchange remains visible to the serving processes. Avoid a bind mount on the document root itself, which pins an inode during file replacement.
 
 Rollback must preserve edits that arrived after a cutover. Under the shared hosting lock, compare the live revision against the journal, preserve changed content and restore the old route only after verifying the rollback source. Keep per-site PHP process isolation and operator-managed sites outside this mapping. Finish and test synchronized cutover before enabling active-root changes in the UI.
+
+### Operator checkpoints
+
+Use `sudo python3 -I installer/provision-hosting-home.py ACCOUNT_ID` for an enabled hosting account. After confirming the layout through the administrator API, `sudo python3 -I installer/stage-hosting-layout.py ACCOUNT_ID` creates a root-only staged copy and returns the journal directory. An existing journal requires inspection before staging again. The stage does not represent an active hosting configuration. Run the independent disposable home and staging check with `sudo python3 -I -B tests/test-hosting-homes-live.py` on the Ubuntu development VM.

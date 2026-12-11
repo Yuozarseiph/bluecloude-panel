@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Exercise real Linux identity and home isolation with disposable accounts."""
 import importlib.util
+import json
 import os
 from pathlib import Path
 import secrets
@@ -14,6 +15,12 @@ SPEC = importlib.util.spec_from_file_location(
 )
 PROVISION = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(PROVISION)
+STAGE_SPEC = importlib.util.spec_from_file_location(
+    "stage_home", Path(__file__).resolve().parents[1] / "installer/stage-hosting-layout.py"
+)
+STAGE = importlib.util.module_from_spec(STAGE_SPEC)
+STAGE_SPEC.loader.exec_module(STAGE)
+
 
 
 class HostingHomeTests(unittest.TestCase):
@@ -38,6 +45,8 @@ class HostingHomeTests(unittest.TestCase):
                 db.executescript(
                     "CREATE TABLE users(id INTEGER PRIMARY KEY, enabled INTEGER);"
                     "CREATE TABLE hosting_accounts(user_id INTEGER PRIMARY KEY);"
+                    "CREATE TABLE hosting_site_owners(domain TEXT PRIMARY KEY, user_id INTEGER);"
+                    "CREATE TABLE hosting_layouts(user_id INTEGER PRIMARY KEY, primary_domain TEXT, relative_roots TEXT);"
                 )
                 db.executemany("INSERT INTO users VALUES (?,1)", [(i,) for i in ids])
                 db.executemany("INSERT INTO hosting_accounts VALUES (?)", [(i,) for i in ids])
@@ -56,6 +65,29 @@ class HostingHomeTests(unittest.TestCase):
                         check=False,
                     )
                     self.assertEqual(result.returncode, expected)
+                STAGE.HOME.update(provision=PROVISION.provision, DATABASE=PROVISION.DATABASE, LOCK=PROVISION.LOCK)
+                STAGE.DOCS = base / "legacy"
+                STAGE.DOCS.mkdir(mode=0o755)
+                STAGE.MANAGEMENT_NAME = base / "management-name"
+                STAGE.MANAGEMENT_NAME.write_text("panel.test", encoding="ascii")
+                source = STAGE.DOCS / "example.test"
+                source.mkdir(mode=0o755)
+                (source / "index.html").write_text("<p>fixture</p>", encoding="ascii")
+                (source / "index.html").chmod(0o644)
+                (source / ".env").write_text("KEY=synthetic", encoding="ascii")
+                (source / ".env").chmod(0o600)
+                with sqlite3.connect(PROVISION.DATABASE) as db:
+                    db.execute("INSERT INTO hosting_site_owners VALUES ('example.test',?)", (ids[0],))
+                    db.execute("INSERT INTO hosting_layouts VALUES (?,'example.test',?)",
+                               (ids[0], json.dumps({"example.test": "public_html"})))
+                stage = STAGE.stage_layout(ids[0])
+                self.assertEqual(len(json.loads((stage / "journal.json").read_text())["sites"]), 1)
+                self.assertEqual((stage / "example.test/.env").stat().st_mode & 0o777, 0o600)
+                self.assertEqual((stage / "example.test/index.html").read_bytes(),
+                                 (source / "index.html").read_bytes())
+                self.assertFalse((Path(a["home"]) / "public_html").exists())
+                with self.assertRaises(FileExistsError):
+                    STAGE.stage_layout(ids[0])
                 (PROVISION.HOMES / names[2]).symlink_to(base)
                 with self.assertRaisesRegex(ValueError, "unmanaged Linux identity or home collision"):
                     PROVISION.provision(ids[2])
