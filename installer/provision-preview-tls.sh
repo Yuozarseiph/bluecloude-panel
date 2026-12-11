@@ -14,7 +14,7 @@ root_dir(){ [[ -d $1 && ! -L $1 && $(stat -c '%u:%a' -- "$1") == 0:755 ]]; }
 root_file(){ [[ -f $1 && ! -L $1 && $(stat -c '%u:%a:%h' -- "$1") == 0:644:1 ]]; }
 for d in "$base" "$configs" "$docs"; do root_dir "$d" || fail "Unsafe directory: $d"; done
 root_file "$main" || fail 'Unsafe Nginx configuration.'
-[[ $(cat "$base/phase0-installed") == 0.5.14 && $(cat "$base/port") != 8444 ]] || fail 'Expected v0.5.14 and free HTTPS preview port.'
+[[ $(cat "$base/phase0-installed") == 0.5.15 && $(cat "$base/port") != 8444 ]] || fail 'Expected v0.5.15 and free HTTPS preview port.'
 systemctl is-active --quiet "$service" || fail 'HTTP preview must be active.'
 if cmp -s <(preview_main_config "$configs" "$runtime" 8080) "$main"; then
     [[ -z $(ss -H -ltn 'sport = :8444') ]] || fail 'Port 8444 already occupied; no existing listener will be changed.'
@@ -64,11 +64,12 @@ for f in "${entries[@]}"; do
     root_file "$f" || fail "Unsafe site configuration: $f"
     preview_site_config "$domain" "$docs" 8080 "$php_id" > "$stage/http-new"
     preview_site_config "$domain" "$docs" 8080 "$php_id" legacy > "$stage/http-old"
-    root_dir "$docs/$domain" && root_file "$docs/$domain/index.html" || fail "Unsafe preview content: $domain"
+    document_root=$(preview_document_root "$domain" "$docs") || fail "Invalid active root: $domain"
+    root_dir "$document_root" && root_file "$document_root/index.html" || fail "Unsafe preview content: $domain"
     # Old vhosts served only index.html. Do not silently expose files an
     # operator may have placed in that root outside the managed pilot.
     if ! cmp -s "$stage/http-new" "$f"; then
-        [[ -z $(find "$docs/$domain" -mindepth 1 -maxdepth 1 ! -name index.html -print -quit) ]] || fail "Legacy site has unmanaged files; review before enabling asset routes: $domain"
+        [[ -z $(find "$document_root" -mindepth 1 -maxdepth 1 ! -name index.html -print -quit) ]] || fail "Legacy site has unmanaged files; review before enabling asset routes: $domain"
     fi
     migrate_config "$stage/http-new" "$f" "$stage/http-old" http
 done
@@ -111,8 +112,9 @@ changed=1
 systemctl reload "$service"
 for f in "${entries[@]}"; do
     domain=${f##*/}; domain=${domain%.conf}; ok=0
+    document_root=$(preview_document_root "$domain" "$docs") || fail "Invalid active root: $domain"
     for i in {1..10}; do
-        if curl --noproxy '*' -fsS --max-time 3 --cacert "$certs/$domain/cert.pem" --resolve "$domain:8444:127.0.0.1" "https://$domain:8444/" -o "$stage/response" 2>/dev/null && cmp -s "$stage/response" "$docs/$domain/index.html"; then ok=1; break; fi
+        if curl --noproxy '*' -fsS --max-time 3 --cacert "$certs/$domain/cert.pem" --resolve "$domain:8444:127.0.0.1" "https://$domain:8444/" -o "$stage/response" 2>/dev/null && cmp -s "$stage/response" "$document_root/index.html"; then ok=1; break; fi
         sleep 1
     done
     (( ok )) || fail "HTTPS verification failed: $domain"

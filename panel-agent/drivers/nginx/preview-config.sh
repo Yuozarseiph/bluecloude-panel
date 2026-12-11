@@ -39,9 +39,32 @@ ${tls_include:+$tls_include
 }}
 NGINX
 }
-preview_site_config() {
-    local domain=$1 root=$2 port=$3 php_id=${4:-} php_location="" legacy=${5:-} static_location="" csp
+# Resolve managed document roots using the operator-published map.
+preview_document_root() {
+    local domain=$1 base=$2 marker identity relative part mounted
     preview_domain_valid "$domain" || return 1
+    marker=$base/.active-roots/$domain
+    if [[ $base != /var/lib/bluecloude-preview-sites || ( ! -e $marker && ! -L $marker ) ]]; then
+        printf '%s/%s\n' "$base" "$domain"
+        return
+    fi
+    [[ -f $marker && ! -L $marker && $(stat -c '%u:%g:%a:%h' "$marker") == 0:0:644:1 ]] || return 1
+    local -a lines parts
+    mapfile -t lines < "$marker"
+    (( ${#lines[@]} == 1 )) || return 1
+    [[ ${lines[0]} =~ ^(bcacct-[1-9][0-9]{0,18})\ ([a-z0-9][a-z0-9._/-]{0,252})$ ]] || return 1
+    identity=${BASH_REMATCH[1]}; relative=${BASH_REMATCH[2]}
+    [[ $relative != */ && $relative != *//* ]] || return 1
+    IFS=/ read -r -a parts <<< "$relative"
+    (( ${#parts[@]} <= 8 )) || return 1
+    for part in "${parts[@]}"; do [[ $part =~ ^[a-z0-9][a-z0-9._-]*$ ]] || return 1; done
+    mounted=$base/.account-homes/$identity
+    mountpoint -q "$mounted" || return 1
+    printf '%s/%s\n' "$mounted" "$relative"
+}
+preview_site_config() {
+    local domain=$1 root=$2 port=$3 php_id=${4:-} php_location="" legacy=${5:-} static_location="" csp document_root
+    document_root=$(preview_document_root "$domain" "$root") || return 1
     if [[ -n $php_id ]]; then
         [[ $php_id == "$(preview_php_id "$domain")" ]] || return 1
         php_location=$(preview_php_location "$php_id") || return 1
@@ -62,7 +85,7 @@ STATIC
 server {
     listen 127.0.0.1:$port;
     server_name $domain;
-    root $root/$domain;
+    root $document_root;
     disable_symlinks on;
     add_header X-Content-Type-Options nosniff always;
     add_header Content-Security-Policy "$csp" always;

@@ -101,6 +101,41 @@ func phpPreviewConfigured(dir, domain string, owner uint32) (bool, error) {
 	return true, nil
 }
 
+var activePreviewRoot = regexp.MustCompile(`^(bcacct-[1-9][0-9]{0,18}) ([a-z0-9][a-z0-9._/-]{0,252})\n$`)
+var activeRootSegment = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]*$`)
+
+func previewActiveRoot(dir, domain string, owner uint32) (string, bool, error) {
+	marker := filepath.Join(dir, ".active-roots", domain)
+	info, err := os.Lstat(marker)
+	if errors.Is(err, os.ErrNotExist) {
+		return filepath.Join(previewDocumentRoot, domain), false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	if !ownedPreviewPath(info, owner, false) || info.Size() > 300 {
+		return "", false, fmt.Errorf("unsafe active document root")
+	}
+	raw, err := os.ReadFile(marker)
+	if err != nil {
+		return "", false, err
+	}
+	parts := activePreviewRoot.FindStringSubmatch(string(raw))
+	if len(parts) != 3 {
+		return "", false, fmt.Errorf("invalid active document root")
+	}
+	segments := strings.Split(parts[2], "/")
+	if len(segments) > 8 {
+		return "", false, fmt.Errorf("nested document root")
+	}
+	for _, part := range segments {
+		if !activeRootSegment.MatchString(part) {
+			return "", false, fmt.Errorf("unsafe active document root component")
+		}
+	}
+	return filepath.Join("/home", parts[1], parts[2]), true, nil
+}
+
 func listPreviewSites(dir string, owner uint32) ([]PreviewSite, error) {
 	sites := []PreviewSite{}
 	info, err := os.Lstat(dir)
@@ -136,7 +171,11 @@ func listPreviewSites(dir string, owner uint32) ([]PreviewSite, error) {
 		if err != nil {
 			return nil, err
 		}
-		sites = append(sites, PreviewSite{Domain: domain, DocumentRoot: filepath.Join(previewDocumentRoot, domain), PHPPreview: phpEnabled})
+		root, _, err := previewActiveRoot(previewDocumentRoot, domain, owner)
+		if err != nil {
+			return nil, err
+		}
+		sites = append(sites, PreviewSite{Domain: domain, DocumentRoot: root, PHPPreview: phpEnabled})
 		if len(sites) > 100 {
 			return nil, fmt.Errorf("preview inventory limit exceeded")
 		}

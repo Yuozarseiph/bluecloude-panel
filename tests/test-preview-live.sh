@@ -23,7 +23,7 @@ shopt -s nullglob
 entries=(/etc/hosting-panel/preview-sites/*.conf)
 (( ${#entries[@]} > 0 )) || fail 'No configured preview domain.'
 for f in "${entries[@]}"; do
- domain=${f##*/}; domain=${domain%.conf}; root=/var/lib/bluecloude-preview-sites/$domain; cert=/etc/hosting-panel/preview-tls/$domain/cert.pem
+ domain=${f##*/}; domain=${domain%.conf}; root=$(preview_document_root "$domain" /var/lib/bluecloude-preview-sites); cert=/etc/hosting-panel/preview-tls/$domain/cert.pem
  [[ $domain =~ ^[a-z0-9.-]+\.test$ ]] || fail 'Invalid domain inventory.'
  [[ $domain != "$management" && $domain != *."$management" ]] || fail 'Reserved management namespace appears in hosted inventory.'
  [[ $(stat -c '%U:%G:%a' "${cert%/*}/key.pem") == root:www-data:640 ]] || fail 'Unexpected private key permission.'

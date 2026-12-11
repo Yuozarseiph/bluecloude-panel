@@ -413,3 +413,7 @@ Initial inventory: the static worker and API currently derive paths from the leg
 | Apply to the VM and drill rollback | Pending | Exercise the live site over HTTP/TLS, fixed PHP runtime and a reversible File Manager edit. Verify a return to the old route and then the intended final route. |
 
 The tested disposable design mounts the account directory, so an atomic exchange of a child document root remains visible. The installed service must use the same boundary. Mounting the document-root inode itself would break File Manager atomic edits.
+
+- v0.5.15 integrates an operator-published active root, a persistent account-directory bind mount, and a narrow Nginx supplementary group. The PHP diagnostic remains on its original isolated service and socket. Static workers use the same mounted home with private snapshots, the API reports the physical root, and ownership transfers of a migrated site are rejected until its root is rolled back.
+- The operator cutover checks the staged and current revisions, verified managed vhost templates, and confirmed ownership under the shared lock. Route changes are journaled and check HTTP, verified TLS and any configured PHP diagnostic. Rollback copies the current active content to the legacy path while preserving the original legacy tree in private storage.
+- Bash syntax and v0.5.15 release consistency passed. Installed cutover, rollback and File Manager verification pending.

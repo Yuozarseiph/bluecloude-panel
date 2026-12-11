@@ -281,6 +281,12 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 			return true
 		}
 		defer lock.Close()
+		if _, migrated, err := previewActiveRoot(previewDocumentRoot, x.Domain, 0); err != nil {
+			return fail(err)
+		} else if migrated {
+			authStatus(w, 409, "active_document_root")
+			return true
+		}
 		if e = m.store.AssignHostingSite(ctx, d, x.Domain, *x.UserID, time.Now()); e != nil {
 			return fail(e)
 		}

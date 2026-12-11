@@ -19,7 +19,7 @@ import sys
 import tempfile
 import zipfile
 
-RELEASE = '0.5.14'
+RELEASE = '0.5.15'
 BASE = Path('/etc/hosting-panel')
 DOCS = Path('/var/lib/bluecloude-preview-sites')
 BACKUPS = DOCS / '.bluecloude-backups'
@@ -457,6 +457,37 @@ def restore(site, backup, pending, check, owner=0):
         raise
 
 
+def active_paths(domain):
+    marker = DOCS / '.active-roots' / domain
+    if not os.path.lexists(marker):
+        return DOCS / domain, BACKUPS
+    require_path(marker.parent, True, 0o755)
+    info = require_path(marker, False, 0o644)
+    if info.st_size > 300:
+        raise Conflict('invalid active document root')
+    value = marker.read_text(encoding='ascii')
+    match = re.fullmatch(r'(bcacct-[1-9][0-9]{0,18}) ([a-z0-9][a-z0-9._/-]{0,252})\n', value)
+    if not match:
+        raise Conflict('invalid active document root')
+    identity, relative = match.groups()
+    segments = relative.split('/')
+    if len(segments) > 8 or not all(re.fullmatch(r'[a-z0-9][a-z0-9._-]*', part) for part in segments):
+        raise Conflict('unsafe active document root')
+    mounted = DOCS / '.account-homes' / identity
+    if subprocess.run(['/usr/bin/mountpoint', '-q', str(mounted)], check=False).returncode != 0:
+        raise Conflict('account home mount unavailable')
+    info = mounted.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o750:
+        raise Conflict('unsafe account home')
+    target = mounted
+    for part in segments:
+        target /= part
+        require_path(target, True, 0o755)
+    snapshots = mounted / '.bluecloude-backups'
+    require_path(snapshots, True, 0o700)
+    return target, snapshots
+
+
 def main():
     signal.alarm(20)
     raw = sys.stdin.buffer.readline(512)
@@ -496,8 +527,9 @@ def main():
         for directory in ('preview-sites', 'preview-tls-conf'):
             require_path(BASE / directory, True, 0o755)
             require_path(BASE / directory / (domain + '.conf'), False, 0o644)
-        site, backup = DOCS / domain, BACKUPS / domain
-        pending = BACKUPS / ('.pending-' + hashlib.sha256(domain.encode()).hexdigest())
+        site, snapshots = active_paths(domain)
+        backup = snapshots / domain
+        pending = snapshots / ('.pending-' + hashlib.sha256(domain.encode()).hexdigest())
         if os.path.lexists(pending):
             raise Conflict('interrupted publication; operator review required')
         # Hold the same lock as ownership transfer until the operation finishes.
