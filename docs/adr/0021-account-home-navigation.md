@@ -44,3 +44,11 @@ The active mapping publishes the physical home path through the API. Nginx and F
 ### Selecting a domain from a staged account
 
 The command accepts an optional final domain argument for either activation or rollback. The default continues to select the journal's primary domain. Each selected site uses its own journal and a verified relative document root, including nested roots. A desired-layout change requires a matching stage before another activation. Existing active sites can be rolled back using their own verified journal while their ownership remains valid.
+
+### Batch operations and interrupted recovery
+
+Run `sudo python3 -I installer/batch-hosting-roots.py activate ACCOUNT_ID [DOMAIN ...]` against a confirmed prepared account. Omit domains to select the entire staged layout. The corresponding `rollback` command returns selected domains to the legacy route and carries forward their current content.
+
+The root-batch journal is private under the preview document directory. A pending guard blocks hosting and File Manager mutations until the recovery timer restores and verifies the previous route set. A recorded directory identity distinguishes exchanged rollback trees from untouched trees, including during a recovery retry. Use `journalctl -u bluecloude-root-recovery.service` when an interrupted operation fails to recover. Preserve the journal and guard for inspection if verification fails.
+
+Live acceptance uses `sudo python3 -I -B tests/test-hosting-batch-live.py` with a disposable account and two sites. The test terminates only its own batch child processes. It verifies timer recovery for half an activation and half a rollback, then returns both sites to the legacy path.
