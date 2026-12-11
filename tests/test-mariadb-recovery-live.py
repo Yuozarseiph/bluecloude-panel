@@ -130,7 +130,9 @@ def test_worker_down_recovery() -> None:
     st, data, sc = api_req(port, ctx, "POST", "/api/v1/auth/login", body={"login": admin_user, "password": admin_pw})
     assert st == 200, f"Admin login failed: {st} {data}"
     cookie = sc.split(";", 1)[0]
-    csrf = data["csrf_token"]
+    st, sess, _ = api_req(port, ctx, "GET", "/api/v1/auth/session", cookie)
+    assert st == 200 and "csrf_token" in sess, f"Session read failed: {st} {sess}"
+    csrf = sess["csrf_token"]
 
     qa_login = "qa-dbrec-" + secrets.token_hex(4)
     qa_pw = "RecoveryTestPass-" + secrets.token_hex(8)
