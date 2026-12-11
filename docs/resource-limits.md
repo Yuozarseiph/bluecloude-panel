@@ -1,16 +1,16 @@
 # Hosting packages, resource limits and Statistics requirements
 
-This contract records the complete owner-requested inventory, including cPanel/CloudLinux-style resource statistics. It is not a claim that the features are implemented. The current schema v3 enforces the number of assigned websites. v0.5.3 declares per-site PHP pilot cgroup caps only; package-wide enforcement is not available yet.
+This contract records the complete owner-requested inventory, including cPanel/CloudLinux-style resource statistics. It is not a claim that the features are implemented. Current scope (schema v8): assigned website/database counts, account CPU/RAM/task cgroup limits, and native File Manager disk/inode checks are implemented. The table below retains the original requirement inventory; the status entries are updated where implementation is established. Kernel disk/inode enforcement for PHP writes remains unimplemented.
 
 | Resource / feature | Units and semantics | Enforcement / source of usage | Status |
 | --- | --- | --- | --- |
 | Websites | Count | Transactional inventory/assignment cap | Enforced for assigned sites |
-| Physical memory | Bytes (display MiB/GiB) | Account cgroup memory.max/current and memory.events; aggregate actual services | Planned; pilot site MemoryMax only |
-| CPU | Percent of one core, multicore allowed | Account cgroup cpu.max and sampled cpu.stat deltas; no host percentage substitution | Planned; pilot site CPUQuota only |
-| Number of processes (NPROC) | Count, clearly distinguish processes from kernel tasks/threads | Account cgroup pids.max/current; document task accounting and fault events | Planned; pilot TasksMax only |
+| Physical memory | Bytes (display MiB/GiB) | Account cgroup memory.max/current and memory.events; aggregate actual services | Account slice configured; verify actual runtime membership |
+| CPU | Percent of one core, multicore allowed | Account cgroup cpu.max and sampled cpu.stat deltas; no host percentage substitution | Account slice configured; verify actual runtime membership |
+| Number of processes (NPROC) | Count, clearly distinguish processes from kernel tasks/threads | Account cgroup pids.max/current; document task accounting and fault events | Account slice task cap; not an independent process count |
 | Entry processes (EP) | Simultaneous admitted dynamic requests | Per-account admission/concurrency control at request gateway; PHP workers are not equivalent to EP | Planned |
-| Disk usage / storage | Bytes | Supported filesystem project/user quota with hard cap and usage; distinguish allocated and logical bytes | Planned |
-| Inodes | Count | Filesystem inode quota and real inode usage | Planned |
+| Disk usage / storage | Bytes | Supported filesystem project/user quota with hard cap and usage; distinguish allocated and logical bytes | File Manager checks only; kernel cap pending |
+| Inodes | Count | Filesystem inode quota and real inode usage | File Manager checks only; kernel cap pending |
 | Database disk usage | Bytes, separately report per database | Isolated DB storage/engine accounting and enforceable quota policy; define if included in total disk | Planned |
 | Bandwidth | Bytes per billing period | Verified per-account traffic accounting and explicit traffic cap/suspension policy; persist reset period | Planned |
 | IOPS | Operations per second, read/write semantics explicit | Account cgroup io.max per backing block device and sampled io.stat; verify controller support | Planned |

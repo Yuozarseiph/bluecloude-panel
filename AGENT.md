@@ -111,3 +111,9 @@ Release integrity: commit all release markers and matching browser tests togethe
 ### v0.5.11 — Private hidden paths (supersedes earlier dotfile restrictions)
 - Accept safe dot-prefixed file and directory components, including `.env`, `.env.local`, `.htaccess`, `.htpasswd` and `.git/config`, only through the existing authenticated static worker. Reject `.` / `..`, malformed paths, PHP suffixes, links and special files. Keep public file extension allowlist, limits, authorization handshake and shared ownership lock unchanged.
 - Private paths (any dot-prefixed component) have root-owned 0600 files and 0700 directories in new staged trees; exact old metadata files at 0644 remain compatible with existing snapshots. Never serve or interpret hidden content in Nginx or the PHP pilot; refuse hidden-to-public copy/move. ZIP exports and retained snapshots include private files; administrators must review/rotate secrets before transferring a website. Real tenant OS ownership and dynamic PHP are not active.
+
+## v0.5.27 security invariants
+
+- Read ADR 0023 before modifying tenant routing or native home files. Never recursively chown/chmod tenant-controlled paths as root. Keep the root-owned home boundary and verify account identity.
+- Do not use a static publisher on a dynamic route or transfer ownership while its route remains active. Require an explicit, recoverable migration or teardown.
+- Distinguish routing probes, application health, and kernel quota enforcement. A passed 204 probe or File Manager quota check is not a production security guarantee.

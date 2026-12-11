@@ -18,14 +18,16 @@ import (
 )
 
 const (
-	homeFilesSocket       = "/run/hosting-panel/home-files.sock"
-	maxHomeUploadBytes    = 64 * 1024 * 1024
-	maxHomeEditBytes      = 2 * 1024 * 1024
-	maxHomeOpJSONBytes    = 3 * 1024 * 1024
+	homeFilesSocket    = "/run/hosting-panel/home-files.sock"
+	maxHomeUploadBytes = 64 * 1024 * 1024
+	maxHomeEditBytes   = 2 * 1024 * 1024
+	maxHomeOpJSONBytes = 3 * 1024 * 1024
 )
 
 func homeFilesErrorCode(errCode string) int {
 	switch errCode {
+	case "file_busy":
+		return 429
 	case "not_found", "account_not_provisioned":
 		return 404
 	case "already_exists", "storage_quota_exceeded", "inode_quota_exceeded":

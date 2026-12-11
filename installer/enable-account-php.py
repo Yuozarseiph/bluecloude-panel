@@ -4,12 +4,17 @@ account's physical Linux home (/home/bcacct-<id>/<relative_root>), governed by
 the account's systemd cgroup v2 slice (bluecloude-acct-<id>.slice).
 """
 import argparse
+import contextlib
+import fcntl
 import json
 import os
 import pathlib
 import pwd
 import re
 import subprocess
+import sqlite3
+import stat
+import tempfile
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -20,6 +25,11 @@ NGINX_TLS_DIR = pathlib.Path("/etc/hosting-panel/preview-tls-conf")
 TLS_CERT_DIR = pathlib.Path("/etc/hosting-panel/preview-tls")
 MOUNT_BASE = pathlib.Path("/var/lib/bluecloude-preview-sites/.account-homes")
 DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*\.test$")
+DATABASE = pathlib.Path("/var/lib/hosting-panel/panel.sqlite3")
+LOCK = pathlib.Path("/run/lock/bluecloude-preview-sites.lock")
+DOCS = pathlib.Path("/var/lib/bluecloude-preview-sites")
+PANEL_DIR = pathlib.Path("/etc/hosting-panel")
+PROBE = "/__bluecloude_runtime_check"
 ROOT_SEG_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,62}[a-z0-9]$|^[a-z0-9]$")
 
 
@@ -38,24 +48,141 @@ def valid_rel_root(rel: str) -> bool:
     if not rel or len(rel) > 240:
         return False
     segs = rel.split("/")
-    return len(segs) <= 8 and all(ROOT_SEG_RE.match(s) for s in segs)
+    return len(segs) <= 8 and all(ROOT_SEG_RE.fullmatch(s) for s in segs)
+
+
+def checked_dir(path: pathlib.Path) -> None:
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+        raise ValueError(f"Unsafe managed directory: {path}")
+
+
+def checked_file(path: pathlib.Path, limit: int = 32768) -> bytes:
+    info = path.lstat()
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1
+            or info.st_mode & 0o022 or info.st_size > limit):
+        raise ValueError(f"Unsafe managed file: {path}")
+    return path.read_bytes()
+
+
+@contextlib.contextmanager
+def hosting_lock():
+    fd = os.open(LOCK, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1 or info.st_mode & 0o022:
+            raise ValueError("Unsafe hosting lock")
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if os.path.lexists(DOCS / ".root-batch-pending"):
+            raise ValueError("Document root recovery pending")
+        yield
+    finally:
+        os.close(fd)
+
+
+def verify_owner(account_id: int, domain: str) -> None:
+    panel = checked_file(PANEL_DIR / "panel-domain", 256).decode("ascii").strip()
+    if not DOMAIN_RE.fullmatch(panel) or domain == panel or domain.endswith("." + panel):
+        raise ValueError("Reserved management domain")
+    info = DATABASE.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600:
+        raise ValueError("Unsafe hosting database")
+    with sqlite3.connect(DATABASE.as_uri() + "?mode=ro", uri=True) as db:
+        row = db.execute("SELECT 1 FROM hosting_site_owners o JOIN hosting_accounts h ON h.user_id=o.user_id JOIN users u ON u.id=o.user_id WHERE o.domain=? AND o.user_id=? AND u.enabled=1", (domain, account_id)).fetchone()
+    if not row:
+        raise ValueError("Enabled domain ownership required")
+
+
+DIRECTORY_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+def ensure_tenant_directory(home: pathlib.Path, relative: str, uid: int, gid: int, mode: int = 0o750) -> None:
+    """Only create a direct child in the root-owned, non-writable home as root.
+
+    Never chown or chmod an existing tenant object. All further traversal and
+    creation runs with the tenant UID/GID, using no-follow directory handles.
+    A renamed directory cannot redirect a privileged metadata operation.
+    """
+    if relative != ".logs" and not valid_rel_root(relative):
+        raise ValueError("Invalid tenant directory")
+    parts = relative.split("/")
+    fd = os.open(home, DIRECTORY_FLAGS)
+    try:
+        info = os.fstat(fd)
+        if info.st_uid != 0 or info.st_gid != gid or stat.S_IMODE(info.st_mode) != 0o750 or uid < 1000:
+            raise ValueError("Unsafe account home")
+        created = False
+        try:
+            os.mkdir(parts[0], mode=0o700, dir_fd=fd)
+            created = True
+        except FileExistsError:
+            pass
+        child_fd = os.open(parts[0], DIRECTORY_FLAGS, dir_fd=fd)
+        try:
+            if created:
+                # The root-owned parent cannot be changed by a tenant. The new
+                # directory is still root-owned and private at this point.
+                os.fchmod(child_fd, mode)
+                os.fchown(child_fd, uid, gid)
+            info = os.fstat(child_fd)
+            if info.st_uid != uid or info.st_gid != gid or info.st_mode & 0o022:
+                raise ValueError("Unsafe tenant directory ownership or permissions")
+            if relative == ".logs" and stat.S_IMODE(info.st_mode) != mode:
+                raise ValueError("Private logs directory must have mode 0750")
+            if info.st_mode & 0o050 != 0o050:
+                raise ValueError("Document root requires account-group read/traverse permission")
+            if len(parts) == 1:
+                return
+            pid = os.fork()
+            if pid == 0:
+                try:
+                    os.setgroups([])
+                    os.setgid(gid)
+                    os.setuid(uid)
+                    os.umask(0o027)
+                    current = child_fd
+                    for segment in parts[1:]:
+                        try:
+                            os.mkdir(segment, mode=mode, dir_fd=current)
+                        except FileExistsError:
+                            pass
+                        next_fd = os.open(segment, DIRECTORY_FLAGS, dir_fd=current)
+                        os.close(current)
+                        current = next_fd
+                        item = os.fstat(current)
+                        if item.st_uid != uid or item.st_gid != gid or item.st_mode & 0o022 or item.st_mode & 0o050 != 0o050:
+                            raise ValueError("Unsafe nested tenant directory")
+                    os.close(current)
+                    os._exit(0)
+                except BaseException:
+                    os._exit(1)
+            _, status = os.waitpid(pid, 0)
+            if status != 0:
+                raise ValueError("Nested document root is unsafe or inaccessible")
+        finally:
+            os.close(child_fd)
+    finally:
+        os.close(fd)
 
 
 def ensure_bind_mount(account_name: str, home: pathlib.Path) -> pathlib.Path:
+    checked_dir(DOCS)
     MOUNT_BASE.mkdir(mode=0o755, exist_ok=True)
+    checked_dir(MOUNT_BASE)
     target = MOUNT_BASE / account_name
     target.mkdir(mode=0o755, exist_ok=True)
+    checked_dir(target)
     return target
 
 
 def write_fpm_config(account_name: str, home: pathlib.Path) -> None:
+    PHP_CONF_BASE.mkdir(mode=0o755, exist_ok=True)
+    checked_dir(PHP_CONF_BASE)
     conf_dir = PHP_CONF_BASE / account_name
-    conf_dir.mkdir(parents=True, mode=0o755, exist_ok=True)
-    logs_dir = home / ".logs"
+    conf_dir.mkdir(mode=0o755, exist_ok=True)
+    checked_dir(conf_dir)
     pw = pwd.getpwnam(account_name)
-    logs_dir.mkdir(mode=0o750, exist_ok=True)
-    os.chown(logs_dir, pw.pw_uid, pw.pw_gid)
-    os.chmod(logs_dir, 0o750)
+    ensure_tenant_directory(home, ".logs", pw.pw_uid, pw.pw_gid)
 
     fpm_conf = f"""[global]
 pid = /run/bluecloude-php-{account_name}/fpm.pid
@@ -87,8 +214,7 @@ php_admin_value[upload_max_filesize] = 32M
 php_admin_value[post_max_size] = 32M
 php_admin_value[expose_php] = 0
 """
-    (conf_dir / "fpm.conf").write_text(fpm_conf, encoding="utf-8")
-    os.chmod(conf_dir / "fpm.conf", 0o644)
+    atomic_config(conf_dir / "fpm.conf", fpm_conf.encode("utf-8"))
 
 
 def ensure_nginx_group_dropin(account_name: str) -> None:
@@ -98,22 +224,19 @@ def ensure_nginx_group_dropin(account_name: str) -> None:
     home = pathlib.Path(f"/home/{account_name}")
     target = MOUNT_BASE / account_name
     content = f"[Service]\nSupplementaryGroups={account_name}\nBindReadOnlyPaths={home}:{target}\n"
-    if not dropin.is_file() or dropin.read_text(encoding="utf-8") != content:
-        dropin.write_text(content, encoding="utf-8")
-        os.chmod(dropin, 0o644)
+    checked_dir(drop_dir)
+    if not os.path.lexists(dropin) or checked_file(dropin) != content.encode("utf-8"):
+        atomic_config(dropin, content.encode("utf-8"))
         run(["systemctl", "daemon-reload"])
         run(["systemctl", "restart", "bluecloude-preview-nginx.service"])
 
 
-def write_nginx_vhosts(account_name: str, domain: str, home: pathlib.Path, mount_target: pathlib.Path, rel_root: str) -> None:
+def render_vhosts(account_name: str, domain: str, home: pathlib.Path, mount_target: pathlib.Path, rel_root: str, *, legacy: bool = False) -> tuple[bytes, bytes]:
     nginx_root = mount_target / rel_root
     php_root = home / rel_root
     sock = f"unix:/run/bluecloude-php-{account_name}/fpm.sock"
     cert = TLS_CERT_DIR / domain / "cert.pem"
     key = TLS_CERT_DIR / domain / "key.pem"
-    if not cert.is_file() or not key.is_file():
-        die(f"Missing TLS certificate for {domain}; create the site first.")
-
     common_locations = f"""    root {nginx_root};
     index index.php index.html;
     client_max_body_size 32m;
@@ -135,6 +258,22 @@ def write_nginx_vhosts(account_name: str, domain: str, home: pathlib.Path, mount
         fastcgi_pass {sock};
     }}
 """
+    if not legacy:
+        common_locations = common_locations.replace(
+            "    index index.php index.html;\n",
+            "    index index.php index.html;\n"
+            "    disable_symlinks on;\n"
+            "    include /etc/nginx/mime.types;\n"
+            "    default_type application/octet-stream;\n"
+            "    add_header X-Content-Type-Options nosniff always;\n"
+            f"    location = {PROBE} {{ return 204; }}\n",
+        )
+        # Regex order matters: only the exact lowercase .php suffix executes.
+        # Other PHP-family suffixes and common backup suffixes never serve as
+        # static files. Do not follow tenant symlinks in Nginx (shared identity).
+        common_locations += r"""    location ~* \.(?:php[0-9]*|phtml|phar)(?:[^a-z0-9]|$) { return 404; }
+    location ~* (?:~$|\.(?:bak|old|orig|save|swp|sql|ini|log)$) { return 404; }
+"""
     http_conf = f"""server {{
     listen 127.0.0.1:8080;
     server_name {domain};
@@ -148,78 +287,182 @@ def write_nginx_vhosts(account_name: str, domain: str, home: pathlib.Path, mount
     ssl_protocols TLSv1.2 TLSv1.3;
 {common_locations}}}
 """
-    (NGINX_HTTP_DIR / f"{domain}.conf").write_text(http_conf, encoding="utf-8")
-    os.chmod(NGINX_HTTP_DIR / f"{domain}.conf", 0o644)
-    (NGINX_TLS_DIR / f"{domain}.conf").write_text(tls_conf, encoding="utf-8")
-    os.chmod(NGINX_TLS_DIR / f"{domain}.conf", 0o644)
+    return http_conf.encode("utf-8"), tls_conf.encode("utf-8")
+
+
+def atomic_config(path: pathlib.Path, content: bytes) -> None:
+    checked_dir(path.parent)
+    if os.path.lexists(path):
+        checked_file(path)
+    fd, temp = tempfile.mkstemp(prefix=".bluecloude-", dir=path.parent)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fchmod(stream.fileno(), 0o644)
+            os.fsync(stream.fileno())
+        os.replace(temp, path)
+    finally:
+        if os.path.lexists(temp):
+            os.unlink(temp)
+
+
+def vhost_paths(domain: str) -> tuple[pathlib.Path, pathlib.Path]:
+    if len(domain) > 253 or not DOMAIN_RE.fullmatch(domain):
+        raise ValueError("Invalid domain")
+    return NGINX_HTTP_DIR / f"{domain}.conf", NGINX_TLS_DIR / f"{domain}.conf"
+
+
+def dynamic_vhost(domain: str, *, require_hardened: bool = False):
+    """Recognize only byte-exact managed vhost pairs, never arbitrary Nginx config."""
+    http_path, tls_path = vhost_paths(domain)
+    http = checked_file(http_path)
+    signature = b"fastcgi_pass unix:/run/bluecloude-php-bcacct-"
+    if signature not in http:
+        if os.path.lexists(tls_path) and signature in checked_file(tls_path):
+            raise ValueError(f"Partially written dynamic vhost: {domain}")
+        return None
+    tls = checked_file(tls_path)
+    match = re.search(rb"^    root /var/lib/bluecloude-preview-sites/\.account-homes/(bcacct-[1-9][0-9]{0,8})/([^;]+);$", http, re.M)
+    if not match:
+        raise ValueError("Unrecognized dynamic root")
+    account, relative = (part.decode("ascii") for part in match.groups())
+    if not valid_rel_root(relative):
+        raise ValueError("Unrecognized dynamic root")
+    args = (account, domain, pathlib.Path("/home") / account, MOUNT_BASE / account, relative)
+    modern = render_vhosts(*args)
+    old = render_vhosts(*args, legacy=True)
+    if (http, tls) == modern:
+        return account, relative, True
+    if not require_hardened and (http, tls) == old:
+        return account, relative, False
+    raise ValueError(f"Unknown or partially written dynamic vhost: {domain}")
+
+
+def check_root_conflicts(account: str, domain: str, relative: str) -> None:
+    def overlaps(other):
+        return relative == other or relative.startswith(other + "/") or other.startswith(relative + "/")
+    for path in sorted(NGINX_HTTP_DIR.glob("*.conf")):
+        other = path.stem
+        current = dynamic_vhost(other)
+        if current and current[0] == account and other != domain and overlaps(current[1]):
+            raise ValueError("Document root overlaps another active PHP site")
+    markers = DOCS / ".active-roots"
+    if os.path.lexists(markers):
+        checked_dir(markers)
+        for marker in markers.iterdir():
+            if marker.name.startswith("."):
+                continue
+            raw = checked_file(marker, 300).decode("ascii")
+            parts = raw.strip().split(" ")
+            if len(parts) != 2 or not valid_rel_root(parts[1]):
+                raise ValueError("Unsafe static active-root marker")
+            if marker.name == domain or (parts[0] == account and overlaps(parts[1])):
+                raise ValueError("Static migrated root requires explicit conversion; not overwritten")
+
+
+def replace_vhosts(changes: list[tuple[pathlib.Path, bytes]]) -> None:
+    """Validate complete configuration and roll back all written paths on error."""
+    originals = [(path, checked_file(path)) for path, _ in changes]
+    try:
+        for path, data in changes:
+            atomic_config(path, data)
+        run(["nginx", "-t", "-q", "-c", "/etc/hosting-panel/preview-nginx.conf"])
+        run(["systemctl", "reload", "bluecloude-preview-nginx.service"])
+    except BaseException:
+        for path, data in originals:
+            atomic_config(path, data)
+        run(["systemctl", "reload", "bluecloude-preview-nginx.service"])
+        raise
+
+
+def harden_existing() -> None:
+    with hosting_lock():
+        changes = []
+        for path in sorted(NGINX_HTTP_DIR.glob("*.conf")):
+            domain = path.stem
+            current = dynamic_vhost(domain)
+            if current is None:
+                continue
+            account, relative, hardened = current
+            verify_owner(int(account.split("-")[1]), domain)
+            if os.path.lexists(PANEL_DIR / "preview-php-enabled" / domain):
+                raise ValueError(f"Conflicting fixed PHP preview marker: {domain}")
+            check_root_conflicts(account, domain, relative)
+            if not hardened:
+                new = render_vhosts(account, domain, pathlib.Path("/home") / account, MOUNT_BASE / account, relative)
+                changes.extend(zip(vhost_paths(domain), new))
+        if changes:
+            replace_vhosts(changes)
+        print(f"[php] Hardened {len(changes) // 2} existing dynamic vhost(s).")
 
 
 def main() -> int:
     if os.geteuid() != 0:
         die("Run as root.")
-    parser = argparse.ArgumentParser(description="Enable dynamic isolated PHP-FPM for an account domain.")
+    if len(sys.argv) == 3 and sys.argv[1] == "--inspect":
+        print("dynamic" if dynamic_vhost(sys.argv[2], require_hardened=True) else "static")
+        return 0
+    if sys.argv[1:] == ["--harden"]:
+        harden_existing()
+        return 0
+    parser = argparse.ArgumentParser(description="Enable isolated account PHP-FPM for an owned domain.")
     parser.add_argument("account_id", type=int)
     parser.add_argument("domain")
     parser.add_argument("relative_root", nargs="?", default="public_html")
     args = parser.parse_args()
-
-    if args.account_id < 1 or args.account_id > 999999999:
-        die("Invalid account ID.")
-    if not DOMAIN_RE.match(args.domain):
-        die(f"Invalid domain: {args.domain}")
+    if not 1 <= args.account_id <= 999999999 or len(args.domain) > 253 or not DOMAIN_RE.fullmatch(args.domain):
+        die("Invalid account or domain.")
     if not valid_rel_root(args.relative_root):
-        die(f"Invalid relative document root: {args.relative_root}")
-
+        die("Invalid relative document root.")
     account_name = f"bcacct-{args.account_id}"
     home = pathlib.Path("/home") / account_name
-    if not home.is_dir() or home.is_symlink():
-        run([sys.executable, "-I", str(ROOT / "installer" / "provision-hosting-home.py"), str(args.account_id)])
-    run([sys.executable, "-I", str(ROOT / "installer" / "apply-account-limits.py"), str(args.account_id)])
-
-    pw = pwd.getpwnam(account_name)
-    docroot = home / args.relative_root
-    docroot.mkdir(parents=True, mode=0o750, exist_ok=True)
-    # Ensure parent directories under home are traversable by account group
-    cur = docroot
-    while cur != home:
-        os.chown(cur, pw.pw_uid, pw.pw_gid)
-        os.chmod(cur, 0o750)
-        cur = cur.parent
-
-    write_fpm_config(account_name, home)
-
-    svc = f"bluecloude-php-account@{account_name}.service"
-    slice_unit = f"bluecloude-acct-{args.account_id}.slice"
-    svc_drop_dir = SYSTEMD_DIR / f"{svc}.d"
-    svc_drop_dir.mkdir(mode=0o755, exist_ok=True)
-    dropin = svc_drop_dir / "10-account-slice.conf"
-    dropin.write_text(f"[Service]\nSlice={slice_unit}\n", encoding="utf-8")
-    os.chmod(dropin, 0o644)
-
-    run(["systemctl", "daemon-reload"])
-    run(["systemctl", "enable", "--now", svc])
-    run(["systemctl", "restart", svc])
-
-    mount_target = ensure_bind_mount(account_name, home)
-    ensure_nginx_group_dropin(account_name)
-    write_nginx_vhosts(account_name, args.domain, home, mount_target, args.relative_root)
-    run(["nginx", "-t", "-q", "-c", "/etc/hosting-panel/preview-nginx.conf"])
-    run(["systemctl", "reload", "bluecloude-preview-nginx.service"])
-
-    print(
-        json.dumps(
-            {
-                "account": account_name,
-                "domain": args.domain,
-                "document_root": str(docroot),
-                "php_service": svc,
-                "slice": slice_unit,
-                "status": "active",
-            }
-        )
-    )
+    # The existing provisioner validates the root-owned identity registry and
+    # Linux home on EVERY activation. It acquires its own hosting lock.
+    run([sys.executable, "-I", str(ROOT / "installer" / "provision-hosting-home.py"), str(args.account_id)])
+    with hosting_lock():
+        verify_owner(args.account_id, args.domain)
+        for directory in (NGINX_HTTP_DIR, NGINX_TLS_DIR, TLS_CERT_DIR):
+            checked_dir(directory)
+        paths = vhost_paths(args.domain)
+        old = tuple(checked_file(path) for path in paths)
+        current = dynamic_vhost(args.domain)
+        if current and current[:2] != (account_name, args.relative_root):
+            raise ValueError("Active PHP mapping is immutable; migrate explicitly")
+        if os.path.lexists(PANEL_DIR / "preview-php-enabled" / args.domain):
+            raise ValueError("Disable the fixed PHP preview before conversion")
+        check_root_conflicts(account_name, args.domain, args.relative_root)
+        if current is None:
+            # Refuse unknown operator configs. Match the exact current managed
+            # static templates (no tenant PHP or active-root marker).
+            driver = ROOT / "panel-agent/drivers/nginx/preview-config.sh"
+            for i, port in enumerate((8080, 8444)):
+                code = 'source "$1"; if [[ $3 == 8080 ]]; then preview_site_config "$2" /var/lib/bluecloude-preview-sites 8080; else preview_tls_site_config "$2" /var/lib/bluecloude-preview-sites 8444 /etc/hosting-panel/preview-tls; fi'
+                result = subprocess.run(["/bin/bash", "-c", code, "bluecloude", str(driver), args.domain, str(port)], check=True, capture_output=True)
+                if old[i] != result.stdout:
+                    raise ValueError("Unknown static site configuration; not overwritten")
+        pw = pwd.getpwnam(account_name)
+        ensure_tenant_directory(home, args.relative_root, pw.pw_uid, pw.pw_gid)
+        run([sys.executable, "-I", str(ROOT / "installer" / "apply-account-limits.py"), str(args.account_id)])
+        write_fpm_config(account_name, home)
+        svc = f"bluecloude-php-account@{account_name}.service"
+        slice_unit = f"bluecloude-acct-{args.account_id}.slice"
+        svc_drop_dir = SYSTEMD_DIR / f"{svc}.d"
+        svc_drop_dir.mkdir(mode=0o755, exist_ok=True)
+        atomic_config(svc_drop_dir / "10-account-slice.conf", f"[Service]\nSlice={slice_unit}\n".encode())
+        run(["systemctl", "daemon-reload"])
+        run(["systemctl", "enable", "--now", svc])
+        run(["systemctl", "restart", svc])
+        mount_target = ensure_bind_mount(account_name, home)
+        ensure_nginx_group_dropin(account_name)
+        new = render_vhosts(account_name, args.domain, home, mount_target, args.relative_root)
+        replace_vhosts(list(zip(paths, new)))
+        print(json.dumps({"account": account_name, "domain": args.domain, "document_root": str(home / args.relative_root), "php_service": svc, "slice": slice_unit, "status": "active"}))
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    try:
+        raise SystemExit(main())
+    except (OSError, ValueError, sqlite3.Error, subprocess.SubprocessError) as exc:
+        die(str(exc))

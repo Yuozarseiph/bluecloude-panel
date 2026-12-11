@@ -23,10 +23,19 @@ shopt -s nullglob
 entries=(/etc/hosting-panel/preview-sites/*.conf)
 (( ${#entries[@]} > 0 )) || fail 'No configured preview domain.'
 for f in "${entries[@]}"; do
- domain=${f##*/}; domain=${domain%.conf}; root=$(preview_document_root "$domain" /var/lib/bluecloude-preview-sites); cert=/etc/hosting-panel/preview-tls/$domain/cert.pem
+ domain=${f##*/}; domain=${domain%.conf}; cert=/etc/hosting-panel/preview-tls/$domain/cert.pem
  [[ $domain =~ ^[a-z0-9.-]+\.test$ ]] || fail 'Invalid domain inventory.'
  [[ $domain != "$management" && $domain != *."$management" ]] || fail 'Reserved management namespace appears in hosted inventory.'
  [[ $(stat -c '%U:%G:%a' "${cert%/*}/key.pem") == root:www-data:640 ]] || fail 'Unexpected private key permission.'
+ kind=$(python3 -I "$ROOT/installer/enable-account-php.py" --inspect "$domain") || fail 'Unsafe dynamic vhost pair.'
+ if [[ $kind == dynamic ]]; then
+  [[ $(status "$domain" GET /__bluecloude_runtime_check) == 204 ]] || fail 'Dynamic HTTP route unavailable.'
+  [[ $(curl --noproxy '*' -sS --max-time 5 --cacert "$cert" --resolve "$domain:8444:127.0.0.1" "https://$domain:8444/__bluecloude_runtime_check" -o /dev/null -w '%{http_code}') == 204 ]] || fail 'Dynamic TLS route unavailable.'
+  [[ $(status "$domain" GET /.env) == 404 && $(status "$domain" GET /config.PHP) == 404 && $(status "$domain" GET /config.php.bak) == 404 ]] || fail 'Dynamic private path accepted.'
+  echo "PASS: $domain dynamic HTTP/TLS routing and private path restrictions (not application health)."
+  continue
+ fi
+ root=$(preview_document_root "$domain" /var/lib/bluecloude-preview-sites)
  curl --noproxy '*' -fsS --max-time 5 -H "Host: $domain" "$url/" | cmp - "$root/index.html"
  curl --noproxy '*' -fsS --max-time 5 --cacert "$cert" --resolve "$domain:8444:127.0.0.1" "https://$domain:8444/" | cmp - "$root/index.html"
  if curl --noproxy '*' -fsS --max-time 5 --cacert "$cert" --resolve 'unconfigured.invalid:8444:127.0.0.1' 'https://unconfigured.invalid:8444/' >/dev/null 2>&1; then fail 'Unknown TLS host accepted.'; fi

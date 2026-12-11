@@ -479,6 +479,12 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 			authStatus(w, 409, "active_document_root")
 			return true
 		}
+		if _, dynamic, err := previewDynamicRoot(previewConfigDir, x.Domain, 0); err != nil {
+			return fail(err)
+		} else if dynamic {
+			authStatus(w, 409, "active_document_root")
+			return true
+		}
 		if e = m.store.AssignHostingSite(ctx, d, x.Domain, *x.UserID, time.Now()); e != nil {
 			return fail(e)
 		}
@@ -520,7 +526,14 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 				break
 			}
 		}
-		if ownerID == 0 || (!admin && ownerID != s.UserID) {
+		enabledOwner := false
+		for _, account := range inv.Accounts {
+			if account.UserID == ownerID && account.Enabled {
+				enabledOwner = true
+				break
+			}
+		}
+		if ownerID == 0 || !enabledOwner || (!admin && ownerID != s.UserID) {
 			authStatus(w, 403, "forbidden")
 			return true
 		}

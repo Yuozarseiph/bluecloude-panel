@@ -195,6 +195,10 @@ def main() -> int:
     finally:
         subprocess.run(["systemctl", "stop", svc_a], check=False)
         subprocess.run(["systemctl", "disable", svc_a], check=False)
+        # Tear down only this disposable site's routing before releasing ownership.
+        for folder in ("preview-sites", "preview-tls-conf"):
+            pathlib.Path(f"/etc/hosting-panel/{folder}/{domain}.conf").unlink(missing_ok=True)
+        subprocess.run(["systemctl", "reload", "bluecloude-preview-nginx.service"], check=True)
         api_req(port, ctx, "POST", "/api/v1/admin/hosting/assign", admin_cookie, admin_csrf, {"domain": domain, "user_id": 0})
         api_req(port, ctx, "POST", "/api/v1/admin/hosting/account", admin_cookie, admin_csrf, {"login": login_a, "max_sites": 0})
         api_req(port, ctx, "POST", "/api/v1/admin/hosting/account", admin_cookie, admin_csrf, {"login": login_b, "max_sites": 0})

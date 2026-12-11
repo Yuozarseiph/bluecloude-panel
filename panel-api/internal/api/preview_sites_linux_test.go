@@ -99,3 +99,55 @@ func TestPHPPreviewMarker(t *testing.T) {
 	}
 	check(false, true)
 }
+
+func TestDynamicPreviewRoot(t *testing.T) {
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "preview-sites")
+	tlsDir := filepath.Join(parent, "preview-tls-conf")
+	for _, d := range []string{dir, tlsDir} {
+		if err := os.Mkdir(d, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	owner := uint32(os.Getuid())
+	path := filepath.Join(dir, "app.test.conf")
+	tlsPath := filepath.Join(tlsDir, "app.test.conf")
+	config := "server {\n    server_name app.test;\n    root /var/lib/bluecloude-preview-sites/.account-homes/bcacct-42/public_html;\n    fastcgi_param SCRIPT_FILENAME /home/bcacct-42/public_html$fastcgi_script_name;\n    fastcgi_pass unix:/run/bluecloude-php-bcacct-42/fpm.sock;\n}\n"
+	for _, tc := range []struct {
+		data         string
+		dynamic, bad bool
+	}{
+		{"static", false, false}, {config, true, false},
+		{strings.ReplaceAll(config, "public_html", "../private"), false, true},
+		{strings.Replace(config, "php-bcacct-42", "php-bcacct-43", 1), false, true},
+	} {
+		if err := os.WriteFile(path, []byte(tc.data), 0644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(tlsPath, []byte(tc.data), 0644); err != nil {
+			t.Fatal(err)
+		}
+		root, dynamic, err := previewDynamicRoot(dir, "app.test", owner)
+		if dynamic != tc.dynamic || (err != nil) != tc.bad || dynamic && root != "/home/bcacct-42/public_html" {
+			t.Fatalf("root=%q dynamic=%v err=%v", root, dynamic, err)
+		}
+	}
+	if err := os.WriteFile(tlsPath, []byte(config), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("static"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := previewDynamicRoot(dir, "app.test", owner); err == nil {
+		t.Fatal("partial dynamic mapping accepted")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/etc/passwd", path); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := previewDynamicRoot(dir, "app.test", owner); err == nil {
+		t.Fatal("symlink accepted")
+	}
+}

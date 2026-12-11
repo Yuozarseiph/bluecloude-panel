@@ -36,6 +36,7 @@ type PreviewSite struct {
 	Domain       string `json:"domain"`
 	DocumentRoot string `json:"document_root"`
 	PHPPreview   bool   `json:"php_preview"`
+	PHPDynamic   bool   `json:"php_dynamic"`
 }
 
 type PreviewSites struct {
@@ -136,6 +137,53 @@ func previewActiveRoot(dir, domain string, owner uint32) (string, bool, error) {
 	return filepath.Join("/home", parts[1], parts[2]), true, nil
 }
 
+var dynamicRootLine = regexp.MustCompile(`(?m)^    root /var/lib/bluecloude-preview-sites/\.account-homes/(bcacct-[1-9][0-9]{0,8})/([^;]+);$`)
+
+// Derive the active route from root-controlled Nginx config, not the desired
+// layout or the tenant filesystem. A malformed dynamic route fails closed.
+func previewDynamicRoot(dir, domain string, owner uint32) (string, bool, error) {
+	if !validPreviewDomain(domain) {
+		return "", false, fmt.Errorf("invalid dynamic domain")
+	}
+	const signature = "fastcgi_pass unix:/run/bluecloude-php-bcacct-"
+	read := func(file string) (string, error) {
+		info, err := os.Lstat(file)
+		if errors.Is(err, os.ErrNotExist) {
+			return "", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if !ownedPreviewPath(info, owner, false) || info.Size() > 32768 {
+			return "", fmt.Errorf("unsafe dynamic site config")
+		}
+		raw, err := os.ReadFile(file)
+		return string(raw), err
+	}
+	config, err := read(filepath.Join(dir, domain+".conf"))
+	if err != nil {
+		return "", false, err
+	}
+	tls, err := read(filepath.Join(filepath.Dir(dir), "preview-tls-conf", domain+".conf"))
+	if err != nil {
+		return "", false, err
+	}
+	if !strings.Contains(config, signature) && !strings.Contains(tls, signature) {
+		return "", false, nil
+	}
+	parts := dynamicRootLine.FindStringSubmatch(config)
+	tlsParts := dynamicRootLine.FindStringSubmatch(tls)
+	if len(parts) != 3 || len(tlsParts) != 3 || parts[0] != tlsParts[0] || !validHostingRoot(parts[2]) {
+		return "", false, fmt.Errorf("invalid dynamic site mapping")
+	}
+	for _, text := range []string{config, tls} {
+		if !strings.Contains(text, "    server_name "+domain+";\n") || !strings.Contains(text, "fastcgi_pass unix:/run/bluecloude-php-"+parts[1]+"/fpm.sock;") || !strings.Contains(text, "fastcgi_param SCRIPT_FILENAME /home/"+parts[1]+"/"+parts[2]+"$fastcgi_script_name;") {
+			return "", false, fmt.Errorf("invalid dynamic site mapping")
+		}
+	}
+	return filepath.Join("/home", parts[1], parts[2]), true, nil
+}
+
 func listPreviewSites(dir string, owner uint32) ([]PreviewSite, error) {
 	sites := []PreviewSite{}
 	info, err := os.Lstat(dir)
@@ -175,7 +223,14 @@ func listPreviewSites(dir string, owner uint32) ([]PreviewSite, error) {
 		if err != nil {
 			return nil, err
 		}
-		sites = append(sites, PreviewSite{Domain: domain, DocumentRoot: root, PHPPreview: phpEnabled})
+		dynamicRoot, dynamic, err := previewDynamicRoot(dir, domain, owner)
+		if err != nil {
+			return nil, err
+		}
+		if dynamic {
+			root = dynamicRoot
+		}
+		sites = append(sites, PreviewSite{Domain: domain, DocumentRoot: root, PHPPreview: phpEnabled && !dynamic, PHPDynamic: dynamic})
 		if len(sites) > 100 {
 			return nil, fmt.Errorf("preview inventory limit exceeded")
 		}

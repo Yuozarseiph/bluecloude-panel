@@ -309,6 +309,10 @@ def main() -> int:
         subprocess.run(["systemctl", "disable", svc], check=False)
         if db_name:
             api_req(port, ctx, "POST", "/api/v1/admin/hosting/databases/delete", admin_cookie, admin_csrf, {"db_name": db_name})
+        # Tear down only this disposable site's routing before releasing ownership.
+        for folder in ("preview-sites", "preview-tls-conf"):
+            pathlib.Path(f"/etc/hosting-panel/{folder}/{domain}.conf").unlink(missing_ok=True)
+        subprocess.run(["systemctl", "reload", "bluecloude-preview-nginx.service"], check=True)
         api_req(port, ctx, "POST", "/api/v1/admin/hosting/assign", admin_cookie, admin_csrf, {"domain": domain, "user_id": 0})
         api_req(port, ctx, "POST", "/api/v1/admin/hosting/account", admin_cookie, admin_csrf, {"login": wp_login, "max_sites": 0})
         api_req(port, ctx, "POST", "/api/v1/admin/users/update", admin_cookie, admin_csrf, {"id": uid, "role": "user", "enabled": False})

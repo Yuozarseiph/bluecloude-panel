@@ -3,11 +3,14 @@
 Validates account_id, verifies /home/bcacct-<id>, and immediately drops OS
 privileges to (bcacct-<id>, bcacct-<id>) before touching any tenant file.
 """
+import codecs
 import datetime
+import fcntl
 import json
 import os
 import pathlib
 import pwd
+import re
 import secrets
 import shutil
 import stat
@@ -24,6 +27,7 @@ MAX_EXTRACT_BYTES = 256 * 1024 * 1024     # 256 MiB uncompressed ZIP
 TRASH_DIR = ".bluecloude-trash"
 TRASH_MANIFEST = ".manifest.json"
 CHUNK = 65536
+DISPLAY_HOME = None
 
 
 def respond(payload: dict, raw_body: bytes | None = None) -> None:
@@ -43,7 +47,7 @@ def fail(code: str, detail: str = "") -> None:
 
 
 def validate_rel(rel: str, allow_root: bool = False) -> str:
-    if not isinstance(rel, str) or "\x00" in rel or len(rel) > 1024:
+    if not isinstance(rel, str) or "\x00" in rel or rel.startswith("/") or len(rel) > 1024:
         fail("invalid_path")
     cleaned = rel.strip("/")
     if not cleaned:
@@ -119,9 +123,19 @@ def load_trash_manifest(home: pathlib.Path) -> list[dict]:
     mf = home / TRASH_DIR / TRASH_MANIFEST
     if not mf.is_file() or mf.is_symlink():
         return []
+    if mf.stat().st_size > 4 * 1024 * 1024:
+        fail("invalid_request")
     try:
         data = json.loads(mf.read_text(encoding="utf-8"))
-        return data if isinstance(data, list) else []
+        if not isinstance(data, list) or len(data) > 10000:
+            fail("invalid_request")
+        for item in data:
+            if not isinstance(item, dict) or not re.fullmatch(r"[0-9a-f]{16}", str(item.get("id", ""))):
+                fail("invalid_request")
+            stored = item.get("stored", "")
+            if not isinstance(stored, str) or "/" in stored or "\x00" in stored or not stored.startswith(item["id"] + "-"):
+                fail("invalid_request")
+        return data
     except Exception:
         return []
 
@@ -185,7 +199,7 @@ def op_list(home: pathlib.Path, req: dict) -> None:
     trash_count = len(load_trash_manifest(home))
     respond({
         "status": "ok",
-        "home": str(home),
+        "home": DISPLAY_HOME or str(home),
         "path": rel.strip("/"),
         "entries": entries,
         "trash_count": trash_count,
@@ -199,7 +213,7 @@ def op_mkdir(home: pathlib.Path, req: dict, disk_mb: int, inode_q: int) -> None:
         fail("already_exists")
     if not target.parent.is_dir():
         fail("not_found")
-    target.mkdir(mode=0o755)
+    target.mkdir(mode=0o700 if target.name.startswith(".") else 0o755)
     respond({"status": "ok"})
 
 
@@ -216,7 +230,7 @@ def op_create(home: pathlib.Path, req: dict, disk_mb: int, inode_q: int) -> None
         fail("already_exists")
     if not target.parent.is_dir():
         fail("not_found")
-    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+    fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600 if target.name.startswith(".") else 0o644)
     try:
         os.write(fd, raw)
     finally:
@@ -224,14 +238,26 @@ def op_create(home: pathlib.Path, req: dict, disk_mb: int, inode_q: int) -> None
     respond({"status": "ok"})
 
 
+def open_regular(target: pathlib.Path):
+    fd = os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    st = os.fstat(fd)
+    if not stat.S_ISREG(st.st_mode):
+        os.close(fd)
+        fail("invalid_path")
+    return os.fdopen(fd, "rb"), st
+
+
 def op_read(home: pathlib.Path, req: dict) -> None:
     target = resolve_inside(home, req.get("path", ""))
     if not target.is_file() or target.is_symlink():
         fail("not_found")
-    st = target.stat()
-    if st.st_size > MAX_EDIT_BYTES:
+    fh, st = open_regular(target)
+    with fh:
+        if st.st_size > MAX_EDIT_BYTES:
+            fail("file_too_large")
+        raw = fh.read(MAX_EDIT_BYTES + 1)
+    if len(raw) > MAX_EDIT_BYTES:
         fail("file_too_large")
-    raw = target.read_bytes()
     if b"\x00" in raw:
         fail("binary_file")
     try:
@@ -245,16 +271,18 @@ def op_download(home: pathlib.Path, req: dict) -> None:
     target = resolve_inside(home, req.get("path", ""))
     if not target.is_file() or target.is_symlink():
         fail("not_found")
-    st = target.stat()
-    if st.st_size > MAX_DOWNLOAD_BYTES:
-        fail("file_too_large")
-    header = (json.dumps({"status": "ok", "content_length": st.st_size, "name": target.name}) + "\n").encode("utf-8")
-    sys.stdout.buffer.write(header)
-    with open(target, "rb") as fh:
-        while True:
-            buf = fh.read(CHUNK)
+    fh, st = open_regular(target)
+    with fh:
+        if st.st_size > MAX_DOWNLOAD_BYTES:
+            fail("file_too_large")
+        header = (json.dumps({"status": "ok", "content_length": st.st_size, "name": target.name}) + "\n").encode("utf-8")
+        sys.stdout.buffer.write(header)
+        remaining = st.st_size
+        while remaining:
+            buf = fh.read(min(CHUNK, remaining))
             if not buf:
                 break
+            remaining -= len(buf)
             sys.stdout.buffer.write(buf)
     sys.stdout.buffer.flush()
 
@@ -274,6 +302,8 @@ def op_upload_or_write(home: pathlib.Path, req: dict, disk_mb: int, inode_q: int
     delta_inodes = 0 if target.exists() else 1
     enforce_quota(home, disk_mb, inode_q, delta_bytes, delta_inodes)
     mode = stat.S_IMODE(target.stat().st_mode) if target.is_file() else 0o644
+    if target.name.startswith("."):
+        mode = 0o600
     tmp_path = None
     try:
         fd, tmp_name = tempfile.mkstemp(prefix=".bc-up-", dir=str(target.parent))
@@ -559,6 +589,56 @@ def op_extract(home: pathlib.Path, req: dict, disk_mb: int, inode_q: int) -> Non
     respond({"status": "ok"})
 
 
+def enter_account_home(home: pathlib.Path, uid: int, gid: int):
+    """Pin a verified home inode, serialize File Manager operations, and chroot
+    before dropping privileges. Tenant path races cannot reach the host FS.
+    The lock is advisory for this worker only; PHP writes need kernel quotas.
+    """
+    global DISPLAY_HOME
+    # ZIP metadata may need CP437 after the system Python library is hidden.
+    codecs.lookup("cp437")
+    fd = os.open(home, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    st = os.fstat(fd)
+    if st.st_uid != 0 or st.st_gid != gid or stat.S_IMODE(st.st_mode) != 0o750 or uid < 1000:
+        os.close(fd)
+        fail("unsafe_home_ownership")
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        fail("file_busy")
+    # Only create missing immediate children under the non-writable parent.
+    # Never follow or change metadata of an existing child as root.
+    for sub_name, sub_mode in (("public_html", 0o750), (TRASH_DIR, 0o700)):
+        created = False
+        try:
+            os.mkdir(sub_name, mode=0o700, dir_fd=fd)
+            created = True
+        except FileExistsError:
+            pass
+        child = os.open(sub_name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=fd)
+        try:
+            if created:
+                os.fchmod(child, sub_mode)
+                os.fchown(child, uid, gid)
+            info = os.fstat(child)
+            if info.st_uid not in (0, uid) or (sub_name == TRASH_DIR and (info.st_uid != uid or info.st_gid != gid or stat.S_IMODE(info.st_mode) != 0o700)):
+                fail("unsafe_home_ownership")
+        finally:
+            os.close(child)
+    DISPLAY_HOME = str(home)
+    os.fchdir(fd)
+    os.chroot(".")
+    os.chdir("/")
+    os.setgroups([])
+    os.setgid(gid)
+    os.setuid(uid)
+    os.umask(0o022)
+    # Retain this directory FD (inside the new root) until process exit so the
+    # per-home flock remains held. No outside directory descriptors are opened.
+    return pathlib.Path("/"), fd
+
+
 def main() -> None:
     if os.geteuid() != 0:
         sys.exit(1)
@@ -590,24 +670,7 @@ def main() -> None:
     home = pathlib.Path(f"/home/{acct}")
     if not home.is_dir() or home.is_symlink():
         fail("account_not_provisioned")
-    st = home.stat()
-    if st.st_uid not in (0, pw.pw_uid) or st.st_gid != pw.pw_gid:
-        fail("unsafe_home_ownership")
-
-    # Ensure default tenant-writable subdirectories exist before dropping privileges.
-    for sub_name, sub_mode in (("public_html", 0o750), (TRASH_DIR, 0o700)):
-        sub = home / sub_name
-        if not sub.exists() and not sub.is_symlink():
-            sub.mkdir(mode=sub_mode)
-            os.chown(sub, pw.pw_uid, pw.pw_gid)
-            os.chmod(sub, sub_mode)
-
-    # Drop privileges to the tenant's dedicated Linux UID/GID before any file I/O.
-    os.setgroups([])
-    os.setgid(pw.pw_gid)
-    os.setuid(pw.pw_uid)
-    os.umask(0o022)
-    home = pathlib.Path(os.path.realpath(home))
+    home, home_lock_fd = enter_account_home(home, pw.pw_uid, pw.pw_gid)
 
     if action == "list":
         op_list(home, req)

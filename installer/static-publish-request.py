@@ -19,7 +19,7 @@ import sys
 import tempfile
 import zipfile
 
-RELEASE = '0.5.26'
+RELEASE = '0.5.27'
 BASE = Path('/etc/hosting-panel')
 DOCS = Path('/var/lib/bluecloude-preview-sites')
 BACKUPS = DOCS / '.bluecloude-backups'
@@ -529,6 +529,8 @@ def main():
         for directory in ('preview-sites', 'preview-tls-conf'):
             require_path(BASE / directory, True, 0o755)
             require_path(BASE / directory / (domain + '.conf'), False, 0o644)
+        if any(b'fastcgi_pass unix:/run/bluecloude-php-bcacct-' in (BASE / folder / (domain + '.conf')).read_bytes() for folder in ('preview-sites', 'preview-tls-conf')):
+            raise Conflict('dynamic site requires account Home File Manager')
         site, snapshots = active_paths(domain)
         backup = snapshots / domain
         pending = snapshots / ('.pending-' + hashlib.sha256(domain.encode()).hexdigest())

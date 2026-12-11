@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Hosting Panel API
-  version: 0.5.26
+  version: 0.5.27
 servers:
   - url: /api/v1
 paths:
@@ -633,12 +633,15 @@ paths:
                     type: array
                     items:
                       type: object
-                      required: [domain, document_root, php_preview]
+                      required: [domain, document_root, php_preview, php_dynamic]
                       properties:
                         domain:
                           type: string
                         document_root:
                           type: string
+                        php_dynamic:
+                          type: boolean
+                          description: Configured account PHP-FPM route; not a health check.
                         php_preview:
                           type: boolean
                           description: Operator-configured fixed PHP-FPM route; not a runtime health check or tenant code access.
@@ -1254,7 +1257,7 @@ paths:
         '400': {description: Invalid domain or relative document root}
         '403': {description: Administrator or CSRF required}
         '409': {description: Reserved domain}
-        '503': {description: Account worker unavailable}
+        '503': {description: Account worker unavailable or unsafe/conflicting document root}
   /account/php/enable:
     post:
       operationId: accountEnableOwnPHP
@@ -1276,7 +1279,7 @@ paths:
         '200': {description: Isolated dynamic PHP-FPM enabled}
         '400': {description: Invalid domain or relative document root}
         '403': {description: Domain not owned by account or CSRF missing}
-        '503': {description: Account worker unavailable}
+        '503': {description: Account worker unavailable or unsafe/conflicting document root}
   /account/home-files/list:
     get:
       operationId: listAccountHomeFiles
@@ -1542,11 +1545,12 @@ components:
           type: array
           items:
             type: object
-            required: [domain, document_root, php_preview]
+            required: [domain, document_root, php_preview, php_dynamic]
             properties:
               domain: {type: string}
               document_root: {type: string}
               php_preview: {type: boolean, description: Operator-configured fixed PHP-FPM route; not a runtime health check.}
+              php_dynamic: {type: boolean, description: Configured account PHP-FPM route; not a health check.}
     CustomRole:
       type: object
       required: [name, metrics, domains, audit]

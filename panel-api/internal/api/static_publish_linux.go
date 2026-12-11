@@ -127,6 +127,10 @@ func (m *Manager) serveStaticBundle(w http.ResponseWriter, r *http.Request, s st
 	found := false
 	for _, site := range sites {
 		if site.Domain == domain {
+			if site.PHPDynamic {
+				authStatus(w, 409, "active_document_root")
+				return true
+			}
 			found = true
 			break
 		}

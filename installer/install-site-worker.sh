@@ -5,7 +5,7 @@ set -Eeuo pipefail
 [[ $EUID == 0 && $# == 1 ]] || exit 1
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 release=$1
-[[ $release == /opt/hosting-panel/releases/0.5.26 && -d $release && ! -L $release && $(stat -c '%u:%g' "$release") == 0:0 && $(readlink -f /opt/hosting-panel/current) == "$release" ]] || exit 1
+[[ $release == /opt/hosting-panel/releases/0.5.27 && -d $release && ! -L $release && $(stat -c '%u:%g' "$release") == 0:0 && $(readlink -f /opt/hosting-panel/current) == "$release" ]] || exit 1
 install -d -m 0755 "$release/hosting-tools/installer/systemd" "$release/hosting-tools/panel-agent/drivers/nginx"
 for f in preview-sites.sh provision-preview-tls.sh site-create-request.py static-publish-request.py provision-hosting-home.py stage-hosting-layout.py switch-hosting-root.py batch-hosting-roots.py manage-mariadb.py mariadb-request.py apply-account-limits.py account-request.py enable-account-php.py home-files-request.py; do
     install -m 0644 "$ROOT/installer/$f" "$release/hosting-tools/installer/$f"

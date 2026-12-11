@@ -116,10 +116,31 @@ def main() -> int:
     docroot = pathlib.Path("/home") / acct_a / "public_html"
 
     try:
+        # Reject a tenant-controlled link before any privileged metadata change.
+        pw_a = pwd.getpwnam(acct_a)
+        pw_b = pwd.getpwnam(acct_b)
+        docroot.mkdir(mode=0o750, exist_ok=True)
+        os.chown(docroot, pw_a.pw_uid, pw_a.pw_gid)
+        peer = pathlib.Path('/home') / acct_b / 'public_html'
+        peer.mkdir(mode=0o750, exist_ok=True)
+        os.chown(peer, pw_b.pw_uid, pw_b.pw_gid)
+        before = peer.stat()
+        link = docroot / 'escape'
+        link.symlink_to(peer, target_is_directory=True)
+        try:
+            bad = subprocess.run([sys.executable, '-I', str(ENABLE_PHP), str(uid_a), domain, 'public_html/escape'], capture_output=True, text=True)
+            assert bad.returncode != 0, 'Unsafe document root accepted'
+            after = peer.stat()
+            assert (after.st_uid, after.st_gid, after.st_mode) == (before.st_uid, before.st_gid, before.st_mode)
+        finally:
+            link.unlink()
         # Enable dynamic PHP-FPM for A's domain
         res = subprocess.run([sys.executable, "-I", str(ENABLE_PHP), str(uid_a), domain, "public_html"], capture_output=True, text=True, check=True)
         info = json.loads(res.stdout)
         assert info["status"] == "active"
+        st, _, _ = api_req(port, ctx, "POST", "/api/v1/admin/hosting/assign", cookie, csrf, {"domain": domain, "user_id": uid_b})
+        assert st == 409, f"Active PHP ownership transfer must be denied: {st}"
+        assert curl_https(domain, "/__bluecloude_runtime_check")[0] == 204
 
         pw_a = pwd.getpwnam(acct_a)
         app_php = f"""<?php
@@ -166,6 +187,12 @@ echo json_encode([
         code_env, body_env = curl_https(domain, "/.env")
         assert code_env == 404 and "SECRET_KEY" not in body_env, f".env leaked: {code_env} {body_env!r}"
 
+        for name in ('source.PHP', 'source.php.bak'):
+            (docroot / name).write_text('<?php /* GATE5_SECRET */', encoding='utf-8')
+            os.chown(docroot / name, pw_a.pw_uid, pw_a.pw_gid)
+            os.chmod(docroot / name, 0o640)
+            code, body = curl_https(domain, '/' + name)
+            assert code == 404 and 'GATE5_SECRET' not in body, (name, code)
         # 4. Stop PHP-FPM -> Nginx MUST return 502 and NEVER leak PHP source code!
         subprocess.run(["systemctl", "stop", svc_a], check=True)
         code_down, body_down = curl_https(domain, "/app.php")
@@ -190,6 +217,10 @@ echo json_encode([
         subprocess.run(["systemctl", "stop", svc_a], check=False)
         subprocess.run(["systemctl", "disable", svc_a], check=False)
         api_req(port, ctx, "POST", "/api/v1/admin/hosting/databases/delete", cookie, csrf, {"db_name": db_creds["db_name"]})
+        # Tear down only this disposable site's routing before releasing ownership.
+        for folder in ("preview-sites", "preview-tls-conf"):
+            pathlib.Path(f"/etc/hosting-panel/{folder}/{domain}.conf").unlink(missing_ok=True)
+        subprocess.run(["systemctl", "reload", "bluecloude-preview-nginx.service"], check=True)
         api_req(port, ctx, "POST", "/api/v1/admin/hosting/assign", cookie, csrf, {"domain": domain, "user_id": 0})
         api_req(port, ctx, "POST", "/api/v1/admin/hosting/account", cookie, csrf, {"login": login_a, "max_sites": 0})
         api_req(port, ctx, "POST", "/api/v1/admin/hosting/account", cookie, csrf, {"login": login_b, "max_sites": 0})
