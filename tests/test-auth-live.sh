@@ -5,7 +5,7 @@ set -Eeuo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd "$ROOT"
 [[ $# == 0 ]] || { echo 'Usage: bash tests/test-auth-live.sh' >&2; exit 1; }
-[[ $(cat /etc/hosting-panel/phase0-installed) == 0.5.12 ]]
+[[ $(cat /etc/hosting-panel/phase0-installed) == 0.5.13 ]]
 if [[ -f /opt/hosting-panel/current/build-manifest/git-commit ]]; then
     deployed=$(cat /opt/hosting-panel/current/build-manifest/git-commit)
     [[ $deployed =~ ^[0-9a-f]{40}$ ]] || { echo 'Invalid deployed Git revision.' >&2; exit 1; }
@@ -243,6 +243,14 @@ try:
         assigned_domain=qa_domain
         expect(call('POST','admin/hosting/assign',{'domain':assigned_domain,'user_id':uid},cookie=cookie),403,'ownership change requires CSRF')
         expect(call('POST','admin/hosting/assign',{'domain':assigned_domain,'user_id':uid},cookie=cookie,csrf=csrf),200,'assign existing website')
+        plan_path='admin/hosting/plan'
+        plan_request={'user_id':uid,'primary_domain':qa_domain}
+        expect(call('POST',plan_path,plan_request,cookie=uc,csrf=us['csrf_token']),403,'tenant cannot plan an account layout')
+        expect(call('POST',plan_path,plan_request,cookie=cookie),403,'hosting layout plan requires CSRF')
+        proposed=expect(call('POST',plan_path,plan_request,cookie=cookie,csrf=csrf),200,'plan the assigned hosting account layout')[1]
+        assert proposed['user_id']==uid and proposed['primary_domain']==qa_domain
+        assert proposed['home']==f'/home/bcacct-{uid}' and proposed['relative_roots']=={qa_domain:'public_html'}
+        expect(call('POST',plan_path,dict(plan_request,relative_roots={qa_domain:'../outside'}),cookie=cookie,csrf=csrf),400,'reject unsafe document root')
         tenant_files='account/files?domain='+qa_domain
         tenant_edit='account/files/edit?domain='+qa_domain
         tenant_read='account/files/read?domain='+qa_domain

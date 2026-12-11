@@ -52,6 +52,40 @@ func validHostingDomain(domain string) bool {
 	return true
 }
 
+// HostingDomainsForPlan rechecks administrator access and returns all domains
+// for one enabled hosting account from a single database snapshot.
+func (s *Store) HostingDomainsForPlan(ctx context.Context, d [32]byte, userID int64, now time.Time) ([]string, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if _, _, err = actor(ctx, tx, d, true, now.Unix()); err != nil {
+		return nil, err
+	}
+	var exists int
+	if err = tx.QueryRowContext(ctx, `SELECT 1 FROM hosting_accounts h JOIN users u ON u.id=h.user_id WHERE h.user_id=? AND u.enabled=1`, userID).Scan(&exists); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrAccountNotFound
+		}
+		return nil, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT domain FROM hosting_site_owners WHERE user_id=? ORDER BY domain LIMIT 101`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var domains []string
+	for rows.Next() {
+		var domain string
+		if err = rows.Scan(&domain); err != nil {
+			return nil, err
+		}
+		domains = append(domains, domain)
+	}
+	return domains, rows.Err()
+}
+
 // Admin manages all hosting metadata. All other users receive only their own
 // account and ownership rows, regardless of a separately delegated read role.
 func (s *Store) HostingInventory(ctx context.Context, d [32]byte, admin bool, now time.Time) (HostingInventory, error) {

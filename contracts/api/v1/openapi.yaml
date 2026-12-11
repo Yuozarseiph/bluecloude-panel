@@ -1045,6 +1045,50 @@ paths:
         '409': {description: Ownership changed during sampling}
         '429': {description: Sampler busy; retry manually}
         '503': {description: Inventory or sampling unavailable}
+  /admin/hosting/plan:
+    post:
+      summary: Calculate a proposed account home and domain layout
+      description: Administrator-only planning operation for assigned sites. Paths are candidates for provisioning. The operation has no filesystem or database side effects.
+      parameters:
+        - in: header
+          name: X-CSRF-Token
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [user_id, primary_domain]
+              properties:
+                user_id: {type: integer, format: int64, minimum: 1}
+                primary_domain: {type: string}
+                relative_roots:
+                  type: object
+                  additionalProperties: {type: string}
+      responses:
+        "200":
+          description: Proposed hosting layout
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user_id, linux_name, home, primary_domain, relative_roots]
+                properties:
+                  user_id: {type: integer, format: int64}
+                  linux_name: {type: string}
+                  home: {type: string}
+                  primary_domain: {type: string}
+                  relative_roots:
+                    type: object
+                    additionalProperties: {type: string}
+        "400": {description: Invalid primary domain or document root}
+        "401": {description: Authentication required}
+        "403": {description: Administrator access and CSRF required}
+        "404": {description: Enabled hosting account not found}
+        "409": {description: Assigned domain conflicts with the management namespace}
   /admin/hosting/account:
     post:
       operationId: configureHostingAccount

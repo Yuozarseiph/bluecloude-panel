@@ -348,3 +348,11 @@ Next action:
 
 - The v0.5.11 corrected VM run passed authenticated API checks, shared-lock ownership transfer, eight concurrent edits with exactly one successful revision, and peer PHP-FPM isolation. Chromium reached the File Manager, then timed out when the context menu disappeared between right-click and selecting Edit.
 - v0.5.12 prevents programmatic focus from scrolling the workspace. Its context menu still dismisses on outside pointer input, outside wheel input, or viewport resize. Retain the existing Chromium right-click and editor assertions. Schema v3 is retained and direct upgrade from v0.5.11 is supported.
+
+- Ubuntu 24.04.5 VM at `c5c6ab9ba27f44bcc843c34dfb7b02ba6396feb2`: `bash installer/update.sh` built and activated v0.5.12 (exit 0). `bash tests/test-auth-live.sh` passed (exit 0), including Chromium 1/1 in 10.2 seconds, File Manager, concurrent edits, ownership transfer, session restart, Nginx and two-site PHP-FPM isolation.
+
+#### v0.5.13 — Account home and domain layout planning
+
+- Add an administrator-only, CSRF-protected layout planner scoped to one enabled hosting account. Resolve site ownership in an authorized SQLite snapshot. Calculate a stable Linux login candidate from the account ID, require an explicit primary domain, default to public_html or full domain name, and reject unsafe, duplicate and nested custom roots. Keep the existing schema and record no proposed paths as active.
+- Go race/vet and the pinned SQLite/auth integration suite passed in a disposable Ubuntu 24.04.5 workspace (both exit 0). The generic cgroup unit probe skipped because that environment lacked a readable CPU controller entry. Installed PHP worker cgroups were covered separately in v0.5.12 live acceptance.
+- Remaining implementation: persist confirmed layout and identity, provision physical homes, reconcile Nginx/FPM/File Manager paths, and migrate live files with rollback before exposing root changes in the UI.

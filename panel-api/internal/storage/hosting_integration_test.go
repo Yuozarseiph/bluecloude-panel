@@ -65,6 +65,18 @@ func TestHostingOwnershipAndQuota(t *testing.T) {
 	check(e, ErrForbidden)
 	_, e = s.AuthorizeStaticBundle(ctx, ad, "read", "one.test", true, now)
 	check(e, ErrForbidden)
+	checkPlanDomains := func(digest [32]byte, id int64, want string, wantErr error) {
+		t.Helper()
+		domains, err := s.HostingDomainsForPlan(ctx, digest, id, now)
+		check(err, wantErr)
+		if wantErr == nil && (len(domains) != 1 || domains[0] != want) {
+			t.Fatalf("unexpected planning domains: %v", domains)
+		}
+	}
+	checkPlanDomains(d, a, "one.test", nil)
+	checkPlanDomains(d, b, "two.test", nil)
+	checkPlanDomains(ad, b, "", ErrForbidden)
+	checkPlanDomains(d, 99999, "", ErrAccountNotFound)
 	check(s.AssignHostingSite(ctx, d, "one.test", b, now), nil)
 	_, e = s.AuthorizeStaticBundle(ctx, ad, "edit", "one.test", false, now)
 	check(e, ErrForbidden)

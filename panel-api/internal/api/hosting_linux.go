@@ -16,7 +16,7 @@ var runtimeStatsSlots = make(chan struct{}, 2)
 func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage.Session, token string) bool {
 	path := r.URL.Path
 	switch path {
-	case "/api/v1/admin/hosting", "/api/v1/admin/hosting/account", "/api/v1/admin/hosting/assign", "/api/v1/admin/hosting/package", "/api/v1/admin/hosting/package/delete", "/api/v1/account/sites", "/api/v1/admin/hosting/statistics", "/api/v1/account/statistics":
+	case "/api/v1/admin/hosting/plan", "/api/v1/admin/hosting", "/api/v1/admin/hosting/account", "/api/v1/admin/hosting/assign", "/api/v1/admin/hosting/package", "/api/v1/admin/hosting/package/delete", "/api/v1/account/sites", "/api/v1/admin/hosting/statistics", "/api/v1/account/statistics":
 	default:
 		return false
 	}
@@ -121,6 +121,37 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 			v.Owners = owners
 		}
 		send(w, 200, map[string]any{"accounts": v.Accounts, "owners": v.Owners, "sites": visible, "packages": v.Packages})
+		return true
+	case "/api/v1/admin/hosting/plan":
+		if !mutation(w, r, s) {
+			return true
+		}
+		var input *struct {
+			UserID        int64             `json:"user_id"`
+			PrimaryDomain string            `json:"primary_domain"`
+			RelativeRoots map[string]string `json:"relative_roots"`
+		}
+		if !readJSON(w, r, &input) {
+			return true
+		}
+		if input == nil || input.UserID <= 0 {
+			return fail(storage.ErrHostingInput)
+		}
+		domains, e := m.store.HostingDomainsForPlan(ctx, d, input.UserID, time.Now())
+		if e != nil {
+			return fail(e)
+		}
+		for _, domain := range domains {
+			if ReservedPanelDomain(domain, m.panelDomain) {
+				authStatus(w, 409, "hosting_changed")
+				return true
+			}
+		}
+		plan, e := planHostingRoots(input.UserID, domains, input.PrimaryDomain, input.RelativeRoots)
+		if e != nil {
+			return fail(storage.ErrHostingInput)
+		}
+		send(w, 200, plan)
 		return true
 	case "/api/v1/admin/hosting/account":
 		if !mutation(w, r, s) {
