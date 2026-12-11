@@ -251,8 +251,8 @@ def main() -> int:
             "action": "upload-attachment",
             "name": f"qa-{tag}.png",
         }, files={"async-upload": png_tmp}, cookie_jar=cookie_jar)
-        assert code_up == 200 and f"qa-{tag}.png" in body_up, f"Media upload failed: {code_up} {body_up[:200]}"
-        uploads = list(pathlib.Path(f"/home/{acct}/public_html/wp-content/uploads").rglob(f"qa-{tag}.png"))
+        assert code_up == 200 and f"wp-media-{tag}.png" in body_up, f"Media upload failed: {code_up} {body_up[:200]}"
+        uploads = list(pathlib.Path(f"/home/{acct}/public_html/wp-content/uploads").rglob(f"wp-media-{tag}.png"))
         assert uploads, "Uploaded PNG not found in wp-content/uploads"
         assert uploads[0].stat().st_uid == pw.pw_uid, "Uploaded media not owned by account UID"
 
