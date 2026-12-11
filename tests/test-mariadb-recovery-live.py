@@ -127,7 +127,7 @@ def test_worker_down_recovery() -> None:
     admin_user = input("Administrator username [admin]: ").strip() or "admin"
     admin_pw = getpass.getpass("Administrator password (hidden): ")
 
-    st, data, sc = api_req(port, ctx, "POST", "/api/v1/auth/login", body={"username": admin_user, "password": admin_pw})
+    st, data, sc = api_req(port, ctx, "POST", "/api/v1/auth/login", body={"login": admin_user, "password": admin_pw})
     assert st == 200, f"Admin login failed: {st} {data}"
     cookie = sc.split(";", 1)[0]
     csrf = data["csrf_token"]
@@ -135,7 +135,7 @@ def test_worker_down_recovery() -> None:
     qa_login = "qa-dbrec-" + secrets.token_hex(4)
     qa_pw = "RecoveryTestPass-" + secrets.token_hex(8)
     st, udata, _ = api_req(
-        port, ctx, "POST", "/api/v1/admin/users", cookie, csrf, {"username": qa_login, "role": "user", "password": qa_pw}
+        port, ctx, "POST", "/api/v1/admin/users", cookie, csrf, {"login": qa_login, "role": "user", "password": qa_pw}
     )
     assert st == 201, f"Create QA user failed: {st} {udata}"
     uid = udata["id"]
