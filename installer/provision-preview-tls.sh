@@ -16,7 +16,7 @@ root_dir(){ [[ -d $1 && ! -L $1 && $(stat -c '%u:%a' -- "$1") == 0:755 ]]; }
 root_file(){ [[ -f $1 && ! -L $1 && $(stat -c '%u:%a:%h' -- "$1") == 0:644:1 ]]; }
 for d in "$base" "$configs" "$docs"; do root_dir "$d" || fail "Unsafe directory: $d"; done
 root_file "$main" || fail 'Unsafe Nginx configuration.'
-[[ $(cat "$base/phase0-installed") == 0.5.27 && $(cat "$base/port") != 8444 ]] || fail 'Expected v0.5.27 and free HTTPS preview port.'
+[[ $(cat "$base/phase0-installed") == 0.6.0 && $(cat "$base/port") != 8444 ]] || fail 'Expected v0.6.0 and free HTTPS preview port.'
 systemctl is-active --quiet "$service" || fail 'HTTP preview must be active.'
 if cmp -s <(preview_main_config "$configs" "$runtime" 8080) "$main"; then
     [[ -z $(ss -H -ltn 'sport = :8444') ]] || fail 'Port 8444 already occupied; no existing listener will be changed.'
@@ -64,8 +64,11 @@ for f in "${entries[@]}"; do
     domain=${f##*/}; domain=${domain%.conf}; preview_domain_valid "$domain" || fail 'Invalid inventory domain.'
     php_id=$(preview_php_registered "$domain" "$base/preview-php-enabled") || fail "Unsafe PHP runtime marker: $domain"
     root_file "$f" || fail "Unsafe site configuration: $f"
-    kind=$(python3 -I "$ROOT/installer/enable-account-php.py" --inspect "$domain") || fail "Unsafe dynamic site configuration: $domain"
-    if [[ $kind == dynamic ]]; then
+    kind=$(python3 -I "$ROOT/installer/managed-domain-request.py" --inspect "$domain") || fail "Unsafe native domain configuration: $domain"
+    if [[ $kind != managed ]]; then
+        kind=$(python3 -I "$ROOT/installer/enable-account-php.py" --inspect "$domain") || fail "Unsafe dynamic site configuration: $domain"
+    fi
+    if [[ $kind == dynamic || $kind == managed ]]; then
         continue
     fi
     preview_site_config "$domain" "$docs" 8080 "$php_id" > "$stage/http-new"
@@ -98,8 +101,11 @@ for f in "${entries[@]}"; do
     [[ -f $dest/key.pem && ! -L $dest/key.pem && $(stat -c '%U:%G:%a:%h' "$dest/key.pem") == root:www-data:640:1 ]] || fail 'Unsafe private key.'
     openssl verify -CAfile "$dest/cert.pem" -purpose sslserver -verify_hostname "$domain" "$dest/cert.pem" >/dev/null || fail "Invalid or expired local certificate for $domain; inspect before renewal."
     cmp -s <(openssl x509 -in "$dest/cert.pem" -pubkey -noout) <(openssl pkey -in "$dest/key.pem" -pubout) || fail 'Certificate and key mismatch.'
-    kind=$(python3 -I "$ROOT/installer/enable-account-php.py" --inspect "$domain") || fail "Unsafe dynamic site configuration: $domain"
-    if [[ $kind == dynamic ]]; then
+    kind=$(python3 -I "$ROOT/installer/managed-domain-request.py" --inspect "$domain") || fail "Unsafe native domain configuration: $domain"
+    if [[ $kind != managed ]]; then
+        kind=$(python3 -I "$ROOT/installer/enable-account-php.py" --inspect "$domain") || fail "Unsafe dynamic site configuration: $domain"
+    fi
+    if [[ $kind == dynamic || $kind == managed ]]; then
         # The exact TLS vhost pair was validated above; certificate and key
         # are still validated, but never regenerate a dynamic vhost as static.
         continue
@@ -124,8 +130,11 @@ changed=1
 systemctl reload "$service"
 for f in "${entries[@]}"; do
     domain=${f##*/}; domain=${domain%.conf}; ok=0
-    kind=$(python3 -I "$ROOT/installer/enable-account-php.py" --inspect "$domain") || fail "Unsafe dynamic site configuration: $domain"
-    if [[ $kind == dynamic ]]; then
+    kind=$(python3 -I "$ROOT/installer/managed-domain-request.py" --inspect "$domain") || fail "Unsafe native domain configuration: $domain"
+    if [[ $kind != managed ]]; then
+        kind=$(python3 -I "$ROOT/installer/enable-account-php.py" --inspect "$domain") || fail "Unsafe dynamic site configuration: $domain"
+    fi
+    if [[ $kind == dynamic || $kind == managed ]]; then
         # Never execute tenant PHP or read tenant files as root in provisioning.
         for i in {1..10}; do
             if [[ $(curl --noproxy '*' -sS --max-time 3 --cacert "$certs/$domain/cert.pem" --resolve "$domain:8444:127.0.0.1" "https://$domain:8444/__bluecloude_runtime_check" -o /dev/null -w '%{http_code}' 2>/dev/null) == 204 ]]; then ok=1; break; fi

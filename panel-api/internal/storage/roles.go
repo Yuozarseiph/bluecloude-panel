@@ -237,6 +237,13 @@ func (s *Store) AuthorizeStaticBundle(ctx context.Context, d [32]byte, op, domai
 			return 0, ErrForbidden
 		}
 	}
+	var managed bool
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM hosting_managed_domains WHERE domain=?)`, domain).Scan(&managed); e != nil {
+		return 0, e
+	}
+	if managed {
+		return 0, ErrAccountConflict
+	}
 	if op != "list" && op != "read" {
 		if e = audit(ctx, tx, a.ID, a.ID, "site.static."+op+".request", now.Unix()); e != nil {
 			return 0, e

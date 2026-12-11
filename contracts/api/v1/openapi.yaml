@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Hosting Panel API
-  version: 0.5.27
+  version: 0.6.0
 servers:
   - url: /api/v1
 paths:
@@ -633,12 +633,15 @@ paths:
                     type: array
                     items:
                       type: object
-                      required: [domain, document_root, php_preview, php_dynamic]
+                      required: [domain, document_root, php_preview, php_dynamic, managed, suspended, route_pending]
                       properties:
                         domain:
                           type: string
                         document_root:
                           type: string
+                        managed: {type: boolean}
+                        suspended: {type: boolean}
+                        route_pending: {type: boolean}
                         php_dynamic:
                           type: boolean
                           description: Configured account PHP-FPM route; not a health check.
@@ -990,6 +993,88 @@ paths:
         '429': {description: Another hosting request is running}
         '503': {description: Unknown result; refresh before retrying}
 
+  /admin/hosting/domains:
+    get:
+      operationId: listAdminManagedDomains
+      description: Administrator-selected account. Includes failed and pending desired operations, not only live routes.
+      security: [{sessionCookie: []}]
+      responses:
+        '200':
+          description: Managed domain inventory
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [domains]
+                properties:
+                  domains:
+                    type: array
+                    items: {$ref: '#/components/schemas/ManagedDomain'}
+        '401': {description: Authentication required}
+        '403': {description: Forbidden}
+        '503': {description: Inventory unavailable}
+    post:
+      operationId: mutateAdminManagedDomain
+      description: Administrator-selected account. Create, configure, suspend, resume, remove a route retaining files, or retry a recorded generation. Local .test only.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ManagedDomainMutation'}
+      responses:
+        '200': {description: Verified operation}
+        '201': {description: Verified creation}
+        '400': {description: Invalid domain, path or request}
+        '401': {description: Authentication required}
+        '403': {description: Forbidden or CSRF denied}
+        '404': {description: Account or domain not found}
+        '409': {description: Quota, generation, ownership, root or name conflict}
+        '429': {description: Hosting operation busy}
+        '503': {description: Operation unconfirmed; refresh inventory and retry recorded generation}
+  /account/domains:
+    get:
+      operationId: listAccountManagedDomains
+      description: Authenticated owner only. Includes failed and pending desired operations, not only live routes.
+      security: [{sessionCookie: []}]
+      responses:
+        '200':
+          description: Managed domain inventory
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [domains]
+                properties:
+                  domains:
+                    type: array
+                    items: {$ref: '#/components/schemas/ManagedDomain'}
+        '401': {description: Authentication required}
+        '403': {description: Forbidden}
+        '503': {description: Inventory unavailable}
+    post:
+      operationId: mutateAccountManagedDomain
+      description: Authenticated owner only. Create, configure, suspend, resume, remove a route retaining files, or retry a recorded generation. Local .test only.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/ManagedDomainMutation'}
+      responses:
+        '200': {description: Verified operation}
+        '201': {description: Verified creation}
+        '400': {description: Invalid domain, path or request}
+        '401': {description: Authentication required}
+        '403': {description: Forbidden or CSRF denied}
+        '404': {description: Account or domain not found}
+        '409': {description: Quota, generation, ownership, root or name conflict}
+        '429': {description: Hosting operation busy}
+        '503': {description: Operation unconfirmed; refresh inventory and retry recorded generation}
   /admin/hosting:
     get:
       operationId: listHostingAccounts
@@ -1384,6 +1469,31 @@ paths:
 
 components:
   schemas:
+    ManagedDomain:
+      type: object
+      required: [domain, user_id, relative_root, primary, mode, suspended, operation, generation, state]
+      properties:
+        domain: {type: string}
+        user_id: {type: integer, format: int64}
+        relative_root: {type: string}
+        primary: {type: boolean}
+        mode: {type: string, enum: [static, php]}
+        suspended: {type: boolean}
+        operation: {type: string, enum: [apply, delete]}
+        generation: {type: integer, minimum: 1}
+        state: {type: string, enum: [pending, active, failed]}
+    ManagedDomainMutation:
+      type: object
+      additionalProperties: false
+      required: [action, domain]
+      properties:
+        action: {type: string, enum: [create, configure, suspend, resume, delete, retry]}
+        domain: {type: string, maxLength: 253}
+        user_id: {type: integer, format: int64, description: Required for administrator; tenant scope is inferred.}
+        relative_root: {type: string, maxLength: 240}
+        primary: {type: boolean}
+        mode: {type: string, enum: [static, php]}
+        generation: {type: integer, minimum: 0, description: Current recorded generation for existing routes.}
     StaticBundleManifest:
       type: object
       required: [status, files, directories, revision, total_bytes, backup_available]
@@ -1545,12 +1655,15 @@ components:
           type: array
           items:
             type: object
-            required: [domain, document_root, php_preview, php_dynamic]
+            required: [domain, document_root, php_preview, php_dynamic, managed, suspended, route_pending]
             properties:
               domain: {type: string}
               document_root: {type: string}
               php_preview: {type: boolean, description: Operator-configured fixed PHP-FPM route; not a runtime health check.}
               php_dynamic: {type: boolean, description: Configured account PHP-FPM route; not a health check.}
+              managed: {type: boolean}
+              suspended: {type: boolean}
+              route_pending: {type: boolean}
     CustomRole:
       type: object
       required: [name, metrics, domains, audit]

@@ -117,3 +117,18 @@ Release integrity: commit all release markers and matching browser tests togethe
 - Read ADR 0023 before modifying tenant routing or native home files. Never recursively chown/chmod tenant-controlled paths as root. Keep the root-owned home boundary and verify account identity.
 - Do not use a static publisher on a dynamic route or transfer ownership while its route remains active. Require an explicit, recoverable migration or teardown.
 - Distinguish routing probes, application health, and kernel quota enforcement. A passed 204 probe or File Manager quota check is not a production security guarantee.
+
+### Native domain lifecycle development (target v0.6.0; release gate OPEN)
+
+Native domain metadata uses migration 0009 and is independent of the legacy
+preview route registry. Only the authenticated account owner or an administrator
+may request operations. Reserve ownership and quota in SQLite before contacting
+the fixed account worker. The worker must reread the exact pending generation,
+validate both old vhost templates, persist the root-owned journal before changes,
+and verify the new route-specific HTTP/TLS probe. Failed or pending generations
+are not active and must be explicitly reconciled. Legacy reassignment, static
+publication and operator layout tools must not bypass native lifecycle guards.
+Root changes retain old files; they are not implicit file moves. No populated
+cross-account transfer or destructive account deletion is authorized by this
+checkpoint. Keep install/update restricted to an explicitly opted-in disposable
+VM until every criterion in `docs/release-gates-0.6.md` is met.

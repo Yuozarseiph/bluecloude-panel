@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"time"
 )
@@ -34,6 +35,10 @@ func callAccountEnablePHP(ctx context.Context, accountID int64, domain, relative
 	})
 }
 
+func callManagedDomainWorker(ctx context.Context, accountID int64, domain string, generation int64) error {
+	return callAccountWorkerPayload(ctx, map[string]any{"action": "managed_domain", "account_id": accountID, "domain": domain, "generation": generation})
+}
+
 func callAccountWorkerPayload(ctx context.Context, payload map[string]any) error {
 	d := net.Dialer{Timeout: 5 * time.Second}
 	conn, err := d.DialContext(ctx, "unix", accountWorkerSocket)
@@ -41,7 +46,11 @@ func callAccountWorkerPayload(ctx context.Context, payload map[string]any) error
 		return err
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(55 * time.Second))
+	timeout := 55 * time.Second
+	if payload["action"] == "managed_domain" {
+		timeout = 105 * time.Second
+	}
+	_ = conn.SetDeadline(time.Now().Add(timeout))
 	req, err := json.Marshal(payload)
 	if err != nil {
 		return err
@@ -49,7 +58,7 @@ func callAccountWorkerPayload(ctx context.Context, payload map[string]any) error
 	if _, err := conn.Write(append(req, '\n')); err != nil {
 		return err
 	}
-	line, err := bufio.NewReader(conn).ReadBytes('\n')
+	line, err := bufio.NewReader(io.LimitReader(conn, 4096)).ReadBytes('\n')
 	if err != nil {
 		return err
 	}

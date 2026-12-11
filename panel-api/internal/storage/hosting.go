@@ -114,6 +114,13 @@ func (s *Store) HostingDomainsForPlan(ctx context.Context, d [32]byte, userID in
 		}
 		return nil, err
 	}
+	var native bool
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM hosting_managed_domains WHERE user_id=?)`, userID).Scan(&native); err != nil {
+		return nil, err
+	}
+	if native {
+		return nil, ErrAccountConflict
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT domain FROM hosting_site_owners WHERE user_id=? ORDER BY domain LIMIT 101`, userID)
 	if err != nil {
 		return nil, err
@@ -256,11 +263,11 @@ func (s *Store) PutHostingAccountPackageLimits(ctx context.Context, d [32]byte, 
 	if !enabled && max != 0 {
 		return ErrAccountConflict
 	}
-	var used, count, exists int
-	if e = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM hosting_site_owners WHERE user_id=?),(SELECT count(*) FROM hosting_accounts),(SELECT count(*) FROM hosting_accounts WHERE user_id=?)`, id, id).Scan(&used, &count, &exists); e != nil {
+	var used, count, exists, usedDBs int
+	if e = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM hosting_site_owners WHERE user_id=?),(SELECT count(*) FROM hosting_accounts),(SELECT count(*) FROM hosting_accounts WHERE user_id=?),(SELECT count(*) FROM hosting_databases WHERE user_id=?)`, id, id, id).Scan(&used, &count, &exists, &usedDBs); e != nil {
 		return e
 	}
-	if used > max || max > 0 && count >= 100 && exists == 0 {
+	if used > max || (max == 0 && usedDBs > 0) || (max > 0 && usedDBs > limits.MaxDatabases) || max > 0 && count >= 100 && exists == 0 {
 		return ErrHostingQuota
 	}
 	if max == 0 {
@@ -296,6 +303,13 @@ func (s *Store) AssignHostingSite(ctx context.Context, d [32]byte, domain string
 	a, _, e := actor(ctx, tx, d, true, now.Unix())
 	if e != nil {
 		return e
+	}
+	var managed bool
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM hosting_managed_domains WHERE domain=?)`, domain).Scan(&managed); e != nil {
+		return e
+	}
+	if managed {
+		return ErrAccountConflict
 	}
 	if userID == 0 {
 		if _, e = tx.ExecContext(ctx, `DELETE FROM hosting_site_owners WHERE domain=?`, domain); e != nil {
@@ -349,8 +363,8 @@ func (s *Store) PutHostingPackageLimits(ctx context.Context, d [32]byte, name st
 	if e != nil {
 		return e
 	}
-	var count, exists, linked, over int
-	if e = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM hosting_packages),(SELECT count(*) FROM hosting_packages WHERE name=?),(SELECT count(*) FROM hosting_accounts WHERE package_name=?),(SELECT count(*) FROM hosting_accounts h WHERE h.package_name=? AND (SELECT count(*) FROM hosting_site_owners o WHERE o.user_id=h.user_id)>?)`, name, name, name, max).Scan(&count, &exists, &linked, &over); e != nil {
+	var count, exists, linked, over, overDB int
+	if e = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM hosting_packages),(SELECT count(*) FROM hosting_packages WHERE name=?),(SELECT count(*) FROM hosting_accounts WHERE package_name=?),(SELECT count(*) FROM hosting_accounts h WHERE h.package_name=? AND (SELECT count(*) FROM hosting_site_owners o WHERE o.user_id=h.user_id)>?),(SELECT count(*) FROM hosting_accounts h WHERE h.package_name=? AND (SELECT count(*) FROM hosting_databases db WHERE db.user_id=h.user_id)>?)`, name, name, name, max, name, limits.MaxDatabases).Scan(&count, &exists, &linked, &over, &overDB); e != nil {
 		return e
 	}
 	code := "hosting.package.update"
@@ -366,7 +380,7 @@ func (s *Store) PutHostingPackageLimits(ctx context.Context, d [32]byte, name st
 		}
 		code = "hosting.package.delete"
 	} else {
-		if over > 0 || count >= 100 && exists == 0 {
+		if over > 0 || overDB > 0 || count >= 100 && exists == 0 {
 			return ErrHostingQuota
 		}
 		if _, e = tx.ExecContext(ctx, `INSERT INTO hosting_packages(name,max_sites,cpu_quota_percent,memory_max_mb,tasks_max,disk_quota_mb,inode_quota,max_databases,updated_at) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET max_sites=excluded.max_sites,cpu_quota_percent=excluded.cpu_quota_percent,memory_max_mb=excluded.memory_max_mb,tasks_max=excluded.tasks_max,disk_quota_mb=excluded.disk_quota_mb,inode_quota=excluded.inode_quota,max_databases=excluded.max_databases,updated_at=MAX(hosting_packages.updated_at,excluded.updated_at)`, name, max, limits.CPUQuotaPercent, limits.MemoryMaxMB, limits.TasksMax, limits.DiskQuotaMB, limits.InodeQuota, limits.MaxDatabases, now.Unix()); e != nil {

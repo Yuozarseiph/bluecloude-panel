@@ -2,6 +2,7 @@ package api
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -37,6 +38,10 @@ type PreviewSite struct {
 	DocumentRoot string `json:"document_root"`
 	PHPPreview   bool   `json:"php_preview"`
 	PHPDynamic   bool   `json:"php_dynamic"`
+	Managed      bool   `json:"managed"`
+	Suspended    bool   `json:"suspended"`
+	RoutePending bool   `json:"route_pending"`
+	ManagedOwner int64  `json:"-"`
 }
 
 type PreviewSites struct {
@@ -184,6 +189,78 @@ func previewDynamicRoot(dir, domain string, owner uint32) (string, bool, error) 
 	return filepath.Join("/home", parts[1], parts[2]), true, nil
 }
 
+// A root-owned native route manifest is independent of the legacy static
+// document root. During reconciliation never report a desired root as active.
+func managedPreviewSite(dir, domain string, owner uint32) (PreviewSite, bool, error) {
+	site := PreviewSite{Domain: domain, Managed: true}
+	registry := filepath.Join(filepath.Dir(dir), "managed-domains")
+	info, err := os.Lstat(registry)
+	if errors.Is(err, os.ErrNotExist) {
+		return site, false, nil
+	}
+	if err != nil {
+		return site, false, err
+	}
+	if !ownedPreviewPath(info, owner, true) {
+		return site, false, fmt.Errorf("unsafe native route registry")
+	}
+	marker := filepath.Join(registry, domain)
+	info, err = os.Lstat(marker)
+	if errors.Is(err, os.ErrNotExist) {
+		return site, false, nil
+	}
+	if err != nil {
+		return site, false, err
+	}
+	if !ownedPreviewPath(info, owner, false) || info.Size() > 4096 {
+		return site, false, fmt.Errorf("unsafe native route manifest")
+	}
+	raw, err := os.ReadFile(marker)
+	if err != nil {
+		return site, false, err
+	}
+	type mapping struct {
+		Domain    string `json:"domain"`
+		UserID    int64  `json:"user_id"`
+		Root      string `json:"relative_root"`
+		Mode      string `json:"mode"`
+		Suspended bool   `json:"suspended"`
+	}
+	var record struct {
+		Generation int64    `json:"generation"`
+		Pending    bool     `json:"pending"`
+		Current    *mapping `json:"current"`
+		Next       *mapping `json:"next"`
+	}
+	if err = json.Unmarshal(raw, &record); err != nil || record.Generation < 1 || record.Generation > 2147483647 {
+		return site, false, fmt.Errorf("invalid native route manifest")
+	}
+	for _, v := range []*mapping{record.Current, record.Next} {
+		if v != nil && (v.Domain != domain || v.UserID < 1 || v.UserID > 999999999 || !validHostingRoot(v.Root) || (v.Mode != "static" && v.Mode != "php")) {
+			return site, false, fmt.Errorf("invalid native route mapping")
+		}
+	}
+	if record.Pending {
+		if record.Current != nil {
+			site.ManagedOwner = record.Current.UserID
+		} else if record.Next != nil {
+			site.ManagedOwner = record.Next.UserID
+		} else {
+			return site, false, fmt.Errorf("missing pending native mapping")
+		}
+		site.RoutePending = true
+		return site, true, nil
+	}
+	if record.Current == nil || record.Next != nil {
+		return site, false, fmt.Errorf("invalid active native route")
+	}
+	site.ManagedOwner = record.Current.UserID
+	site.DocumentRoot = filepath.Join("/home", fmt.Sprintf("bcacct-%d", record.Current.UserID), record.Current.Root)
+	site.Suspended = record.Current.Suspended
+	site.PHPDynamic = record.Current.Mode == "php" && !site.Suspended
+	return site, true, nil
+}
+
 func listPreviewSites(dir string, owner uint32) ([]PreviewSite, error) {
 	sites := []PreviewSite{}
 	info, err := os.Lstat(dir)
@@ -214,6 +291,17 @@ func listPreviewSites(dir string, owner uint32) ([]PreviewSite, error) {
 		}
 		if !ownedPreviewPath(info, owner, false) {
 			return nil, fmt.Errorf("unsafe preview inventory entry")
+		}
+		native, found, err := managedPreviewSite(dir, domain, owner)
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			sites = append(sites, native)
+			if len(sites) > 100 {
+				return nil, fmt.Errorf("preview inventory limit exceeded")
+			}
+			continue
 		}
 		phpEnabled, err := phpPreviewConfigured(filepath.Join(filepath.Dir(dir), "preview-php-enabled"), domain, owner)
 		if err != nil {

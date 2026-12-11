@@ -5,7 +5,7 @@ set -Eeuo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd "$ROOT"
 [[ $# == 0 ]] || { echo 'Usage: bash tests/test-auth-live.sh' >&2; exit 1; }
-[[ $(cat /etc/hosting-panel/phase0-installed) == 0.5.27 ]]
+[[ $(cat /etc/hosting-panel/phase0-installed) == 0.6.0 ]]
 if [[ -f /opt/hosting-panel/current/build-manifest/git-commit ]]; then
     deployed=$(cat /opt/hosting-panel/current/build-manifest/git-commit)
     [[ $deployed =~ ^[0-9a-f]{40}$ ]] || { echo 'Invalid deployed Git revision.' >&2; exit 1; }
@@ -47,7 +47,7 @@ port = int(port)
 origin = f'https://127.0.0.1:{port}'
 ctx = ssl.create_default_context(cafile=cert)
 def call(method, path, body=None, cookie=None, csrf=None, origin_header=None):
-    conn = http.client.HTTPSConnection('127.0.0.1', port, context=ctx, timeout=115 if path.startswith(('admin/preview-sites/','account/files')) else 10)
+    conn = http.client.HTTPSConnection('127.0.0.1', port, context=ctx, timeout=115 if path.startswith(('admin/preview-sites/','account/files','admin/hosting/account','admin/hosting/package','admin/hosting/domains','account/domains')) else 10)
     headers = {'Accept':'application/json'}
     if body is not None:
         if isinstance(body, bytes): headers['Content-Type'] = 'application/zip'

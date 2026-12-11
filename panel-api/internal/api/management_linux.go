@@ -74,6 +74,9 @@ func (m *Manager) ServeManagement(w http.ResponseWriter, r *http.Request, s stor
 	if m.serveStaticBundle(w, r, s, token) {
 		return true
 	}
+	if m.serveManagedDomains(w, r, s, token) {
+		return true
+	}
 	if m.serveHosting(w, r, s, token) {
 		return true
 	}

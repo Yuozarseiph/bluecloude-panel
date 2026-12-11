@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Explicit candidate VM acceptance. Creates disposable identities and domains.
+No destructive cleanup of account files: route removal retains QA homes.
+Run separately from build. No internet or WordPress downloads required.
+"""
+import getpass
+import importlib.util
+import os
+import pathlib
+import secrets
+import ssl
+import subprocess
+import time
+
+spec=importlib.util.spec_from_file_location('helpers',pathlib.Path(__file__).with_name('test-gate4-home-files-live.py'))
+h=importlib.util.module_from_spec(spec);spec.loader.exec_module(h)
+
+
+def main():
+    if os.geteuid()!=0:raise SystemExit('Run on the disposable VM with sudo.')
+    etc=pathlib.Path('/etc/hosting-panel')
+    if (etc/'phase0-installed').read_text().strip()!='0.6.0':raise SystemExit('Development candidate required.')
+    port=int((etc/'port').read_text());ctx=ssl.create_default_context(cafile=str(etc/'tls/cert.pem'));ctx.check_hostname=False
+    admin=h.login(port,ctx,input('Administrator username [admin]: ').strip() or 'admin',getpass.getpass('Administrator password (hidden): '))
+    tag=secrets.token_hex(4);names=[f'qa-native-a-{tag}',f'qa-native-b-{tag}'];users=[];ids=[]
+    domain=f'qa-native-{tag}.test';sub=f'sub.{domain}';created=[]
+    def call(method,path,actor=None,body=None,expect=200,csrf=True):
+        cookie,token=actor or ('','')
+        code,value,_=h.api_req(port,ctx,method,'/api/v1'+path,cookie,token if csrf else '',body)
+        assert code==expect,(method,path,code,expect,value)
+        return value
+    def list_domains(actor):return call('GET','/account/domains',actor)['domains']
+    def row(actor,name):return next(v for v in list_domains(actor) if v['domain']==name)
+    def mutation(actor,action,name,**kw):return call('POST','/account/domains',actor,dict(action=action,domain=name,**kw),expect=201 if action=='create' else 200)
+    def web(name,path='/',expect=200,text=None):
+        for secure in (False,True):
+            n=8444 if secure else 8080;scheme='https' if secure else 'http'
+            args=['curl','--noproxy','*','-sS','--max-time','5','--resolve',f'{name}:{n}:127.0.0.1','-w','\n%{http_code}']
+            if secure:args+=['--cacert',str(etc/'preview-tls'/name/'cert.pem')]
+            for _ in range(10):
+                out=subprocess.run(args+[f'{scheme}://{name}:{n}{path}'],capture_output=True,text=True,check=True).stdout
+                body,code=out.rsplit('\n',1)
+                if int(code)==expect and (text is None or text in body):break
+                time.sleep(.25)
+            else:raise AssertionError((name,path,code,expect,body[:100]))
+    try:
+        for name in names:
+            password=secrets.token_hex(16)
+            u=call('POST','/admin/users/create',admin,{'login':name,'password':password,'role':'user'},201);ids.append(u['id'])
+            call('POST','/admin/hosting/account',admin,{'login':name,'max_sites':2})
+            users.append(h.login(port,ctx,name,password))
+        a,b=users
+        call('GET','/account/domains',None,expect=401)
+        call('GET','/admin/hosting/domains',a,expect=403)
+        call('POST','/account/domains',a,{'action':'create','domain':domain,'mode':'static'},403,csrf=False)
+        mutation(a,'create',domain,primary=True,mode='static');created.append(domain)
+        first=row(a,domain);assert first['relative_root']=='public_html' and first['state']=='active'
+        call('POST','/account/domains',b,{'action':'delete','domain':domain,'generation':first['generation']},403)
+        assert not list_domains(b)
+        call('POST','/account/domains',a,{'action':'create','domain':sub,'relative_root':'../outside','mode':'static'},400)
+        call('POST','/account/domains',a,{'action':'create','domain':sub,'relative_root':'public_html/sub','mode':'static'},409)
+        mutation(a,'create',sub,mode='static');created.append(sub);assert row(a,sub)['relative_root']==sub
+        call('POST','/account/domains',a,{'action':'create','domain':f'extra-{tag}.test','mode':'static'},409)
+        call('POST','/account/home-files/op',a,{'action':'create','path':'public_html/index.html','content':'NATIVE_ACCOUNT_OK'})
+        web(domain,text='NATIVE_ACCOUNT_OK')
+        mutation(a,'suspend',domain,generation=first['generation']);web(domain,expect=503)
+        generation=row(a,domain)['generation'];mutation(a,'resume',domain,generation=generation);web(domain,text='NATIVE_ACCOUNT_OK')
+        generation=row(a,domain)['generation'];mutation(a,'configure',domain,generation=generation,relative_root='public_html',primary=True,mode='php')
+        call('POST','/account/home-files/op',a,{'action':'create','path':'public_html/live.php','content':'<?php echo "NATIVE_PHP_OK"; ?>'})
+        web(domain,'/live.php',text='NATIVE_PHP_OK')
+        call('POST','/admin/hosting/assign',admin,{'domain':domain,'user_id':ids[1]},409)
+        call('POST','/account/domains',a,{'action':'delete','domain':domain,'generation':1},409)
+        subprocess.run(['python3','-I',str(pathlib.Path(__file__).resolve().parents[1]/'installer/managed-domain-request.py'),'--verify-all'],check=True)
+        for name in reversed(created.copy()):
+            mutation(a,'delete',name,generation=row(a,name)['generation']);created.remove(name)
+        assert not list_domains(a)
+        assert (pathlib.Path('/home')/f'bcacct-{ids[0]}'/'public_html/index.html').read_text()=='NATIVE_ACCOUNT_OK'
+        print('PASS: native domains, quota, ownership, CSRF, roots, HTTP/TLS, suspend/resume, PHP switch, deletion with retained files.')
+    finally:
+        # Never destroy tenant files or hide test failures. Incomplete routes
+        # are retained explicitly for journal investigation/retry.
+        if created:print('Retained QA routes for inspection:',', '.join(created))
+        print('QA accounts retained:',', '.join(names))
+
+if __name__=='__main__':main()

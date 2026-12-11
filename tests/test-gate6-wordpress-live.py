@@ -11,6 +11,7 @@ Zero-SSH hosting workflow via BlueCloude Panel APIs:
    limits (bluecloude-acct-<id>.slice), account UID isolation, service restart
    persistence (Nginx + PHP-FPM + MariaDB), and MariaDB backup/restore!
 """
+import argparse
 import getpass
 import http.client
 import http.cookiejar
@@ -21,6 +22,7 @@ import pwd
 import re
 import secrets
 import ssl
+import sqlite3
 import subprocess
 import time
 import urllib.parse
@@ -105,9 +107,76 @@ def ensure_wp_zip() -> bytes:
     return WP_ZIP_CACHE.read_bytes()
 
 
+def verify_retained(domain: str) -> int:
+    """Read-only acceptance of a previously retained disposable QA installation.
+
+    Never creates, deletes, reassigns or repairs a hosting resource. No secrets
+    are read from wp-config.php or written to the console.
+    """
+    match = re.fullmatch(r"qa-wp-([a-f0-9]{8})\.test", domain)
+    if match is None:
+        raise SystemExit("Only the generated qa-wp-<8 hex digits>.test fixture is supported.")
+    tag = match.group(1)
+    db_path = pathlib.Path("/var/lib/hosting-panel/panel.sqlite3")
+    with sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True) as db:
+        rows = db.execute("""SELECT o.user_id, u.login_name, u.enabled
+            FROM hosting_site_owners o JOIN users u ON u.id=o.user_id
+            JOIN hosting_accounts a ON a.user_id=o.user_id
+            WHERE o.domain=?""", (domain,)).fetchall()
+        assert len(rows) == 1, "Missing or ambiguous retained owner"
+        uid, login_name, enabled = rows[0]
+        assert login_name == f"qa-wp-{tag}" and enabled == 1, "Fixture ownership or state changed"
+        db_name = f"bc_{uid}_wp"
+        assert db.execute("SELECT 1 FROM hosting_databases WHERE db_name=? AND user_id=? AND state='active'", (db_name, uid)).fetchone(), "Retained database metadata missing"
+    acct = f"bcacct-{uid}"
+    pw = pwd.getpwnam(acct)
+    root = pathlib.Path(f"/home/{acct}/public_html")
+    for name in ("wp-config.php", "index.php"):
+        item = root / name
+        assert not item.is_symlink() and item.is_file() and item.stat().st_uid == pw.pw_uid, f"Missing or incorrectly owned {name}"
+    media = list((root / "wp-content/uploads").rglob(f"wp-media-{tag}.png"))
+    assert len(media) == 1 and not media[0].is_symlink() and media[0].stat().st_uid == pw.pw_uid, "Retained media missing or incorrectly owned"
+    svc = f"bluecloude-php-account@{acct}.service"
+    for service in ("mariadb.service", "bluecloude-preview-nginx.service", svc):
+        subprocess.run(["systemctl", "is-active", "--quiet", service], check=True, timeout=10)
+    subprocess.run(["systemctl", "is-enabled", "--quiet", svc], check=True, timeout=10)
+    cg = subprocess.run(["systemctl", "show", "-p", "ControlGroup", "--value", svc], capture_output=True, text=True, check=True, timeout=10).stdout.strip()
+    assert f"bluecloude-acct-{uid}.slice/" in cg, "Retained PHP-FPM moved out of account slice"
+    title = subprocess.run(["mariadb", "--batch", "--skip-column-names", db_name, "-e", "SELECT option_value FROM wp_options WHERE option_name='blogname'"], capture_output=True, text=True, check=True, timeout=15).stdout.strip()
+    assert title == "BlueCloude Live WordPress", "Retained database title changed"
+    cert = f"/etc/hosting-panel/preview-tls/{domain}/cert.pem"
+    for scheme, port in (("http", 8080), ("https", 8444)):
+        url = f"{scheme}://{domain}:{port}/hello-world/"
+        for _ in range(6):
+            target = urllib.parse.urlsplit(url)
+            assert (target.hostname == domain and target.scheme in ("http", "https")
+                    and target.port == (8444 if target.scheme == "https" else 8080)
+                    and not target.username and not target.password), "Unexpected redirect outside the fixture"
+            result = subprocess.run(["curl", "--noproxy", "*", "-sS", "--cacert", cert,
+                                     "--resolve", f"{domain}:8080:127.0.0.1", "--resolve", f"{domain}:8444:127.0.0.1", "-w", "\n%{http_code}\n%{redirect_url}",
+                                     url], capture_output=True, text=True, check=True, timeout=60)
+            body, status, redirect = result.stdout.rsplit("\n", 2)
+            if status in ("301", "302", "303", "307", "308") and redirect:
+                url = redirect
+                continue
+            assert status == "200" and "Hello world!" in body, f"Retained {scheme} WordPress route failed"
+            break
+        else:
+            raise AssertionError(f"Too many redirects for retained {scheme} WordPress route")
+    print(f"PASS: retained WordPress {domain}: owner, files, media, database, service, cgroup, HTTP and verified HTTPS.")
+    return 0
+
+
 def main() -> int:
     if os.geteuid() != 0:
         raise SystemExit("Run as root.")
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--retain-on-success", action="store_true", help="Keep the generated disposable QA site and its account/database only after all checks pass. Use only on a test VM.")
+    mode.add_argument("--verify-retained", metavar="DOMAIN", help="Read-only verification of the retained QA site after update or reboot.")
+    args = parser.parse_args()
+    if args.verify_retained:
+        return verify_retained(args.verify_retained)
     port = 8443
     env_file = pathlib.Path("/etc/hosting-panel/api.env")
     if env_file.is_file():
@@ -139,6 +208,7 @@ def main() -> int:
     acct = f"bcacct-{uid}"
     svc = f"bluecloude-php-account@{acct}.service"
     db_name = ""
+    passed = False
 
     try:
         # 1. Create hosting account with real resource limits + domain + MariaDB database (ZERO SSH)
@@ -300,38 +370,46 @@ def main() -> int:
         _, body_restored = wp_curl(domain, "/")
         assert "BlueCloude Live WordPress" in body_restored, "Backup restore did not recover WordPress site title!"
 
+        if args.retain_on_success:
+            verify_retained(domain)
         print(f"PASS: Gate 6 WordPress Acceptance PASSED end-to-end ({domain}): zero-SSH install, Dashboard, MariaDB, Media upload, Themes/Plugins, Permalinks, cgroup slice, service restart persistence, and Backup/Restore!")
+        passed = True
     finally:
         for f in (cookie_jar, png_tmp, dump_tmp):
             if os.path.exists(f):
                 os.unlink(f)
-        subprocess.run(["systemctl", "stop", svc], check=False)
-        subprocess.run(["systemctl", "disable", svc], check=False)
-        if db_name:
-            api_req(port, ctx, "POST", "/api/v1/admin/hosting/databases/delete", admin_cookie, admin_csrf, {"db_name": db_name})
-        # Tear down only this disposable site's routing before releasing ownership.
-        for folder in ("preview-sites", "preview-tls-conf"):
-            pathlib.Path(f"/etc/hosting-panel/{folder}/{domain}.conf").unlink(missing_ok=True)
-        subprocess.run(["systemctl", "reload", "bluecloude-preview-nginx.service"], check=True)
-        api_req(port, ctx, "POST", "/api/v1/admin/hosting/assign", admin_cookie, admin_csrf, {"domain": domain, "user_id": 0})
-        api_req(port, ctx, "POST", "/api/v1/admin/hosting/account", admin_cookie, admin_csrf, {"login": wp_login, "max_sites": 0})
-        api_req(port, ctx, "POST", "/api/v1/admin/users/update", admin_cookie, admin_csrf, {"id": uid, "role": "user", "enabled": False})
-        for p in (
-            f"/etc/hosting-panel/preview-sites/{domain}.conf",
-            f"/etc/hosting-panel/preview-tls-conf/{domain}.conf",
-            f"/etc/systemd/system/bluecloude-preview-nginx.service.d/60-home-{acct}.conf",
-            f"/etc/systemd/system/{svc}.d/10-account-slice.conf",
-        ):
-            if os.path.exists(p):
-                os.unlink(p)
-        mnt = f"/var/lib/bluecloude-preview-sites/.account-homes/{acct}"
-        subprocess.run(["umount", mnt], check=False, capture_output=True)
-        subprocess.run(["rm", "-rf", "--", mnt, f"/etc/bluecloude-php-accounts/{acct}", f"/var/lib/bluecloude-preview-sites/{domain}", f"/etc/hosting-panel/preview-tls/{domain}"], check=False)
-        subprocess.run(["userdel", acct], check=False, capture_output=True)
-        subprocess.run(["groupdel", acct], check=False, capture_output=True)
-        subprocess.run(["rm", "-rf", "--", f"/home/{acct}", f"/var/lib/hosting-panel-homes/{uid}.json"], check=False)
-        subprocess.run(["systemctl", "daemon-reload"], check=False)
-        subprocess.run(["systemctl", "restart", "bluecloude-preview-nginx.service"], check=False)
+        if args.retain_on_success and passed:
+            print(f"RETAINED QA DOMAIN: {domain}")
+            print(f"Verify after update/reboot: sudo python3 -I -B tests/test-gate6-wordpress-live.py --verify-retained {domain}")
+            print("The disposable account, database, files and runtime are intentionally retained. Temporary test credential and cookie files were not retained.")
+        else:
+            subprocess.run(["systemctl", "stop", svc], check=False)
+            subprocess.run(["systemctl", "disable", svc], check=False)
+            if db_name:
+                api_req(port, ctx, "POST", "/api/v1/admin/hosting/databases/delete", admin_cookie, admin_csrf, {"db_name": db_name})
+            # Tear down only this disposable site's routing before releasing ownership.
+            for folder in ("preview-sites", "preview-tls-conf"):
+                pathlib.Path(f"/etc/hosting-panel/{folder}/{domain}.conf").unlink(missing_ok=True)
+            subprocess.run(["systemctl", "reload", "bluecloude-preview-nginx.service"], check=True)
+            api_req(port, ctx, "POST", "/api/v1/admin/hosting/assign", admin_cookie, admin_csrf, {"domain": domain, "user_id": 0})
+            api_req(port, ctx, "POST", "/api/v1/admin/hosting/account", admin_cookie, admin_csrf, {"login": wp_login, "max_sites": 0})
+            api_req(port, ctx, "POST", "/api/v1/admin/users/update", admin_cookie, admin_csrf, {"id": uid, "role": "user", "enabled": False})
+            for p in (
+                f"/etc/hosting-panel/preview-sites/{domain}.conf",
+                f"/etc/hosting-panel/preview-tls-conf/{domain}.conf",
+                f"/etc/systemd/system/bluecloude-preview-nginx.service.d/60-home-{acct}.conf",
+                f"/etc/systemd/system/{svc}.d/10-account-slice.conf",
+            ):
+                if os.path.exists(p):
+                    os.unlink(p)
+            mnt = f"/var/lib/bluecloude-preview-sites/.account-homes/{acct}"
+            subprocess.run(["umount", mnt], check=False, capture_output=True)
+            subprocess.run(["rm", "-rf", "--", mnt, f"/etc/bluecloude-php-accounts/{acct}", f"/var/lib/bluecloude-preview-sites/{domain}", f"/etc/hosting-panel/preview-tls/{domain}"], check=False)
+            subprocess.run(["userdel", acct], check=False, capture_output=True)
+            subprocess.run(["groupdel", acct], check=False, capture_output=True)
+            subprocess.run(["rm", "-rf", "--", f"/home/{acct}", f"/var/lib/hosting-panel-homes/{uid}.json"], check=False)
+            subprocess.run(["systemctl", "daemon-reload"], check=False)
+            subprocess.run(["systemctl", "restart", "bluecloude-preview-nginx.service"], check=False)
     return 0
 
 

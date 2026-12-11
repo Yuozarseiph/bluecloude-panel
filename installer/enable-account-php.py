@@ -381,6 +381,8 @@ def harden_existing() -> None:
         changes = []
         for path in sorted(NGINX_HTTP_DIR.glob("*.conf")):
             domain = path.stem
+            if os.path.lexists(PANEL_DIR / "managed-domains" / domain):
+                continue  # native route verified by its independent lifecycle worker
             current = dynamic_vhost(domain)
             if current is None:
                 continue
@@ -422,6 +424,10 @@ def main() -> int:
     run([sys.executable, "-I", str(ROOT / "installer" / "provision-hosting-home.py"), str(args.account_id)])
     with hosting_lock():
         verify_owner(args.account_id, args.domain)
+        with sqlite3.connect(DATABASE.as_uri() + "?mode=ro", uri=True) as db:
+            has_native = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hosting_managed_domains'").fetchone()
+            if has_native and db.execute("SELECT 1 FROM hosting_managed_domains WHERE user_id=? OR domain=?",(args.account_id,args.domain)).fetchone():
+                raise ValueError("Native managed account; use domain lifecycle instead of legacy PHP conversion")
         for directory in (NGINX_HTTP_DIR, NGINX_TLS_DIR, TLS_CERT_DIR):
             checked_dir(directory)
         paths = vhost_paths(args.domain)

@@ -228,3 +228,14 @@ The File Manager accepts safe dotfiles such as `.env`, `.env.local`, `.htaccess`
 ### v0.5.27 security candidate
 
 Existing owned, non-preview static domains may be explicitly switched to account PHP using **Enable PHP** in Hosting accounts / My websites. Choose a safe relative document root; old static content stays in its previous storage. Existing migrated static roots and fixed PHP preview sites require a separate conversion. Dynamic routing is preserved during update; the 204 runtime route tests Nginx routing only. See ADR 0023 and PLAN.md for remaining limitations. After an independent build/update, run `sudo python3 -I -B tests/test-dynamic-security.py` and the existing VM acceptance suites. Public hosting is not yet approved.
+
+### Target v0.6.0 development checkpoint — not release-ready
+
+Native account domains add a desired-state database and privileged route journal,
+with a separate owner/admin UI, safe local `.test` routes, primary/root selection,
+static/PHP mode switching, suspend/resume, removal retaining content and explicit
+retry. Existing previews are preserved. This is a source checkpoint on the path
+to the complete account/domain management gate, not a released upgrade. The
+remaining work and evidence are recorded in PLAN.md. Do not run install/update
+on the working VM. A disposable clone can opt in using
+`BLUECLOUDE_DEVELOPMENT_VM=1` after a snapshot; acceptance is still required.

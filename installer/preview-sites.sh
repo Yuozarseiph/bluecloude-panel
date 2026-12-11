@@ -53,6 +53,13 @@ case ${1:-} in
     [[ $domain != "$panel_domain" && $domain != *."$panel_domain" ]] || fail 'Domain reserved for the management panel.'
     root_dir "$configs" && root_dir "$docs" && root_file "$main" && root_file "$unit" || fail 'Run setup first.'
     systemctl is-active --quiet "$service" || fail 'Preview service is not active.'
+    # Native pending reservations also own the domain name even before a vhost exists.
+    python3 - "$domain" <<'PYRESERVE' || fail 'Domain reserved or hosting database unavailable.'
+import sqlite3,sys
+with sqlite3.connect("file:/var/lib/hosting-panel/panel.sqlite3?mode=ro",uri=True) as db:
+    if db.execute("SELECT 1 FROM hosting_managed_domains WHERE domain=?",(sys.argv[1],)).fetchone():
+        raise SystemExit(1)
+PYRESERVE
     conf=$configs/$domain.conf; site=$docs/$domain
     [[ ! -e $conf && ! -L $conf && ! -e $site && ! -L $site ]] || fail 'Domain or document root already exists; refusing overwrite.'
     shopt -s nullglob; entries=("$configs"/*.conf); (( ${#entries[@]} < 100 )) || fail 'Preview domain limit reached.'
@@ -74,7 +81,7 @@ case ${1:-} in
     printf 'Created %s; verified HTTP response. Document root: %s\n' "$domain" "$site"
     # The HTTP transaction has committed. TLS reconciliation uses the same lock.
     flock -u 9
-    if [[ $(cat "$base/phase0-installed") == 0.5.27 ]]; then
+    if [[ $(cat "$base/phase0-installed") == 0.6.0 ]]; then
         bash "$ROOT/installer/provision-preview-tls.sh" || fail 'HTTP site retained; retry update to provision its TLS certificate.'
     fi
     ;;

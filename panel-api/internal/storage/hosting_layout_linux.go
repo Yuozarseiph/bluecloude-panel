@@ -24,6 +24,13 @@ func (s *Store) SaveHostingLayout(ctx context.Context, digest [32]byte, layout H
 	if err != nil {
 		return err
 	}
+	var managed bool
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM hosting_managed_domains WHERE user_id=?)`, layout.UserID).Scan(&managed); err != nil {
+		return err
+	}
+	if managed {
+		return ErrAccountConflict
+	}
 	if layout.Roots[layout.PrimaryDomain] == "" || len(layout.Roots) > 100 {
 		return ErrHostingInput
 	}

@@ -39,7 +39,7 @@ test('real administrator signs in, uses dashboard and signs out',async({page,bro
  await page.setViewportSize({width:1280,height:720});
  await page.getByRole('navigation').getByRole('button',{name:'Domains',exact:true}).click();
  await expect(page.getByRole('heading',{name:'Domains',exact:true})).toBeVisible();
- await expect(page.getByText('Local HTTP and HTTPS preview only.',{exact:false})).toBeVisible();
+ await expect(page.getByText('Local HTTP and HTTPS only. Sites may use static hosting, the fixed PHP preview, or account PHP-FPM. Public DNS and ACME are not enabled.',{exact:true})).toBeVisible();
  await expect(page.getByText('PHP 8.3 preview configured',{exact:false}).first()).toBeVisible();
  await page.getByRole('button',{name:'Create website',exact:true}).click();
  await expect(page.getByLabel('Domain',{exact:true}).locator('..').getByRole('alert')).toBeVisible();

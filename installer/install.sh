@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+[[ ${BLUECLOUDE_DEVELOPMENT_VM:-} == 1 ]] || { echo "Development candidate: use only on a disposable test VM with BLUECLOUDE_DEVELOPMENT_VM=1." >&2; exit 1; }
 umask 022
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 BASE=/opt/hosting-panel
 ETC=/etc/hosting-panel
 PORT=${PANEL_PORT:-8443}
-readonly PANEL_RELEASE_VERSION=0.5.27
+readonly PANEL_RELEASE_VERSION=0.6.0
 readonly PANEL_NODE_VERSION=v22.24.0
 UNITS=(hosting-panel-agent.socket hosting-panel-agent.service hosting-panel-api.service)
 fail(){ printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -153,7 +154,7 @@ printf '%s\n' "$PANEL_RELEASE_VERSION" > "$ETC/phase0-installed"
 rm -rf -- "$stage"
 stage=''
 trap - EXIT INT TERM
-printf '\nBlueCloude v0.5.27 installed: https://127.0.0.1:%s\nAdministrator configured. Keep access local.\n' "$PORT"
+printf '\nBlueCloude v0.6.0 installed: https://127.0.0.1:%s\nAdministrator configured. Keep access local.\n' "$PORT"
 
 bash "$ROOT/installer/provision-panel-domain.sh"
 if ! bash "$ROOT/installer/provision-nginx.sh"; then

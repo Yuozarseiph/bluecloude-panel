@@ -1,27 +1,26 @@
 #!/usr/bin/env bash
-# Root deployment from schema v3, v4, v5, v6, v7 or v8 to v8 with a cold SQLite backup before activation.
+# Development candidate: schema v8 to v9 with a cold SQLite backup before activation.
 set -Eeuo pipefail
 umask 022
 fail(){ echo "ERROR: $*" >&2; exit 1; }
 [[ $EUID == 0 && $# == 3 ]] || fail 'Use installer/update.sh as your regular user.'
 build=$1; commit=$2; unit_source=$3
 [[ $commit =~ ^[0-9a-f]{40}$ ]] || fail 'Invalid Git revision.'
-base=/opt/hosting-panel; etc=/etc/hosting-panel; new=$base/releases/0.5.27
+base=/opt/hosting-panel; etc=/etc/hosting-panel; new=$base/releases/0.6.0
 unit=/etc/systemd/system/hosting-panel-api.service
 state=/var/lib/hosting-panel
 exec 9>/run/lock/hosting-panel-install.lock
 flock -n 9 || fail 'Another deployment is running.'
 previous=$(cat "$etc/phase0-installed")
 case $previous in
-    0.5.7|0.5.8|0.5.9|0.5.10|0.5.11|0.5.12|0.5.13|0.5.14|0.5.15|0.5.16|0.5.17|0.5.18|0.5.19|0.5.20|0.5.21|0.5.22|0.5.23|0.5.24|0.5.25|0.5.26) ;;
-    *) fail 'Expected active v0.5.7, v0.5.8, v0.5.9, v0.5.10, v0.5.11, v0.5.12, v0.5.13, v0.5.14, v0.5.15, v0.5.16, v0.5.17, v0.5.18, v0.5.19, v0.5.20, v0.5.21, v0.5.22, v0.5.23, v0.5.24 or v0.5.25.' ;;
+    0.5.27) ;;
+    *) fail 'Expected active v0.5.27.' ;;
 esac
-previous_schema=3
-case $previous in 0.5.14|0.5.15|0.5.16|0.5.17) previous_schema=4 ;; 0.5.18|0.5.19) previous_schema=5 ;; 0.5.20) previous_schema=6 ;; 0.5.21|0.5.22) previous_schema=7 ;; 0.5.23|0.5.24|0.5.25|0.5.26) previous_schema=8 ;; esac
+previous_schema=8
 old=$base/releases/$previous
 [[ $(readlink -f "$base/current") == "$old" ]] || fail 'Release marker and active path disagree.'
 [[ -d $old && ! -L $old && -f $unit && ! -L $unit ]] || fail 'Invalid installed paths.'
-[[ ! -e $new && ! -L $new ]] || fail 'v0.5.27 release already exists; preserve it for review before redeployment.'
+[[ ! -e $new && ! -L $new ]] || fail 'v0.6.0 release already exists; preserve it for review before redeployment.'
 [[ $(stat -c '%U:%G' "$old") == root:root ]] || fail 'Previous release is not root-owned.'
 [[ $(runuser -u hosting-panel-api -- "$old/bin/panel-api" --version) == "$previous" && $(runuser -u hosting-panel-api -- "$old/bin/panel-agent" --version) == 0.2.0 ]] || fail 'Unexpected existing binary version.'
 port=$(cat "$etc/port"); [[ $port =~ ^[0-9]{4,5}$ ]] && ((10#$port >= 1024 && 10#$port <= 65535)) || fail 'Invalid port.'
@@ -47,7 +46,7 @@ cleanup(){
             if (( activated )); then
                 schema=$(runuser -u hosting-panel-api -- python3 -c 'import sqlite3; c=sqlite3.connect("file:/var/lib/hosting-panel/panel.sqlite3?mode=ro",uri=True); print(c.execute("select max(version) from schema_migrations").fetchone()[0])' 2>/dev/null)
                 if [[ $schema != "$previous_schema" ]] || (( ! restored )); then
-                    metadata 0.5.27 || true
+                    metadata 0.6.0 || true
                     echo 'Schema could not be verified; new release retained, API stopped. Inspect the journal and preserve the cold backup. Retry only after resolving the error.' >&2
                     exit "$rc"
                 fi
@@ -56,7 +55,7 @@ cleanup(){
         fi
         if (( unit_changed )); then install -m 0644 "$new/build-manifest/previous-api.service" "$unit" || restored=0; systemctl daemon-reload || restored=0; fi
         if (( restored && (stopped || unit_changed) )); then systemctl start hosting-panel-api.service || restored=0; fi
-        if (( published && restored )); then mv "$new" "$base/releases/.failed-0.5.27-$(date +%s)-$$"; fi
+        if (( published && restored )); then mv "$new" "$base/releases/.failed-0.6.0-$(date +%s)-$$"; fi
         (( restored )) || echo 'Automatic restore incomplete; inspect systemd and release paths before retrying.' >&2
     fi
     [[ ! -d $stage ]] || rm -rf -- "$stage"
@@ -78,8 +77,8 @@ install -m 0644 "$unit" "$stage/build-manifest/previous-api.service"
 install -m 0644 "$unit_source" "$stage/build-manifest/api.service"
 printf '%s\n' "$commit" > "$stage/build-manifest/git-commit"
 # Do not run newly built programs as root, even for version checks.
-[[ $(runuser -u hosting-panel-api -- "$stage/bin/panel-api" --version) == 0.5.27 ]] || fail 'Wrong API version.'
-[[ $(runuser -u hosting-panel-api -- "$stage/bin/panel-cli" version) == 0.5.27 ]] || fail 'Wrong CLI version.'
+[[ $(runuser -u hosting-panel-api -- "$stage/bin/panel-api" --version) == 0.6.0 ]] || fail 'Wrong API version.'
+[[ $(runuser -u hosting-panel-api -- "$stage/bin/panel-cli" version) == 0.6.0 ]] || fail 'Wrong CLI version.'
 # Stop the API before copying SQLite. No live database file copy.
 mv -T "$stage" "$new"; published=1
 unit_changed=1
@@ -119,6 +118,6 @@ done
 [[ $(curl --noproxy '*' --cacert "$cert" -sS --max-time 8 -o /dev/null -w '%{http_code}' "$url/api/v1/admin/users") == 401 ]] || fail 'Anonymous management access is not denied.'
 [[ $(curl --noproxy '*' --cacert "$cert" -sS --max-time 8 -o /dev/null -w '%{http_code}' "$url/api/v1/admin/preview-sites") == 401 ]] || fail 'Anonymous preview inventory access is not denied.'
 # Verify the v8 migration, not just HTTP startup.
-runuser -u hosting-panel-api -- python3 -c 'import sqlite3; c=sqlite3.connect("file:/var/lib/hosting-panel/panel.sqlite3?mode=ro",uri=True); assert c.execute("select max(version) from schema_migrations").fetchone()==(8,)'
-metadata 0.5.27
-printf '[deploy] Active v0.5.27; v%s retained. Agent stays on 0.2.0.\n' "$previous"
+runuser -u hosting-panel-api -- python3 -c 'import sqlite3; c=sqlite3.connect("file:/var/lib/hosting-panel/panel.sqlite3?mode=ro",uri=True); assert c.execute("select max(version) from schema_migrations").fetchone()==(9,)'
+metadata 0.6.0
+printf '[deploy] Active v0.6.0; v%s retained. Agent stays on 0.2.0.\n' "$previous"

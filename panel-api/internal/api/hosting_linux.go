@@ -83,16 +83,23 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 		}
 		visible := []PreviewSite{}
 		live := map[string]bool{}
-		owned := map[string]bool{}
+		owned := map[string]int64{}
 		for _, o := range v.Owners {
-			owned[o.Domain] = true
+			owned[o.Domain] = o.UserID
 		}
 		for _, site := range sites {
 			if ReservedPanelDomain(site.Domain, m.panelDomain) {
 				continue
 			}
 			live[site.Domain] = true
-			if admin || owned[site.Domain] {
+			if site.Managed && site.ManagedOwner != owned[site.Domain] {
+				if admin || owned[site.Domain] != 0 {
+					authStatus(w, 503, "hosting_result_unknown")
+					return true
+				}
+				continue
+			}
+			if admin || owned[site.Domain] != 0 {
 				visible = append(visible, site)
 			}
 		}
@@ -369,12 +376,18 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 		if e = m.store.PutHostingAccountPackageLimits(ctx, d, login, max, x.PackageName, limits, time.Now()); e != nil {
 			return fail(e)
 		}
-		if uid, err := m.store.HostingAccountIDByLogin(ctx, d, login, time.Now()); err == nil && uid > 0 {
-			if max == 0 && x.PackageName == "" {
-				_ = callAccountWorker(ctx, "remove_limits", uid)
-			} else {
-				_ = callAccountWorker(ctx, "provision", uid)
-			}
+		uid, err := m.store.HostingAccountIDByLogin(ctx, d, login, time.Now())
+		if err != nil || uid <= 0 {
+			authStatus(w, 503, "account_reconcile_required")
+			return true
+		}
+		action := "provision"
+		if max == 0 && x.PackageName == "" {
+			action = "remove_limits"
+		}
+		if err = callAccountWorker(ctx, action, uid); err != nil {
+			authStatus(w, 503, "account_reconcile_required")
+			return true
 		}
 	case "/api/v1/admin/hosting/package", "/api/v1/admin/hosting/package/delete":
 		if !mutation(w, r, s) {
@@ -424,10 +437,22 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 			return fail(e)
 		}
 		if !remove {
-			if linkedIDs, err := m.store.HostingAccountIDsByPackage(ctx, d, x.Name, time.Now()); err == nil {
-				for _, uid := range linkedIDs {
-					_ = callAccountWorker(ctx, "limits", uid)
+			linkedIDs, err := m.store.HostingAccountIDsByPackage(ctx, d, x.Name, time.Now())
+			if err != nil {
+				authStatus(w, 503, "account_reconcile_required")
+				return true
+			}
+			// All desired limits are committed. Re-saving the package retries
+			// reconciliation; never report success after a failed apply.
+			failed := false
+			for _, uid := range linkedIDs {
+				if callAccountWorker(ctx, "limits", uid) != nil {
+					failed = true
 				}
+			}
+			if failed {
+				authStatus(w, 503, "account_reconcile_required")
+				return true
 			}
 		}
 	case "/api/v1/admin/hosting/assign":
@@ -505,6 +530,14 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 		}
 		if ReservedPanelDomain(x.Domain, m.panelDomain) {
 			authStatus(w, 409, "domain_reserved")
+			return true
+		}
+		managed, e := m.store.IsManagedDomain(ctx, x.Domain)
+		if e != nil {
+			return fail(e)
+		}
+		if managed {
+			authStatus(w, 409, "managed_domain")
 			return true
 		}
 		relRoot := strings.TrimSpace(x.RelativeRoot)

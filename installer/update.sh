@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Supported: 0.5.7/0.5.8/0.5.9/0.5.10/0.5.11/0.5.12/0.5.13/0.5.14/0.5.15/0.5.16/0.5.17/0.5.18/0.5.19/0.5.20/0.5.21/0.5.22/0.5.23/0.5.24/0.5.25/0.5.26 -> 0.5.27; 0.5.27 hosting-only reconciliation.
+# Development candidate: 0.5.27 -> 0.6.0; 0.6.0 hosting-only reconciliation.
 set -Eeuo pipefail
+[[ ${BLUECLOUDE_DEVELOPMENT_VM:-} == 1 ]] || { echo "Development candidate: use only on a disposable snapshot with BLUECLOUDE_DEVELOPMENT_VM=1; not a final release." >&2; exit 1; }
 [[ $EUID != 0 ]] || { echo 'Run as your regular SSH user, without sudo.' >&2; exit 1; }
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd "$ROOT"
@@ -8,9 +9,9 @@ cd "$ROOT"
 commit=$(git rev-parse HEAD)
 installed=$(cat /etc/hosting-panel/phase0-installed)
 case $installed in
-    0.5.7|0.5.8|0.5.9|0.5.10|0.5.11|0.5.12|0.5.13|0.5.14|0.5.15|0.5.16|0.5.17|0.5.18|0.5.19|0.5.20|0.5.21|0.5.22|0.5.23|0.5.24|0.5.25|0.5.26) upgrade=1 ;;
-    0.5.27) upgrade=0 ;;
-    *) echo 'This updater supports 0.5.7, 0.5.8, 0.5.9, 0.5.10, 0.5.11, 0.5.12, 0.5.13, 0.5.14, 0.5.15, 0.5.16, 0.5.17, 0.5.18, 0.5.19, 0.5.20, 0.5.21, 0.5.22, 0.5.23, 0.5.24, 0.5.25 or 0.5.26 -> 0.5.27, or 0.5.27 hosting reconciliation only.' >&2; exit 1 ;;
+    0.5.27) upgrade=1 ;;
+    0.6.0) upgrade=0 ;;
+    *) echo 'This updater supports 0.5.27 -> 0.6.0 or 0.6.0 hosting reconciliation only.' >&2; exit 1 ;;
 esac
 [[ $(cat /etc/hosting-panel/port) != 8080 && $(cat /etc/hosting-panel/port) != 8444 ]] || { echo "Panel port conflicts with reserved preview ports 8080/8444." >&2; exit 1; }
 work=$(mktemp -d)
@@ -22,7 +23,7 @@ if (( upgrade )); then
     printf '[update] Building committed source %s\n' "$commit"
     bash installer/build.sh
     # Do not stop hosting workers until both built artifacts match the deployment target.
-    [[ $(build/panel-api --version) == 0.5.27 && $(build/panel-cli version) == 0.5.27 ]] || { echo 'Build release does not match v0.5.27; existing services left untouched.' >&2; exit 1; }
+    [[ $(build/panel-api --version) == 0.6.0 && $(build/panel-cli version) == 0.6.0 ]] || { echo 'Build release does not match v0.6.0; existing services left untouched.' >&2; exit 1; }
 fi
 # Quiesce every API worker before changing /opt/hosting-panel/current.
 paused=()
@@ -43,6 +44,7 @@ if [[ -n $(systemctl list-units --type=service --state=running,activating 'bluec
 fi
 # Preflight and upgrade only the exact old dynamic vhosts. This runs before
 # deployment so a stale mapping cannot cause a half-activated panel release.
+sudo python3 -I "$work/source/installer/managed-domain-request.py" --verify-all
 sudo python3 -I "$work/source/installer/enable-account-php.py" --harden
 if (( upgrade )); then
     # The existing root agent binary and contracts are deliberately retained.
@@ -51,7 +53,7 @@ if (( upgrade )); then
     fi
 else
     sudo systemctl start hosting-panel-api.service
-    echo '[update] v0.5.27 already active; hosting-only setup, no panel rebuild.'
+    echo '[update] v0.6.0 already active; hosting-only setup, no panel rebuild.'
     [[ -f /opt/hosting-panel/current/build-manifest/git-commit && $commit == "$(cat /opt/hosting-panel/current/build-manifest/git-commit)" ]] || echo '[update] Checkout differs from binary build; only hosting scripts are reconciled. Use a new release version for API/UI changes.'
 fi
 sudo bash installer/provision-panel-domain.sh
@@ -59,7 +61,7 @@ if ! sudo bash installer/provision-nginx.sh; then
     echo '[update] Panel release retained. Nginx provisioning failed; retry update after resolving the reported issue.' >&2
     exit 1
 fi
-sudo bash installer/install-site-worker.sh /opt/hosting-panel/releases/0.5.27
+sudo bash installer/install-site-worker.sh /opt/hosting-panel/releases/0.6.0
 sudo bash installer/provision-mariadb.sh
 sudo bash installer/provision-php-extensions.sh
 if ! sudo bash installer/provision-php-preview.sh setup; then
@@ -70,4 +72,4 @@ fi
 sudo systemctl enable --now bluecloude-site-create.socket bluecloude-static-publish.socket bluecloude-mariadb.socket bluecloude-account.socket bluecloude-home-files.socket
 # Record infrastructure reconciliation independently of the binary build revision.
 printf '%s\n' "$commit" | sudo tee /etc/hosting-panel/hosting-provision-commit >/dev/null
-printf '\n[update] v0.5.27 active. Existing accounts retained. Open the existing SSH-forwarded HTTPS URL; run tests/test-auth-live.sh separately.\n'
+printf '\n[update] v0.6.0 active. Existing accounts retained. Open the existing SSH-forwarded HTTPS URL; run tests/test-auth-live.sh separately.\n'

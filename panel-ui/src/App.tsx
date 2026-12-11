@@ -24,7 +24,7 @@ function Dashboard({session,onLogout,logoutBusy,theme,setTheme,onEnded}:{session
 
  const [search,setSearch]=useState('');const [open,setOpen]=useState(false);
  const [page,setPage]=useState<'dashboard'|'users'|'audit'|'account'|'domains'|'hosting'|'files'>('dashboard');const [metricRefresh,setMetricRefresh]=useState(0);
- const isAdmin=session.role==='admin',canDomains=isAdmin||session.permissions.domains,canAudit=isAdmin||session.permissions.audit,canMetrics=isAdmin||session.permissions.metrics;
+ const isAdmin=session.role==='admin',canDomains=true,canAudit=isAdmin||session.permissions.audit,canMetrics=isAdmin||session.permissions.metrics;
  function navigate(next:typeof page){setPage(next);setSearch('');setOpen(false);window.scrollTo(0,0);}
  const nav=(next:typeof page,label:string,Icon:typeof Users)=><button type="button" aria-current={page===next?'page':undefined} onClick={()=>navigate(next)} className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-start text-sm font-medium ${page===next?'bg-accent-soft text-accent':'text-muted hover:bg-bg'}`}><Icon size={18}/>{label}</button>;
  const [api,setApi]=useState<ServiceState>({status:'checking'});const [agent,setAgent]=useState<ServiceState>({status:'checking'});

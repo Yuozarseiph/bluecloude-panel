@@ -45,14 +45,14 @@ for name in (
 ):
     versions = set(re.findall(r"(?<![\d.])" + VERSION + r"(?![\d.])", read(name)))
     # The independent agent remains 0.2.0; only panel release markers are relevant.
-    versions = {v for v in versions if v.startswith("0.5.")}
+    versions = {v for v in versions if v.startswith(("0.5.", "0.6."))}
     if versions != {expected}:
         raise SystemExit(f"FAIL: {name}: {sorted(versions)}; expected only {expected}")
     print(f"PASS: {name}: {expected}")
 
 for name in ("installer/update.sh", "installer/deploy-management.sh"):
     source = read(name)
-    if "0.5.7|0.5.8|0.5.9|0.5.10|0.5.11|0.5.12|0.5.13|0.5.14|0.5.15|0.5.16|0.5.17|0.5.18|0.5.19|0.5.20|0.5.21|0.5.22|0.5.23|0.5.24|0.5.25|0.5.26)" not in source:
+    if "    0.5.27)" not in source:
         raise SystemExit(f"FAIL: {name}: missing supported upgrade path")
     if name.endswith("update.sh"):
         guard = f'[[ $(build/panel-api --version) == {expected} && $(build/panel-cli version) == {expected} ]]'

@@ -44,6 +44,15 @@ func (m *Manager) createSite(w http.ResponseWriter, r *http.Request, s storage.S
 		authStatus(w, 429, "hosting_busy")
 		return
 	}
+	managed, e := m.store.IsManagedDomain(r.Context(), x.Domain)
+	if e != nil {
+		managementError(w, e)
+		return
+	}
+	if managed {
+		authStatus(w, 409, "domain_exists")
+		return
+	}
 	actor, e := m.store.AuthorizeSiteCreate(r.Context(), d, time.Now())
 	if e != nil {
 		managementError(w, e)

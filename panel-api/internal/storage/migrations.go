@@ -34,13 +34,16 @@ var databasesSQL string
 //go:embed migrations/0008_database_states.sql
 var databaseStatesSQL string
 
+//go:embed migrations/0009_managed_domains.sql
+var managedDomainsSQL string
+
 type migration struct {
 	version int
 	source  string
 }
 
 func embeddedMigrations() []migration {
-	return []migration{{1, identitySQL}, {2, rolesSQL}, {3, hostingSQL}, {4, hostingLayoutsSQL}, {5, resourceLimitsSQL}, {6, diskQuotasSQL}, {7, databasesSQL}, {8, databaseStatesSQL}}
+	return []migration{{1, identitySQL}, {2, rolesSQL}, {3, hostingSQL}, {4, hostingLayoutsSQL}, {5, resourceLimitsSQL}, {6, diskQuotasSQL}, {7, databasesSQL}, {8, databaseStatesSQL}, {9, managedDomainsSQL}}
 }
 
 // Canonical LF prevents Git checkout line endings from changing a checksum.

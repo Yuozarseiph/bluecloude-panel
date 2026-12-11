@@ -24,7 +24,7 @@ def run_tool(script: str, args: list[str]) -> subprocess.CompletedProcess:
         text=True,
         cwd="/",
         env=env,
-        timeout=30,
+        timeout=95 if script == "managed-domain-request.py" else 30,
     )
 
 
@@ -42,7 +42,7 @@ def main() -> None:
     action = req.get("action")
     account_id = req.get("account_id")
     if (
-        action not in ("provision", "limits", "remove_limits", "enable_php")
+        action not in ("provision", "limits", "remove_limits", "enable_php", "managed_domain")
         or not isinstance(account_id, int)
         or isinstance(account_id, bool)
         or account_id < 1
@@ -52,6 +52,18 @@ def main() -> None:
         return
 
     aid = str(account_id)
+    if action == "managed_domain":
+        domain, generation = req.get("domain"), req.get("generation")
+        if not isinstance(domain, str) or type(generation) is not int or not 1 <= generation <= 2147483647:
+            respond({"status": "error", "error": "invalid_request"})
+            return
+        result = run_tool("managed-domain-request.py", [domain, str(generation)])
+        if result.returncode:
+            print(result.stderr, file=sys.stderr)
+            respond({"status": "error", "error": "domain_operation_failed"})
+            return
+        respond({"status": "ok", "action": action, "account_id": account_id})
+        return
     if action == "enable_php":
         domain = req.get("domain")
         rel_root = req.get("relative_root", "public_html")
