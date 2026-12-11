@@ -26,7 +26,11 @@ case ${1:-} in
     ensure_dir "$configs"; ensure_dir "$docs"
     tmp=$(mktemp); trap 'rm -f -- "$tmp"' EXIT
     preview_main_config "$configs" "$runtime" "$port" > "$tmp"
-    install_identical "$tmp" "$main"
+    if [[ -f $main && ! -L $main ]] && root_file "$main" && cmp -s <(preview_main_config "$configs" "$runtime" "$port" "$base/preview-tls-conf") "$main"; then
+        : # Keep the managed TLS include on repeated setup.
+    else
+        install_identical "$tmp" "$main"
+    fi
     install_identical "$ROOT/installer/systemd/$service" "$unit"
     systemctl daemon-reload
     systemctl enable --now "$service"
@@ -59,6 +63,11 @@ case ${1:-} in
     done
     (( success )) || fail 'Nginx did not serve the expected page; creation rolled back.'
     printf 'Created %s; verified HTTP response. Document root: %s\n' "$domain" "$site"
+    # The HTTP transaction has committed. TLS reconciliation uses the same lock.
+    flock -u 9
+    if [[ $(cat "$base/phase0-installed") == 0.4.2 ]]; then
+        bash "$ROOT/installer/provision-preview-tls.sh" || fail 'HTTP site retained; retry update to provision its TLS certificate.'
+    fi
     ;;
  *) fail 'Usage: preview-sites.sh setup | create demo.test' ;;
 esac

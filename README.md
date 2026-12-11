@@ -2,7 +2,7 @@
 
 A lightweight, self-hosted web hosting control panel built with Go and React.
 
-**Current development target:** v0.4.1 — Phase 1.2–1.4 management, monitoring and local static hosting preview. v0.4.1 deployment and acceptance are pending; this is not a production release.
+**Current development target:** v0.4.2 — Phase 1.2–1.4 management, monitoring and local static hosting preview. v0.4.1 panel deployment is owner-confirmed; automatic hosting provisioning and full acceptance are pending; this is not a production release.
 
 The unprivileged Go HTTPS API embeds a React interface and communicates with a separate privileged Go agent using a Unix socket. SQLite stores identity state outside the release directory. No PHP, Laravel, Composer, Nginx or Apache is required for the panel itself.
 
@@ -27,7 +27,7 @@ sudo bash installer/install.sh
 
 The installer builds unprivileged, uses Node v22.24.0 and Go 1.27.5, checks the frontend lock and verified Go checksum manifest, creates a private SQLite directory and asks for the first administrator username (default `admin`), password and confirmation. Choose a password at least 15 characters long and no more than 256 UTF-8 bytes. Input is hidden, never passed as a command argument or saved to Git. The default HTTPS port is 8443; `sudo PANEL_PORT=9443 bash installer/install.sh` selects another port for initial installation. Installation failure attempts to remove newly created panel files and accounts; APT packages can remain.
 
-## Upgrade from v0.4.0
+## Upgrade from v0.4.1 or reconcile v0.4.2
 
 From the regular SSH user, on the development VM only:
 
@@ -36,7 +36,7 @@ git pull --ff-only origin main
 bash installer/update.sh
 ```
 
-The updater builds the committed revision in a temporary directory, retains the existing root agent and contracts, preserves TLS, SQLite state and the previous authenticated release, and restores the old API on a caught deployment failure. There is no new administrator prompt and no schema migration. The updater supports this specific transition, not arbitrary future upgrades.
+The updater builds the committed revision in a temporary directory, retains the existing root agent and contracts, preserves TLS, SQLite state and the previous authenticated release, and restores the old API on a caught deployment failure. There is no new administrator prompt and no schema migration. The updater supports this specific transition, not arbitrary future upgrades. The installer and updater now also provision the local Nginx preview automatically. If v0.4.2 is already installed, update reconciles only the hosting component without rebuilding or restarting the API. If hosting setup fails, the healthy panel and state are retained; rerun update after resolving the reported issue.
 
 ## Access
 
@@ -74,13 +74,13 @@ The root Go module remains the dependency-free baseline; the full authenticated 
 
 ## Rollback
 
-For an existing upgraded development VM with the retained v0.4.0 release:
+For an existing upgraded development VM with the retained v0.4.1 release:
 
 ```bash
 sudo bash installer/rollback.sh
 ```
 
-**This restores authenticated v0.4.0.** It retains the SQLite database and archives the inactive authenticated release. It is not a production rollback mechanism or a database restore. Keep a VM checkpoint and an independent backup as appropriate. Keep both versions loopback-only.
+**This restores authenticated v0.4.1.** It retains the SQLite database and archives the inactive authenticated release. It is not a production rollback mechanism or a database restore. Keep a VM checkpoint and an independent backup as appropriate. Keep both versions loopback-only.
 
 ## Repository and installed paths
 
@@ -111,19 +111,19 @@ sudo -u hosting-panel-api /opt/hosting-panel/current/bin/panel-cli status
 The status CLI reports public API health without bypassing authentication. The integrated preview keeps the agent protocol at 0.2.0. Public release, signed artifacts, full dependency security review and commercial licensing are not finalized.
 
 
-## Optional local static hosting preview (development VM only)
+## Automatically configured local static hosting preview (development VM only)
 
-The web hosting preview is deliberately separate from the control plane. It does not change the default Nginx service, panel TLS, SQLite schema, agent, or firewall. A root operator runs the explicit setup/create utility; the API exposes an administrator-only read-only inventory. This is not tenant provisioning, PHP hosting, public DNS or certificate management.
-
-Install the Ubuntu `nginx` package if it is absent. On a dedicated development VM, the distribution package may start its default Nginx service on port 80. Check the service and disable it only if newly installed for this preview and not needed. Never disable a pre-existing web server automatically.
+Fresh installation and update install the Ubuntu Nginx package if absent, configure and enable the independent `bluecloude-preview-nginx.service`, validate the loopback listener and prompt for an initial lowercase `.test` domain (default `demo.test`) only when both preview inventory and document root are empty. Each configured site receives a self-signed certificate automatically; the independent service verifies HTTPS on loopback port 8444 as well. No manual Nginx installation or configuration is required on a standard clean VM. Existing Nginx installations and configured preview sites are preserved. For a newly managed package installation, the distribution default `nginx.service` remains masked to prevent its public port-80 default listener; a temporary Nginx-only package service policy is removed after installation. An existing service policy, ambiguous configuration, occupied port or unknown override fails safely rather than being overwritten. APT packages and successfully created hosting configuration can remain after a failed provisioning attempt. The preview can be reconciled by rerunning update.
 
 ```bash
-sudo bash installer/preview-sites.sh setup
-sudo bash installer/preview-sites.sh create demo.test
+sudo bash tests/test-preview-live.sh
 curl --noproxy '*' -fsS -H 'Host: demo.test' http://127.0.0.1:8080/
-bash tests/test-preview-nginx.sh
 ```
 
-The separate `bluecloude-preview-nginx.service` runs unprivileged as `www-data`, listens only on `127.0.0.1:8080`, and serves root-owned generated static pages under `/var/lib/bluecloude-preview-sites/`. The command validates lowercase `.test` names, rejects existing paths, tests the configuration before reload and verifies the actual response; if site creation fails, its newly created files are removed and the prior configuration is reloaded. Setup is explicit and repeatable when the installed configuration is unchanged; it refuses to overwrite an unknown existing unit or configuration. There is no upload, arbitrary config editing, PHP, deletion, user ownership or tenant isolation in this preview. A site is shown in Domains as **configured**, not healthy. Stop the optional preview with `sudo systemctl disable --now bluecloude-preview-nginx.service` (retains files). Panel rollback does not stop or delete preview sites.
+An operator can add another local site explicitly with `sudo bash installer/preview-sites.sh create other.test`. The API remains administrator-only and read-only; there is no public DNS or tenant provisioning yet.
 
-For a browser check use an SSH local forward to port 8080 and a local development hosts-file entry mapping `demo.test` to `127.0.0.1`. Do not expose either listener publicly.
+The separate `bluecloude-preview-nginx.service` runs unprivileged as `www-data`, listens only on `127.0.0.1:8080` and `127.0.0.1:8444`, and serves root-owned generated static pages under `/var/lib/bluecloude-preview-sites/`. The command validates lowercase `.test` names, rejects existing paths, tests the configuration before reload and verifies the actual response; if site creation fails, its newly created files are removed and the prior configuration is reloaded. Setup is automatic and repeatable when the installed configuration is unchanged; it refuses to overwrite an unknown existing unit or configuration. There is no upload, arbitrary config editing, PHP, deletion, user ownership or tenant isolation in this preview. A site is shown in Domains as **configured**, not healthy. Stop the optional preview with `sudo systemctl disable --now bluecloude-preview-nginx.service` (retains files). Panel rollback does not stop or delete preview sites.
+
+For a browser check use SSH local forwards for ports 8080 and 8444 and a local development hosts-file entry mapping your chosen `.test` domain to `127.0.0.1`. The site certificates are local self-signed certificates, not publicly trusted. Verify the certificate fingerprint before trusting it. Public DNS/ACME is Phase 2; Apache driver and installer selection remain Phase 8. The control panel runs independently of the hosted web server. Do not expose any preview listener publicly.
+
+All panel controls must follow the common theme; field validation appears beneath the relevant input and confirmation stays in the application. Browser TLS warnings are outside application control.

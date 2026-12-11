@@ -8,7 +8,16 @@ test('real administrator signs in, uses dashboard and signs out',async({page})=>
  await page.goto('/');
  await expect(page.getByRole('heading',{name:'Sign in'})).toBeVisible();
  await expect(page.getByRole('heading',{name:'Overview'})).toHaveCount(0);
- await page.getByLabel('Username',{exact:true}).fill(login);
+ await page.getByRole('button',{name:'Sign in',exact:true}).click();
+ const username=page.getByLabel('Username',{exact:true});
+ const passwordField=page.getByLabel('Password',{exact:true});
+ await expect(username).toHaveAttribute('aria-invalid','true');
+ await expect(passwordField).toHaveAttribute('aria-invalid','true');
+ await expect(username.locator('..').getByRole('alert')).toHaveText('Enter your username.');
+ await expect(passwordField.locator('..').getByRole('alert')).toHaveText('Enter your password.');
+ await username.fill(login);
+ await expect(username).toHaveAttribute('aria-invalid','false');
+ await expect(username.locator('..').getByRole('alert')).toHaveCount(0);
  try { await page.getByLabel('Password',{exact:true}).fill(password); } catch { throw new Error('Could not fill password field'); }
  await page.getByRole('button',{name:'Sign in',exact:true}).click();
  await expect(page.getByRole('heading',{name:'Overview'})).toBeVisible();
@@ -27,13 +36,25 @@ test('real administrator signs in, uses dashboard and signs out',async({page})=>
  await page.setViewportSize({width:1280,height:720});
  await page.getByRole('navigation').getByRole('button',{name:'Domains',exact:true}).click();
  await expect(page.getByRole('heading',{name:'Domains',exact:true})).toBeVisible();
- await expect(page.getByText('Local HTTP preview only.',{exact:false})).toBeVisible();
+ await expect(page.getByText('Local HTTP and HTTPS preview only.',{exact:false})).toBeVisible();
  await page.getByRole('navigation').getByRole('button',{name:'Users',exact:true}).click();
  await expect(page.getByRole('heading',{name:'Create user'})).toBeVisible();
+ await page.getByRole('button',{name:'Create account',exact:true}).click();
+ const createLogin=page.getByLabel('Username',{exact:true});
+ const initialPassword=page.getByLabel('Initial password',{exact:true});
+ await expect(createLogin.locator('..').getByRole('alert')).toBeVisible();
+ await expect(initialPassword.locator('..').getByRole('alert')).toHaveText('Use at least 15 characters.');
+ await expect(page.getByRole('group',{name:'Role',exact:true}).getByRole('button',{name:'User',exact:true})).toHaveAttribute('aria-pressed','true');
+ await expect(page.locator('select,input[type="checkbox"],progress')).toHaveCount(0);
  await expect(page.getByRole('cell',{name:login.toLowerCase()+' (you)',exact:true})).toBeVisible();
  await page.getByRole('navigation').getByRole('button',{name:'Audit log',exact:true}).click();
  await expect(page.getByRole('heading',{name:'Audit log',exact:true})).toBeVisible();
  await page.getByRole('navigation').getByRole('button',{name:'Account settings',exact:true}).click();
+ await expect(page.getByRole('heading',{name:'Change password',exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'Sign out everywhere',exact:true}).click();
+ await expect(page.getByRole('dialog',{name:'Sign out everywhere'})).toBeVisible();
+ await page.getByRole('dialog').getByRole('button',{name:'Cancel',exact:true}).click();
+ await expect(page.getByRole('dialog')).toHaveCount(0);
  await expect(page.getByRole('heading',{name:'Change password',exact:true})).toBeVisible();
  await page.getByRole('navigation').getByRole('button',{name:'Dashboard',exact:true}).click();
 

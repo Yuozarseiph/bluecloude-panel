@@ -9,16 +9,27 @@ for name in test .test a..test a.com A.test -a.test a-.test 'a;foo.test' '../a.t
  if preview_domain_valid "$name"; then echo "Accepted invalid name: $name" >&2; exit 1; fi
 done
 work=$(mktemp -d); pid=''; cleanup(){ if [[ -n $pid ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" 2>/dev/null || true; fi; rm -rf -- "$work"; }; trap cleanup EXIT
-mkdir "$work/config" "$work/docs" "$work/runtime"
+mkdir "$work/config" "$work/docs" "$work/runtime" "$work/tls" "$work/certs"
 port=$(python3 - <<'PY'
 import socket
 with socket.socket() as s:
     s.bind(('127.0.0.1',0)); print(s.getsockname()[1])
 PY
 )
-preview_main_config "$work/config" "$work/runtime" "$port" > "$work/nginx.conf"
+tlsport=$(python3 - <<'PYPORT'
+import socket
+with socket.socket() as s:
+    s.bind(('127.0.0.1',0)); print(s.getsockname()[1])
+PYPORT
+)
+[[ $port != "$tlsport" ]]
+preview_main_config "$work/config" "$work/runtime" "$port" "$work/tls" > "$work/nginx.conf"
+preview_tls_default_config "$tlsport" > "$work/tls/00-default.conf"
 for d in demo.test other.test; do
  mkdir "$work/docs/$d"; preview_site_html "$d" > "$work/docs/$d/index.html"; preview_site_config "$d" "$work/docs" "$port" > "$work/config/$d.conf"
+ mkdir "$work/certs/$d"
+ openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 1 -subj '/CN=BlueCloude test' -addext "subjectAltName=DNS:$d" -keyout "$work/certs/$d/key.pem" -out "$work/certs/$d/cert.pem" >/dev/null 2>&1
+ preview_tls_site_config "$d" "$work/docs" "$tlsport" "$work/certs" > "$work/tls/$d.conf"
 done
 nginx -t -c "$work/nginx.conf" -p "$work/"
 nginx -c "$work/nginx.conf" -p "$work/" -g 'daemon off;' > "$work/log" 2>&1 & pid=$!
@@ -30,4 +41,9 @@ status(){ curl --noproxy '*' -sS --max-time 3 -o /dev/null -w '%{http_code}' -H 
 [[ $(status demo.test POST /) == 403 ]]
 [[ $(status demo.test GET /.env) == 404 ]]
 [[ $(status demo.test GET /secret.php) == 404 ]]
-echo 'PASS: actual Nginx serves two isolated static preview roots; rejects unknown host, POST and unsupported paths.'
+for d in demo.test other.test; do
+ curl --noproxy '*' -fsS --max-time 3 --cacert "$work/certs/$d/cert.pem" --resolve "$d:$tlsport:127.0.0.1" "https://$d:$tlsport/" > "$work/out"
+ cmp "$work/out" "$work/docs/$d/index.html"
+done
+if curl --noproxy '*' -fsS --max-time 3 --cacert "$work/certs/demo.test/cert.pem" --resolve "unknown.test:$tlsport:127.0.0.1" "https://unknown.test:$tlsport/" >/dev/null 2>&1; then exit 1; fi
+echo 'PASS: actual Nginx serves two separate static preview roots over HTTP and verified HTTPS; rejects unknown host, POST and unsupported paths.' 

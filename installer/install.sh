@@ -5,7 +5,7 @@ ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 BASE=/opt/hosting-panel
 ETC=/etc/hosting-panel
 PORT=${PANEL_PORT:-8443}
-readonly PANEL_RELEASE_VERSION=0.4.1
+readonly PANEL_RELEASE_VERSION=0.4.2
 readonly PANEL_NODE_VERSION=v22.24.0
 UNITS=(hosting-panel-agent.socket hosting-panel-agent.service hosting-panel-api.service)
 fail(){ printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -16,12 +16,14 @@ fail(){ printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 [[ -d /run/systemd/system ]] || fail 'A booted systemd VM is required.'
 [[ $PORT =~ ^[0-9]{4,5}$ ]] && (( 10#$PORT >= 1024 && 10#$PORT <= 65535 )) || fail 'Invalid PANEL_PORT.'
 PORT=$((10#$PORT))
+[[ $PORT != 8080 && $PORT != 8444 ]] || fail "Ports 8080 and 8444 are reserved for the local web hosting preview."
 exec 9>/run/lock/hosting-panel-install.lock
 flock -n 9 || fail 'Another installer is running.'
 if [[ -f $ETC/phase0-installed && -L $BASE/current ]]; then
     [[ $(cat "$ETC/phase0-installed") == "$PANEL_RELEASE_VERSION" && $(readlink -f "$BASE/current") == "$BASE/releases/$PANEL_RELEASE_VERSION" ]] || fail 'Existing release needs migration or upgrade; run bash installer/update.sh as your regular user.'
     [[ -z ${PANEL_PORT:-} || $PORT == "$(cat "$ETC/port")" ]] || fail 'Port change not supported.'
     runuser -u hosting-panel-api -- "$BASE/current/bin/panel-cli" status
+    bash "$ROOT/installer/provision-nginx.sh"
     exit 0
 fi
 [[ ! -e $BASE && ! -L $BASE && ! -e $ETC && ! -L $ETC && ! -e /var/lib/hosting-panel && ! -L /var/lib/hosting-panel ]] || fail 'Existing or partial installation detected.'
@@ -132,4 +134,14 @@ done
 [[ $(curl --noproxy '*' -sS --max-time 8 -o /dev/null -w '%{http_code}' --cacert "$ETC/tls/cert.pem" "https://127.0.0.1:$PORT/api/v1/agent/ping") == 401 ]] || fail 'Agent endpoint must require authentication.'
 [[ $(stat -c '%U:%G:%a' /var/lib/hosting-panel/panel.sqlite3) == hosting-panel-api:hosting-panel-api:600 ]] || fail 'Invalid SQLite state permissions.'
 printf '%s\n' "$PANEL_RELEASE_VERSION" > "$ETC/phase0-installed"
-printf '\nBlueCloude v0.4.1 installed: https://127.0.0.1:%s\nAdministrator configured. Keep access local.\n' "$PORT"
+# Commit the healthy panel before provisioning the independent web server.
+# A hosting setup failure must not remove working API, identity or TLS state.
+rm -rf -- "$stage"
+stage=''
+trap - EXIT INT TERM
+printf '\nBlueCloude v0.4.2 installed: https://127.0.0.1:%s\nAdministrator configured. Keep access local.\n' "$PORT"
+
+if ! bash "$ROOT/installer/provision-nginx.sh"; then
+    echo "Panel installed; Nginx provisioning failed. Retry with installer/update.sh as the regular SSH user." >&2
+    exit 1
+fi
