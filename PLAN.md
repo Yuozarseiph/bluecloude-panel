@@ -358,3 +358,17 @@ Next action:
 - Remaining implementation: persist confirmed layout and identity, provision physical homes, reconcile Nginx/FPM/File Manager paths, and migrate live files with rollback before exposing root changes in the UI.
 
 - Ubuntu 24.04.5 VM at `6adf21978ac3f2a1357d8da33063faf1e3deca49`: production build and direct v0.5.12 to v0.5.13 update exited 0. Full `bash tests/test-auth-live.sh` exited 0. The installed planner accepted the assigned primary-domain layout (200), denied tenant and missing-CSRF requests (403), and rejected an unsafe root (400). Chromium passed 1/1 in 10.0 seconds; Nginx, PHP-FPM, ownership transfer, concurrent edits and session restart passed in the same run.
+
+### Account home and domain migration
+
+Baseline: v0.5.13, deployed build `6adf219`, acceptance recorded in `67fe07c`. Read ADR 0021 before changing the serving paths.
+
+| Step | State | Acceptance evidence required |
+| --- | --- | --- |
+| 1. Inventory and isolation review | In progress | Identify every path consumer, the existing owner and snapshot model, the shared hosting lock, and the VM build revision. |
+| 2. Confirm and persist account layouts | Pending | Add a forward-only SQLite migration. Verify preservation of v3 data, administrator authorization, explicit primary domain, conflict handling and restart persistence. |
+| 3. Provision Linux identities and homes | Pending | Verify stable identity, UID and home collisions, idempotency, restrictive permissions and separation of two synthetic accounts. |
+| 4. Stage and switch existing site roots | Pending | Journal changes under the shared lock. Preserve source files, snapshots, TLS and owner identity. Switch HTTP, HTTPS, PHP and File Manager together. Verify rollback and crash recovery on synthetic sites first. |
+| 5. Expose active roots and complete VM acceptance | Pending | Verify two-account isolation, transfers, cross-account snapshot denial, restart, backup and rollback, full authentication and Chromium. Record exact commands and revisions, then synchronize Git. |
+
+Initial inventory: the static worker and API currently derive paths from the legacy preview directory. Nginx, the static worker, and PHP-FPM currently have systemd home-directory isolation. A path change therefore requires an explicit service visibility design and a consistent journaled switch across all consumers. The per-site PHP diagnostic uses a dedicated identity and separate runtime files. Keep this boundary during any document-root change. Review unassigned/operator-managed sites separately from SQLite-owned domains and never infer their owner.
