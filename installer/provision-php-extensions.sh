@@ -33,7 +33,8 @@ else
     echo '[php-ext] Required PHP 8.3 extensions already installed.'
 fi
 
+mods=$(php8.3 -m 2>/dev/null)
 for mod in mysqli pdo_mysql mbstring xml gd zip curl intl; do
-    php8.3 -m 2>/dev/null | grep -iqx "$mod" || fail "Missing PHP 8.3 extension: $mod"
+    grep -iqx "$mod" <<<"$mods" || fail "Missing PHP 8.3 extension: $mod"
 done
 echo '[php-ext] Verified PHP 8.3 extensions (mysqli, pdo_mysql, mbstring, xml, gd, zip, curl, intl).'
