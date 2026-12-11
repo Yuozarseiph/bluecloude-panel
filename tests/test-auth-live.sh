@@ -5,7 +5,7 @@ set -Eeuo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd "$ROOT"
 [[ $# == 0 ]] || { echo 'Usage: bash tests/test-auth-live.sh' >&2; exit 1; }
-[[ $(cat /etc/hosting-panel/phase0-installed) == 0.5.0 ]]
+[[ $(cat /etc/hosting-panel/phase0-installed) == 0.5.1 ]]
 if [[ -f /opt/hosting-panel/current/build-manifest/git-commit ]]; then
     deployed=$(cat /opt/hosting-panel/current/build-manifest/git-commit)
     [[ $deployed =~ ^[0-9a-f]{40}$ ]] || { echo 'Invalid deployed Git revision.' >&2; exit 1; }
@@ -155,6 +155,10 @@ try:
         if custom_uid is not None:
             expect(call('POST','admin/users/update',{'id':custom_uid,'role':'user','enabled':False},cookie=cookie,csrf=csrf),200,'custom fixture cleanup (disabled)')
         expect(call('POST','admin/roles/delete',{'name':role_name},cookie=cookie,csrf=csrf),200,'delete unassigned role')
+    panel_domain=sites['panel_domain']
+    assert panel_domain.endswith('.test') and panel_domain not in [site['domain'] for site in sites['sites']]
+    for reserved in (panel_domain, 'child.'+panel_domain):
+        expect(call('POST','admin/preview-sites/create',{'domain':reserved},cookie=cookie,csrf=csrf),409,'reject reserved panel namespace')
     expect(call('POST','admin/preview-sites/create',{'domain':'invalid.com'},cookie=cookie,csrf=csrf),400,'reject public domain')
     expect(call('POST','admin/preview-sites/create',{'domain':'denied.test'},cookie=cookie),403,'site create requires CSRF')
     expect(call('POST','auth/logout',{},cookie=cookie),403,'logout without CSRF denied')
@@ -181,7 +185,7 @@ PY
 cd panel-ui
 printf '\n[live] Real Chromium login, dashboard, refresh, theme and logout\n'
 env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u http_proxy -u https_proxy -u all_proxy \
-    PANEL_E2E_URL="https://127.0.0.1:$port" PANEL_E2E_CERT="$cert" PANEL_E2E_CREDENTIAL_FILE="$credential_dir/credentials.json" npm run test:e2e
+    PANEL_E2E_DOMAIN="$(cat /etc/hosting-panel/panel-domain)" PANEL_E2E_URL="https://$(cat /etc/hosting-panel/panel-domain):$port" PANEL_E2E_CERT="$cert" PANEL_E2E_CREDENTIAL_FILE="$credential_dir/credentials.json" npm run test:e2e
 rm -f -- "$credential_dir/credentials.json"
 cd ..
 sudo bash tests/test-preview-live.sh

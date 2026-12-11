@@ -41,6 +41,13 @@ test('real administrator signs in, uses dashboard and signs out',async({page})=>
  await expect(page.getByText('Local HTTP and HTTPS preview only.',{exact:false})).toBeVisible();
  await page.getByRole('button',{name:'Create website',exact:true}).click();
  await expect(page.getByLabel('Domain',{exact:true}).locator('..').getByRole('alert')).toBeVisible();
+ const managementDomain=process.env.PANEL_E2E_DOMAIN;
+ if(managementDomain){
+  await expect(page.getByText('Management panel domain:',{exact:false})).toBeVisible();
+  await page.getByLabel('Domain',{exact:true}).fill(managementDomain);
+  await page.getByRole('button',{name:'Create website',exact:true}).click();
+  await expect(page.getByText('This domain is reserved for the management panel.',{exact:true})).toBeVisible();
+ }
  const qaDomain='qa-'+randomBytes(4).toString('hex')+'.test';
  await page.getByLabel('Domain',{exact:true}).fill(qaDomain);
  await page.getByRole('button',{name:'Create website',exact:true}).click();

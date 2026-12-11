@@ -9,7 +9,7 @@ ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 [[ $ID == ubuntu && $VERSION_ID == 24.04 && -d /run/systemd/system ]] || fail 'Ubuntu 24.04 with systemd required.'
 base=/etc/hosting-panel
 [[ -d $base && ! -L $base && $(stat -c '%u:%a' "$base") == 0:755 ]] || fail 'Unsafe or missing panel configuration directory.'
-[[ $(cat "$base/phase0-installed") == 0.5.0 && $(readlink -f /opt/hosting-panel/current) == /opt/hosting-panel/releases/0.5.0 ]] || fail 'Active v0.5.0 required.'
+[[ $(cat "$base/phase0-installed") == 0.5.1 && $(readlink -f /opt/hosting-panel/current) == /opt/hosting-panel/releases/0.5.1 ]] || fail 'Active v0.5.1 required.'
 [[ $(cat "$base/port") != 8080 && $(cat "$base/port") != 8444 ]] || fail 'Preview port 8080 or 8444 conflicts with the panel port.'
 systemctl is-active --quiet hosting-panel-api.service || fail 'Panel API is not active.'
 exec 8>/run/lock/bluecloude-nginx-provision.lock
@@ -83,14 +83,18 @@ configs=$base/preview-sites
 docs=/var/lib/bluecloude-preview-sites
 if [[ -z $(find "$configs" -mindepth 1 -maxdepth 1 -print -quit) && -z $(find "$docs" -mindepth 1 -maxdepth 1 -print -quit) ]]; then
     source "$ROOT/panel-agent/drivers/nginx/preview-config.sh"
+    panel_domain=$(cat "$base/panel-domain")
+    preview_domain_valid "$panel_domain" || fail 'Invalid management hostname.'
     domain=demo.test
+    if [[ $domain == "$panel_domain" || $domain == *."$panel_domain" ]]; then domain=website.test; fi
+    default_domain=$domain
     if [[ -t 0 ]]; then
         while true; do
-            printf 'Local hosting domain (.test only) [demo.test]: '
+            printf 'Local hosting domain (.test only) [%s]: ' "$default_domain"
             IFS= read -r domain || fail 'Domain setup cancelled.'
-            domain=${domain:-demo.test}
-            if preview_domain_valid "$domain"; then break; fi
-            printf 'Invalid domain. Use lowercase DNS labels ending in .test.\n' >&2
+            domain=${domain:-$default_domain}
+            if preview_domain_valid "$domain" && [[ $domain != "$panel_domain" && $domain != *."$panel_domain" ]]; then break; fi
+            printf 'Invalid or reserved domain. Use an unused lowercase name ending in .test.\n' >&2
         done
     fi
     printf '[hosting] Creating initial local demonstration site %s\n' "$domain"

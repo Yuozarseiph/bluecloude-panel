@@ -33,10 +33,13 @@ type Management interface {
 }
 
 func NewAuthenticated(p Pinger, assets fs.FS, logger *log.Logger, identity Identity, extensions ...Management) http.Handler {
+	return NewAuthenticatedForHost(p, assets, logger, identity, PanelHost{}, extensions...)
+}
+func NewAuthenticatedForHost(p Pinger, assets fs.FS, logger *log.Logger, identity Identity, host PanelHost, extensions ...Management) http.Handler {
 	if identity == nil {
 		panic("authentication service required")
 	}
-	base := New(p, assets, logger)
+	base := NewForHost(p, assets, logger, host)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasPrefix(r.URL.Path, "/api/") && r.URL.Path != "/api" {
 			base.ServeHTTP(w, r)
@@ -48,7 +51,7 @@ func NewAuthenticated(p Pinger, assets fs.FS, logger *log.Logger, identity Ident
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'; base-uri 'none'")
-		if r.TLS == nil || !localHost(r.Host) || r.Header.Get("Sec-Fetch-Site") == "cross-site" || r.Header.Get("Sec-Fetch-Site") == "same-site" || r.Header.Get("Sec-Fetch-Dest") == "iframe" {
+		if r.TLS == nil || !host.Allows(r.Host) || r.Header.Get("Sec-Fetch-Site") == "cross-site" || r.Header.Get("Sec-Fetch-Site") == "same-site" || r.Header.Get("Sec-Fetch-Dest") == "iframe" {
 			authStatus(w, 403, "forbidden")
 			return
 		}

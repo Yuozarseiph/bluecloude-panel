@@ -7,9 +7,12 @@ const certificate = process.env.PANEL_E2E_CERT;
 const args: string[] = [];
 if (certificate) {
   const url = new URL(baseURL);
-  if (url.protocol !== 'https:' || !['127.0.0.1', 'localhost'].includes(url.hostname) || url.username || url.password) {
+  const namedDomain = process.env.PANEL_E2E_DOMAIN;
+  const named = !!namedDomain && url.hostname === namedDomain && /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+test$/.test(namedDomain) && namedDomain.length <= 253;
+  if (url.protocol !== 'https:' || (!named && !['127.0.0.1', 'localhost'].includes(url.hostname)) || url.username || url.password) {
     throw new Error('Development certificate pinning is restricted to local HTTPS.');
   }
+  if (named) args.push(`--host-resolver-rules=MAP ${url.hostname} 127.0.0.1`);
   // Allow only the installed development certificate's public key in Chromium.
   // The VM smoke tests independently verify its certificate and hostname with curl.
   const publicKey = new X509Certificate(readFileSync(certificate)).publicKey;

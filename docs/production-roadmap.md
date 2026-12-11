@@ -1,0 +1,37 @@
+# BlueCloude production roadmap and capability inventory
+
+Status: planned scope, not a feature-completion claim. This document complements PLAN.md and retains the existing Go API/agent, React UI and independent web-server architecture. Use upstream cPanel and WHM documentation as feature references, not as implementation or branding to copy:
+
+- https://docs.cpanel.net/cpanel/
+- https://docs.cpanel.net/whm/
+
+## First production milestone (provisional v1.0, single Ubuntu server)
+
+The first production target is a real multi-tenant web-hosting service with Nginx, not a demonstration site. The initial gate does not require every later cPanel/WHM convenience feature. Release only after each enabled service is tested end to end on a clean server and an upgrade from the previous accepted release. Version numbers before acceptance are provisional.
+
+| Work package | Deliverables and acceptance |
+| --- | --- |
+| A — Tenant hosting core | Separate reserved management hostname; account/reseller-ready ownership model; hosting packages/feature limits; domain, subdomain, alias, redirect, suspension and safe deletion; root-owned driver state and reconciled operations. A tenant cannot read, change or remove another tenant's site. |
+| B — Runtime | Automated Nginx and supported PHP-FPM install, dedicated Linux identity, isolated process/pool, document root, secure file permissions, PHP extensions/settings, web/error logs. Two independent dynamic sites, malicious path and cross-tenant negative tests, restart/reload recovery. |
+| C — Public DNS and certificates | Explicit production listener configuration on 80/443, DNS/IP verification, domain ownership checks, ACME issuance/renewal, HTTPS redirects, failure/retry/revocation. Keep management service independently recoverable and limit admin exposure. Test staging ACME before live issuance. |
+| D — Content and database services | Sandboxed file manager (upload/download, edit, move, safe archives, permissions); SFTP with restricted account access; MariaDB database/user/credential lifecycle and quotas; isolated database access and backups. Test path traversal, symlinks, archive bombs, SQL and cross-tenant boundaries. |
+| E — Operations and resilience | Real resource monitoring, per-account usage, service health, bounded logs, scheduled jobs and backup/restore (off-server support), atomic and recoverable configuration changes. Independent restore drill, clean installation, upgrades, reboot and failed-operation reconciliation. |
+| F — Production security and release | TOTP/MFA and recovery, audited role/permission and session management, brute-force protection, firewall and TLS policies, security scanning, dependency locks/audits, CI, signed artifacts, operator docs, incident/rollback plan, safe defaults. Confirm no outstanding release-blocking isolation or privilege defects. |
+
+## Full staged cPanel/WHM-class backlog
+
+| Area | Capability inventory |
+| --- | --- |
+| Administration / WHM-style | Accounts, resellers, roles and permissions, packages, feature lists, quotas, suspension/termination, transfers and migration, IP management, service profiles, updates, configuration, audit and API tokens |
+| Websites | Primary/addon domains, subdomains, aliases, redirects, virtual hosts, PHP versions and extensions, PHP INI, error pages, MIME types, logs, indexes, static/dynamic apps, Node.js/Python app support, Git deployments, WordPress management |
+| Files | File manager, SFTP/FTP where explicitly enabled, directory protection, quotas, backups, restore, Git version control |
+| Databases | MySQL/MariaDB, database wizard, least-privilege users, remote-access allowlists, import/export, admin UI; PostgreSQL as a later optional service |
+| DNS | Zone and template management, A/AAAA/CNAME/MX/TXT/CAA/SRV/PTR where authoritative, DNSSEC, dynamic DNS, DNS clustering later |
+| TLS/security | Certificate management and AutoSSL-equivalent renewal, MFA, API tokens, IP restrictions, SSH keys, WAF, malware scanning, rate limits, secure headers, isolation, audit |
+| Email | SMTP/IMAP, accounts, webmail, aliases, forwarding, autoresponders, filters, routing, spam/virus filtering, SPF/DKIM/DMARC, queues, deliverability and mail quotas |
+| Monitoring | Service status, system and tenant CPU/RAM/storage/bandwidth, access/error logs, resource limits, alerts, health and diagnostics |
+| Backups/jobs | Cron, account and server snapshots, scheduled encrypted backup, remote destinations, retention, restore, migration and disaster-recovery tests |
+| Web servers / platforms | Nginx first; independent Apache + PHP-FPM driver and installer selection after the initial production gate; optional reverse-proxy hybrid only after separate validation; additional OS support later |
+| UX / integrations | Shared custom controls, full-width workspace, sticky header, inline feedback, keyboard accessibility, theme, locales, extension/API integrations and optional installers; real backend contracts for every visible feature |
+
+No public listener or customer PHP execution is enabled by the development preview. Mail, authoritative DNS hosting, Apache selection and extra application integrations may follow the initial single-server web-hosting milestone. If advertised as enabled in any release, they must pass their own acceptance gates. Preserve the same UI design system and installer-owned configuration throughout.

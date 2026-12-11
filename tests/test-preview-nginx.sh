@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+[[ $EUID != 0 ]] || { echo "Run the independent preview test as an unprivileged user, without sudo." >&2; exit 1; }
 export LC_ALL=C
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 source "$ROOT/panel-agent/drivers/nginx/preview-config.sh"

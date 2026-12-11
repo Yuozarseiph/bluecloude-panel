@@ -1,0 +1,7 @@
+# ADR 0012: Separate management hostname from hosted domains
+
+Status: implemented in v0.5.1 source; installed acceptance pending.
+
+The Go panel remains loopback-only and independent of Nginx. The root-owned `/etc/hosting-panel/panel-domain` stores one validated lower-case `.test` management hostname. The API accepts only that exact hostname/port and local recovery authorities. Mutations continue to require exact Origin, JSON and session CSRF where applicable; no forwarded-header trust. System management names and descendants are reserved in API, site worker and root create script. Parent/sibling hosted names are allowed. A system hostname cannot overlap any existing hosted file or descendant during initial setup. The current administrator-only static preview does not implement tenant ownership.
+
+The installer issues a panel-specific self-signed leaf certificate with DNS SANs for the selected name and localhost, and an IP SAN for 127.0.0.1. It backs up the old TLS pair privately and verifies the named and recovery URLs after restarting only the panel API. Caught failure attempts recovery. Hosted-site certificates and configs remain independent. Browser trust is not installed automatically; Windows hosts mapping requires explicit UAC approval. Local certificate renewal, hostname changes, ACME and crash-atomic multi-file activation are still open. Production should use a separately controlled management DNS namespace and a trusted certificate. No public exposure is enabled by this ADR.

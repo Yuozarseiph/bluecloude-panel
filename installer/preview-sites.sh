@@ -45,6 +45,10 @@ case ${1:-} in
  create)
     [[ $# == 2 ]] || fail 'Usage: preview-sites.sh create demo.test'
     domain=$2; preview_domain_valid "$domain" || fail 'Use a lowercase .test domain with valid DNS labels.'
+    root_file "$base/panel-domain" || fail 'Panel domain is not configured.'
+    panel_domain=$(cat "$base/panel-domain")
+    preview_domain_valid "$panel_domain" || fail 'Invalid panel domain configuration.'
+    [[ $domain != "$panel_domain" && $domain != *."$panel_domain" ]] || fail 'Domain reserved for the management panel.'
     root_dir "$configs" && root_dir "$docs" && root_file "$main" && root_file "$unit" || fail 'Run setup first.'
     systemctl is-active --quiet "$service" || fail 'Preview service is not active.'
     conf=$configs/$domain.conf; site=$docs/$domain
@@ -68,7 +72,7 @@ case ${1:-} in
     printf 'Created %s; verified HTTP response. Document root: %s\n' "$domain" "$site"
     # The HTTP transaction has committed. TLS reconciliation uses the same lock.
     flock -u 9
-    if [[ $(cat "$base/phase0-installed") == 0.5.0 ]]; then
+    if [[ $(cat "$base/phase0-installed") == 0.5.1 ]]; then
         bash "$ROOT/installer/provision-preview-tls.sh" || fail 'HTTP site retained; retry update to provision its TLS certificate.'
     fi
     ;;

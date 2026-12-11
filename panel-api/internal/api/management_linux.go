@@ -19,10 +19,14 @@ type Manager struct {
 	metricsSlots  chan struct{}
 	siteSlots     chan struct{}
 	stateDir      string
+	panelDomain   string
 }
 
 func NewManager(s *storage.Store, stateDir string) *Manager {
-	return &Manager{store: s, passwordLimit: auth.NewLoginLimiter(), metricsSlots: make(chan struct{}, 2), siteSlots: make(chan struct{}, 1), stateDir: stateDir}
+	return NewManagerForDomain(s, stateDir, "")
+}
+func NewManagerForDomain(s *storage.Store, stateDir, domain string) *Manager {
+	return &Manager{panelDomain: domain, store: s, passwordLimit: auth.NewLoginLimiter(), metricsSlots: make(chan struct{}, 2), siteSlots: make(chan struct{}, 1), stateDir: stateDir}
 }
 func managementError(w http.ResponseWriter, e error) {
 	switch {

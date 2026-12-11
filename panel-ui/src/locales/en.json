@@ -208,5 +208,8 @@
   "roles_invalid": "Use 3–32 lowercase letters, digits or hyphens; start and end with a letter or digit.",
   "roles_monitoring_label": "Monitoring",
   "roles_permissions": "Permissions",
-  "roles_unknown": "The selected role no longer exists. Refresh the accounts and select another role."
+  "roles_unknown": "The selected role no longer exists. Refresh the accounts and select another role.",
+  "sites_reserved_domain": "This domain is reserved for the management panel.",
+  "sites_panel_domain": "Management panel domain",
+  "sites_reserved_label": "reserved; not a hosted website"
 }

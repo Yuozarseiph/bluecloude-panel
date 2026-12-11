@@ -2,7 +2,7 @@
 
 A lightweight, self-hosted web hosting control panel built with Go and React.
 
-**Current development target:** v0.5.0 — reusable roles and administrator-driven local static site creation. The owner confirmed v0.4.2 authentication, management, Nginx, local TLS and Chromium acceptance. The new release is not yet deployed or accepted; it is not production-ready.
+**Current development target:** v0.5.1 — independent management hostname, reserved domain namespace and reliable local site provisioning. v0.4.2 passed live acceptance; v0.5.0 deployed and its custom-role API tests passed, but browser site creation failed in the restricted worker. The v0.5.1 build and installed-worker/browser acceptance remain pending. This is a development preview, not production-ready.
 
 The unprivileged Go HTTPS API embeds a React interface and communicates with a separate privileged Go agent using a Unix socket. SQLite stores identity state outside the release directory. No PHP, Laravel, Composer, Nginx or Apache is required for the panel itself.
 
@@ -27,7 +27,7 @@ sudo bash installer/install.sh
 
 The installer builds unprivileged, uses Node v22.24.0 and Go 1.27.5, checks the frontend lock and verified Go checksum manifest, creates a private SQLite directory and asks for the first administrator username (default `admin`), password and confirmation. Choose a password at least 15 characters long and no more than 256 UTF-8 bytes. Input is hidden, never passed as a command argument or saved to Git. The default HTTPS port is 8443; `sudo PANEL_PORT=9443 bash installer/install.sh` selects another port for initial installation. Installation failure attempts to remove newly created panel files and accounts; APT packages can remain.
 
-## Upgrade from v0.4.2 or reconcile v0.5.0
+## Upgrade from v0.5.0 or reconcile v0.5.1
 
 From the regular SSH user, on the development VM only:
 
@@ -36,7 +36,7 @@ git pull --ff-only origin main
 bash installer/update.sh
 ```
 
-The updater builds the committed revision in a temporary directory, retains the existing ping agent and its schemas, preserves TLS and the previous authenticated release, and migrates SQLite from schema v1 to v2. It stops the API before taking a root-only database snapshot and verifies that snapshot before activation. A caught failed activation attempts to restore the prior database and API; any failed migrated database is archived privately for review. Existing administrators and accounts are preserved; no password prompt is needed. Take a VM checkpoint before updating. Once v0.5.0 is active, automatic downgrade is blocked because restoring an old database would lose later role/account/audit changes. Hosting provisioning follows API deployment; a hosting failure retains the healthy panel and can be reconciled with update. Active v0.5.0 reconciliation does not rebuild the UI/API; use a new version for binary changes. The hosting-provision commit is tracked separately from the deployed build commit.
+The updater builds the committed revision in a temporary directory, stops the hosting request socket, retains the existing ping agent and its schemas, and snapshots SQLite while the API is stopped. Both releases use schema v2; a caught failed binary activation restores the prior release without replacing the live database. The first management-host setup prompts for a separate lowercase `.test` name (default `panel.bluecloude.test`), verifies it does not collide with existing site files or descendants, and issues a new panel-only self-signed certificate with localhost and 127.0.0.1 SANs. The previous panel TLS pair is retained in a root-only directory. Hosted website certificates, administrator accounts and site contents are preserved. Re-run update to reconcile an incomplete hosting/management-domain setup. Active v0.5.1 reconciliation does not rebuild binaries. Take a checkpoint before updating. Successful-release automatic downgrade remains disabled. The hosting-provision commit is tracked separately from the deployed build commit.
 
 ## Access
 
@@ -44,7 +44,7 @@ The updater builds the committed revision in a temporary directory, retains the 
 ssh -L 8443:127.0.0.1:8443 USER@SERVER_IP
 ```
 
-Open `https://localhost:8443/` with the SSH session running. Verify the development TLS certificate fingerprint before trusting it:
+With the SSH session running, use `https://panel.bluecloude.test:8443/` (or the configured name) after running `Panel-Domain-Access.bat` once on Windows. The helper adds only the validated loopback hosts mapping with UAC approval, preserves existing conflicting mappings, and reuses the already open panel tunnel. It never trusts a certificate automatically. The emergency URL `https://localhost:8443/` remains available. The certificate is replaced during first management-domain provisioning; verify its new fingerprint before trusting it:
 
 ```bash
 openssl x509 -in /etc/hosting-panel/tls/cert.pem -noout -fingerprint -sha256
@@ -60,7 +60,7 @@ Build and test are separate. On the existing development VM after deployment:
 bash tests/test-auth-live.sh
 ```
 
-The interactive test checks installed TLS, real credentials, invalid credentials, forbidden origins, administrator-only agent access, CSRF, persistence across API systemd restart, logout/revocation, and real user creation, RBAC denial, password change, account disable/revocation, host metrics, audit listing and real Chromium UI login, dashboard, sticky header, management navigation, theme and logout. A uniquely named synthetic user is disabled at the end and retained for audit. It asks for the administrator credentials again; a private temporary tmpfs file is used solely for the Playwright worker and removed when the runner exits. Browser screenshots, video and traces are disabled. The test briefly restarts only the panel API. Run `sudo bash tests/test-vm.sh` for the noncredential smoke checks alone.
+The interactive test checks installed TLS, real credentials, invalid credentials, forbidden origins, administrator-only agent access, CSRF, persistence across API systemd restart, logout/revocation, and real user creation, RBAC denial, password change, account disable/revocation, host metrics, audit listing and real Chromium login on the configured management hostname, dashboard, sticky header, reserved-domain rejection, actual static site creation, management navigation, theme and logout. A uniquely named synthetic user is disabled at the end and retained for audit. It asks for the administrator credentials again; a private temporary tmpfs file is used solely for the Playwright worker and removed when the runner exits. Browser screenshots, video and traces are disabled. The test briefly restarts only the panel API. Run `sudo bash tests/test-vm.sh` for the noncredential smoke checks alone.
 
 To validate source separately (requires gcc for race tests):
 
@@ -74,13 +74,13 @@ The root Go module remains the dependency-free baseline; the full authenticated 
 
 ## Rollback
 
-For an existing upgraded development VM with the retained v0.4.1 release:
+For an existing upgraded development VM:
 
 ```bash
 sudo bash installer/rollback.sh
 ```
 
-**This intentionally refuses a schema-changing downgrade.** The upgrade keeps a pre-migration snapshot in `/opt/hosting-panel/releases/0.5.0/build-manifest/migration-backup/` (root-only). Failed activation attempts automatic restoration; after successful activation, preserve the current database and use a reviewed recovery procedure or checkpoint. No destructive downgrade or silent database restore is offered.
+**This intentionally refuses an unreviewed downgrade.** v0.5.0 and v0.5.1 retain private cold snapshots in their release build manifests. A failed v0.5.1 binary activation attempts to restore the previous release without replacing schema-v2 state. A failed management-domain setup attempts to restore the previous TLS pair and removes the new domain setting. After successful activation, preserve current state and use a reviewed recovery procedure; never silently restore an older database. A VM checkpoint alone is not a production backup.
 
 ## Repository and installed paths
 
@@ -133,3 +133,7 @@ All panel controls must follow the common theme; field validation appears beneat
 The Users page keeps built-in Administrator and User choices and a keyboard-accessible shared role dropdown. The Roles and permissions section creates, edits and deletes custom role definitions and assigns them through the account form. Grants are explicitly allowlisted: read monitoring, read all local preview domains, read global audit log. Only the built-in Administrator can manage accounts/roles or request privileged operations. A role update revokes all assigned sessions; deleting an assigned role is rejected. Reassign or disable and reassign users before deleting a role. No arbitrary permission strings, wildcard grants or privilege inheritance are supported. Schema migration 0002 adds role definitions/assignments without replacing identity rows. More permissions will be added alongside the corresponding real features.
 
 Run `bash tests/test-auth-live.sh` separately after update. The live test exercises role grants/revocation, denied root operations, custom dropdown keyboard behavior and real browser site creation; it retains one generated static test domain and disabled synthetic accounts for audit. The final Nginx check verifies all configured preview sites over HTTP and HTTPS. A mismatched source checkout runs the UI/auth tests from the recorded deployed commit automatically. The new systemd worker and full tagged SQLite/Argon2id/React build still need validation on Ubuntu.
+
+## Production milestone
+
+See `docs/production-roadmap.md` for the first production acceptance scope and later cPanel/WHM-class feature inventory. This version remains loopback-only. Public DNS, trusted ACME, account/site ownership, per-tenant PHP-FPM pools, file/database services, backups and production security are not yet implemented.

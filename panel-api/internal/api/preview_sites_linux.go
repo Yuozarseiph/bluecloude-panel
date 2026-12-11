@@ -42,6 +42,18 @@ type PreviewSites struct {
 }
 
 func NewPreviewSites() *PreviewSites { return &PreviewSites{previewConfigDir, 0} }
+func NewPreviewSitesForDomain(domain string) Management {
+	return &panelDomainInventory{NewPreviewSites(), domain}
+}
+
+type panelDomainInventory struct {
+	sites  *PreviewSites
+	domain string
+}
+
+func (p *panelDomainInventory) ServeManagement(w http.ResponseWriter, r *http.Request, s storage.Session, token string) bool {
+	return p.sites.serve(w, r, s, token, p.domain)
+}
 
 func ownedPreviewPath(info os.FileInfo, owner uint32, directory bool) bool {
 	st, ok := info.Sys().(*syscall.Stat_t)
@@ -88,6 +100,9 @@ func listPreviewSites(dir string, owner uint32) ([]PreviewSite, error) {
 }
 
 func (p *PreviewSites) ServeManagement(w http.ResponseWriter, r *http.Request, s storage.Session, _ string) bool {
+	return p.serve(w, r, s, "", "")
+}
+func (p *PreviewSites) serve(w http.ResponseWriter, r *http.Request, s storage.Session, _ string, domain string) bool {
 	if r.URL.Path != "/api/v1/admin/preview-sites" {
 		return false
 	}
@@ -103,6 +118,6 @@ func (p *PreviewSites) ServeManagement(w http.ResponseWriter, r *http.Request, s
 		authStatus(w, 503, "preview_inventory_unavailable")
 		return true
 	}
-	send(w, 200, map[string]any{"sites": sites, "listener": previewListener})
+	send(w, 200, map[string]any{"sites": sites, "listener": previewListener, "panel_domain": domain})
 	return true
 }

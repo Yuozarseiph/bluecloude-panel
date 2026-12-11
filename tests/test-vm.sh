@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 [[ $EUID == 0 ]] || { echo 'Run with sudo on the test VM'; exit 1; }
-[[ $(cat /etc/hosting-panel/phase0-installed) == 0.5.0 ]] || { echo 'FAIL: installed release marker' >&2; exit 1; }
-[[ $(readlink -f /opt/hosting-panel/current) == /opt/hosting-panel/releases/0.5.0 ]] || { echo 'FAIL: installed release path' >&2; exit 1; }
-echo 'Release metadata: 0.5.0 (OK)'
+[[ $(cat /etc/hosting-panel/phase0-installed) == 0.5.1 ]] || { echo 'FAIL: installed release marker' >&2; exit 1; }
+[[ $(readlink -f /opt/hosting-panel/current) == /opt/hosting-panel/releases/0.5.1 ]] || { echo 'FAIL: installed release path' >&2; exit 1; }
+echo 'Release metadata: 0.5.1 (OK)'
 port=$(cat /etc/hosting-panel/port)
 [[ $port =~ ^[0-9]{4,5}$ ]] || exit 1
 url=https://127.0.0.1:$port
@@ -44,4 +44,11 @@ assert_nav document / 200
 assert_nav iframe / 403
 assert_nav document /api/v1/health 403
 assert_nav document /api/v1/agent/ping 403
-echo 'v0.5.0 VM smoke checks passed. Run tests/test-auth-live.sh for authenticated checks.'
+# Verify the named management host and retain the independent loopback recovery URL.
+panel_domain=$(cat /etc/hosting-panel/panel-domain)
+[[ $panel_domain =~ ^[a-z0-9.-]+\.test$ ]]
+[[ $(curl --noproxy '*' --cacert "$cert" --resolve "$panel_domain:$port:127.0.0.1" -fsS --max-time 8 "https://$panel_domain:$port/api/v1/health") == '{"status":"ok"}' ]]
+[[ $(curl --noproxy '*' --cacert "$cert" --resolve "$panel_domain:$port:127.0.0.1" -sS --max-time 8 -o /dev/null -w '%{http_code}' "https://$panel_domain:$port/api/v1/auth/session") == 401 ]]
+[[ $(curl --noproxy '*' --cacert "$cert" -H 'Host: unconfigured.invalid' -sS --max-time 8 -o /dev/null -w '%{http_code}' "$url/") == 403 ]]
+echo 'PASS: reserved named panel TLS and Host policy; loopback recovery retained.'
+echo 'v0.5.1 VM smoke checks passed. Run tests/test-auth-live.sh for authenticated checks.'

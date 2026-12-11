@@ -26,8 +26,12 @@ def main():
         return 'invalid'
     domain = line[:-1].decode('ascii')
     with open('/etc/hosting-panel/phase0-installed', encoding='ascii') as version:
-        if version.read(32).strip() != '0.5.0':
+        if version.read(32).strip() != '0.5.1':
             return 'failed'
+    with open('/etc/hosting-panel/panel-domain', encoding='ascii') as reserved:
+        panel = reserved.read(256).strip()
+        if not valid(panel.encode('ascii')) or domain == panel or domain.endswith('.' + panel):
+            return 'conflict'
     # Existing paths are never overwritten, even if a previous operation failed.
     if any(os.path.lexists(p) for p in (
         '/etc/hosting-panel/preview-sites/' + domain + '.conf',

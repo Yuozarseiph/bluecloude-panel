@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Hosting Panel API
-  version: 0.5.0
+  version: 0.5.1
 servers:
   - url: /api/v1
 paths:
@@ -626,6 +626,9 @@ paths:
                   listener:
                     type: string
                     example: '127.0.0.1:8080'
+                  panel_domain:
+                    type: string
+                    description: Reserved management hostname, not a hosted site. Empty during first-time setup only.
                   sites:
                     type: array
                     items:
@@ -744,7 +747,7 @@ paths:
         '400': {description: Invalid domain}
         '401': {description: Authentication required}
         '403': {description: Administrator or CSRF requirement}
-        '409': {description: Existing domain or document root}
+        '409': {description: Existing domain or document root, or reserved management namespace}
         '429': {description: Hosting operation already in progress}
         '503': {description: Unavailable or incomplete operation; refresh inventory before retrying}
 

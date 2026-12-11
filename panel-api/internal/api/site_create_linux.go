@@ -28,6 +28,10 @@ func (m *Manager) createSite(w http.ResponseWriter, r *http.Request, s storage.S
 		authStatus(w, 400, "invalid_domain")
 		return
 	}
+	if ReservedPanelDomain(x.Domain, m.panelDomain) {
+		authStatus(w, 409, "domain_reserved")
+		return
+	}
 	d, e := auth.SessionDigest(token)
 	if e != nil {
 		identityError(w, e)

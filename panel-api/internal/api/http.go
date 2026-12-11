@@ -49,6 +49,9 @@ func send(w http.ResponseWriter, code int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 func New(p Pinger, assets fs.FS, logger *log.Logger) http.Handler {
+	return NewForHost(p, assets, logger, PanelHost{})
+}
+func NewForHost(p Pinger, assets fs.FS, logger *log.Logger, host PanelHost) http.Handler {
 	l := &limiter{}
 	slots := make(chan struct{}, 16)
 	files := http.FileServer(http.FS(assets))
@@ -58,7 +61,7 @@ func New(p Pinger, assets fs.FS, logger *log.Logger) http.Handler {
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'")
-		if !localHost(r.Host) {
+		if !host.Allows(r.Host) {
 			http.Error(w, "Invalid host", http.StatusForbidden)
 			return
 		}

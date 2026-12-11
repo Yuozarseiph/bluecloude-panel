@@ -5,7 +5,7 @@ ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 BASE=/opt/hosting-panel
 ETC=/etc/hosting-panel
 PORT=${PANEL_PORT:-8443}
-readonly PANEL_RELEASE_VERSION=0.5.0
+readonly PANEL_RELEASE_VERSION=0.5.1
 readonly PANEL_NODE_VERSION=v22.24.0
 UNITS=(hosting-panel-agent.socket hosting-panel-agent.service hosting-panel-api.service)
 fail(){ printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -23,6 +23,7 @@ if [[ -f $ETC/phase0-installed && -L $BASE/current ]]; then
     [[ $(cat "$ETC/phase0-installed") == "$PANEL_RELEASE_VERSION" && $(readlink -f "$BASE/current") == "$BASE/releases/$PANEL_RELEASE_VERSION" ]] || fail 'Existing release needs migration or upgrade; run bash installer/update.sh as your regular user.'
     [[ -z ${PANEL_PORT:-} || $PORT == "$(cat "$ETC/port")" ]] || fail 'Port change not supported.'
     runuser -u hosting-panel-api -- "$BASE/current/bin/panel-cli" status
+    bash "$ROOT/installer/provision-panel-domain.sh"
     bash "$ROOT/installer/provision-nginx.sh"
     bash "$ROOT/installer/install-site-worker.sh" "$BASE/releases/$PANEL_RELEASE_VERSION"
     systemctl enable --now bluecloude-site-create.socket
@@ -146,8 +147,9 @@ printf '%s\n' "$PANEL_RELEASE_VERSION" > "$ETC/phase0-installed"
 rm -rf -- "$stage"
 stage=''
 trap - EXIT INT TERM
-printf '\nBlueCloude v0.5.0 installed: https://127.0.0.1:%s\nAdministrator configured. Keep access local.\n' "$PORT"
+printf '\nBlueCloude v0.5.1 installed: https://127.0.0.1:%s\nAdministrator configured. Keep access local.\n' "$PORT"
 
+bash "$ROOT/installer/provision-panel-domain.sh"
 if ! bash "$ROOT/installer/provision-nginx.sh"; then
     echo "Panel installed; Nginx provisioning failed. Retry with installer/update.sh as the regular SSH user." >&2
     exit 1
