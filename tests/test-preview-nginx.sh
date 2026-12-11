@@ -50,3 +50,14 @@ for d in demo.test other.test; do
 done
 if curl --noproxy '*' -fsS --max-time 3 --cacert "$work/certs/demo.test/cert.pem" --resolve "unknown.test:$tlsport:127.0.0.1" "https://unknown.test:$tlsport/" >/dev/null 2>&1; then exit 1; fi
 echo 'PASS: actual Nginx serves two separate static preview roots over HTTP and verified HTTPS; rejects unknown host, POST and unsupported paths.' 
+# Verify the installed helper's independent parser without root or live writes.
+python3 -B - "$ROOT/installer/site-create-request.py" <<'WORKER'
+import importlib.util,sys
+spec=importlib.util.spec_from_file_location('site_worker',sys.argv[1])
+worker=importlib.util.module_from_spec(spec);spec.loader.exec_module(worker)
+for name in (b'demo.test',b'app.demo.test',b'a-1.test'):
+    assert worker.valid(name),name
+for name in (b'../a.test',b'a;id.test',b'a.test\n',b'a.com',b'A.test',b'.test',b'a'*64+b'.test',b'a.test\x00'):
+    assert not worker.valid(name),name
+print('PASS: independent privileged site request parser rejects unsafe names.')
+WORKER

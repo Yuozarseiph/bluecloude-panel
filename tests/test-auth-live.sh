@@ -5,7 +5,18 @@ set -Eeuo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd "$ROOT"
 [[ $# == 0 ]] || { echo 'Usage: bash tests/test-auth-live.sh' >&2; exit 1; }
-[[ $(cat /etc/hosting-panel/phase0-installed) == 0.4.2 ]]
+[[ $(cat /etc/hosting-panel/phase0-installed) == 0.5.0 ]]
+if [[ -f /opt/hosting-panel/current/build-manifest/git-commit ]]; then
+    deployed=$(cat /opt/hosting-panel/current/build-manifest/git-commit)
+    [[ $deployed =~ ^[0-9a-f]{40}$ ]] || { echo 'Invalid deployed Git revision.' >&2; exit 1; }
+    if [[ $(git rev-parse HEAD) != "$deployed" ]]; then
+        checkout=$(mktemp -d)
+        git worktree add --detach "$checkout" "$deployed"
+        trap 'git worktree remove --force "$checkout"' EXIT
+        bash "$checkout/tests/test-auth-live.sh"
+        exit $?
+    fi
+fi
 sudo bash tests/test-vm.sh
 port=$(cat /etc/hosting-panel/port)
 [[ $port =~ ^[0-9]{4,5}$ ]]
@@ -112,6 +123,40 @@ try:
         # Keep a disabled synthetic account as an auditable test record.
         expect(call('POST','admin/users/update',{'id':uid,'role':'user','enabled':False},cookie=cookie,csrf=csrf),200,'fixture cleanup (disabled)')
         print('Disabled synthetic account retained for audit:',fixture,flush=True)
+    # Custom roles use the same live auth/session flow; clean up by reassigning
+    # and disabling the synthetic account before deleting its role.
+    role_name='qa-role-'+secrets.token_hex(4)
+    custom={'name':role_name,'metrics':True,'domains':True,'audit':False}
+    expect(call('POST','admin/roles/create',custom,cookie=cookie),403,'role create requires CSRF')
+    expect(call('POST','admin/roles/create',custom,cookie=cookie,csrf=csrf),200,'create custom role')
+    custom_uid=None
+    try:
+        custom_login='qa-'+secrets.token_hex(6)
+        custom_password=secrets.token_urlsafe(32)
+        custom_uid=expect(call('POST','admin/users/create',{'login':custom_login,'password':custom_password,'role':'custom:'+role_name},cookie=cookie,csrf=csrf),201,'assign custom role')[1]['id']
+        u=expect(call('POST','auth/login',{'login':custom_login,'password':custom_password}),200,'custom-role login')
+        uc=u[2].split(';',1)[0]
+        us=expect(call('GET','auth/session',cookie=uc),200,'custom-role session')[1]
+        assert us['role']=='custom:'+role_name and us['permissions']=={'metrics':True,'domains':True,'audit':False}
+        expect(call('GET','admin/metrics',cookie=uc),200,'custom role can read metrics')
+        expect(call('GET','admin/preview-sites',cookie=uc),200,'custom role can read domains')
+        for path in ('admin/users','admin/audit','admin/roles','agent/ping'):
+            expect(call('GET',path,cookie=uc),403,'custom role denied '+path)
+        expect(call('POST','admin/preview-sites/create',{'domain':'denied.test'},cookie=uc,csrf=us['csrf_token']),403,'custom role denied site creation')
+        expect(call('POST','admin/roles/delete',{'name':role_name},cookie=cookie,csrf=csrf),409,'assigned role cannot be deleted')
+        custom.update(metrics=False,domains=False,audit=True)
+        expect(call('POST','admin/roles/update',custom,cookie=cookie,csrf=csrf),200,'change permissions')
+        expect(call('GET','auth/session',cookie=uc),401,'role change revoked existing session')
+        u=expect(call('POST','auth/login',{'login':custom_login,'password':custom_password}),200,'custom user signs in again')
+        uc=u[2].split(';',1)[0]
+        expect(call('GET','admin/metrics',cookie=uc),403,'removed permission denied')
+        expect(call('GET','admin/audit',cookie=uc),200,'new audit permission works')
+    finally:
+        if custom_uid is not None:
+            expect(call('POST','admin/users/update',{'id':custom_uid,'role':'user','enabled':False},cookie=cookie,csrf=csrf),200,'custom fixture cleanup (disabled)')
+        expect(call('POST','admin/roles/delete',{'name':role_name},cookie=cookie,csrf=csrf),200,'delete unassigned role')
+    expect(call('POST','admin/preview-sites/create',{'domain':'invalid.com'},cookie=cookie,csrf=csrf),400,'reject public domain')
+    expect(call('POST','admin/preview-sites/create',{'domain':'denied.test'},cookie=cookie),403,'site create requires CSRF')
     expect(call('POST','auth/logout',{},cookie=cookie),403,'logout without CSRF denied')
     print('Restarting only panel API to test persisted session...',flush=True)
     subprocess.run(['sudo','systemctl','restart','hosting-panel-api.service'],check=True)
@@ -138,4 +183,6 @@ printf '\n[live] Real Chromium login, dashboard, refresh, theme and logout\n'
 env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u http_proxy -u https_proxy -u all_proxy \
     PANEL_E2E_URL="https://127.0.0.1:$port" PANEL_E2E_CERT="$cert" PANEL_E2E_CREDENTIAL_FILE="$credential_dir/credentials.json" npm run test:e2e
 rm -f -- "$credential_dir/credentials.json"
-echo 'Live authentication, user management and monitoring acceptance passed. Actual installed service and Chromium verified.'
+cd ..
+sudo bash tests/test-preview-live.sh
+echo 'Live authentication, custom roles, site creation, monitoring and Chromium checks passed.'

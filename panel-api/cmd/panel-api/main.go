@@ -25,7 +25,7 @@ import (
 	"time"
 )
 
-const version = "0.4.2"
+const version = "0.5.0"
 
 func main() {
 	port := flag.Int("port", 8443, "loopback HTTPS port")
@@ -62,7 +62,7 @@ func main() {
 		logger.Fatal(err)
 	}
 	defer store.Close()
-	srv := &http.Server{Addr: net.JoinHostPort("127.0.0.1", strconv.Itoa(*port)), Handler: api.NewAuthenticated(api.AgentClient{Socket: *socket, Contracts: c}, assets, logger, auth.NewLoginService(store), api.NewManager(store, *state), api.NewPreviewSites()), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 12 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
+	srv := &http.Server{Addr: net.JoinHostPort("127.0.0.1", strconv.Itoa(*port)), Handler: api.NewAuthenticated(api.AgentClient{Socket: *socket, Contracts: c}, assets, logger, auth.NewLoginService(store), api.NewManager(store, *state), api.NewPreviewSites()), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 115 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	done := make(chan error, 1)

@@ -66,7 +66,7 @@ func (s *Store) ListAccounts(ctx context.Context, digest [32]byte, after int64, 
 	if _, _, e = actor(ctx, tx, digest, true, now.Unix()); e != nil {
 		return nil, e
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT id,login_name,role,enabled,created_at,updated_at FROM users WHERE id>? ORDER BY id LIMIT 51`, after)
+	rows, e := tx.QueryContext(ctx, `SELECT u.id,u.login_name,CASE WHEN u.role='admin' THEN u.role ELSE COALESCE('custom:'||a.role_name,u.role) END,u.enabled,u.created_at,u.updated_at FROM users u LEFT JOIN role_assignments a ON a.user_id=u.id WHERE u.id>? ORDER BY u.id LIMIT 51`, after)
 	if e != nil {
 		return nil, e
 	}
@@ -102,12 +102,19 @@ func (s *Store) CreateAccount(ctx context.Context, digest [32]byte, login, role,
 	if exists != 0 {
 		return 0, ErrAccountConflict
 	}
-	r, e := tx.ExecContext(ctx, `INSERT INTO users(login_name,role,password_hash,enabled,created_at,updated_at) VALUES (?,?,?,1,?,?)`, login, role, hash, t, t)
+	base, e := validateRole(ctx, tx, role)
+	if e != nil {
+		return 0, e
+	}
+	r, e := tx.ExecContext(ctx, `INSERT INTO users(login_name,role,password_hash,enabled,created_at,updated_at) VALUES (?,?,?,1,?,?)`, login, base, hash, t, t)
 	if e != nil {
 		return 0, e
 	}
 	id, e := r.LastInsertId()
 	if e != nil {
+		return 0, e
+	}
+	if e = assignRole(ctx, tx, id, role); e != nil {
 		return 0, e
 	}
 	if e = audit(ctx, tx, a.ID, id, "user.create", t); e != nil {
@@ -150,10 +157,21 @@ func (s *Store) ChangeAccount(ctx context.Context, digest [32]byte, id int64, ro
 		code = "user.reset_password"
 		_, e = tx.ExecContext(ctx, `UPDATE users SET password_hash=?,updated_at=MAX(updated_at,?) WHERE id=?`, newHash, t, id)
 	default:
-		if role == oldRole && enabled == oldEnabled {
+		oldEffective, _, err := effectiveRole(ctx, tx, id, oldRole)
+		if err != nil {
+			return err
+		}
+		base, err := validateRole(ctx, tx, role)
+		if err != nil {
+			return err
+		}
+		if role == oldEffective && enabled == oldEnabled {
 			return nil
 		}
-		_, e = tx.ExecContext(ctx, `UPDATE users SET role=?,enabled=?,updated_at=MAX(updated_at,?) WHERE id=?`, role, enabled, t, id)
+		_, e = tx.ExecContext(ctx, `UPDATE users SET role=?,enabled=?,updated_at=MAX(updated_at,?) WHERE id=?`, base, enabled, t, id)
+		if e == nil {
+			e = assignRole(ctx, tx, id, role)
+		}
 	}
 	if e != nil {
 		return e
@@ -251,8 +269,16 @@ func (s *Store) ListAudit(ctx context.Context, digest [32]byte, before int64, no
 		return nil, e
 	}
 	defer tx.Rollback()
-	if _, _, e = actor(ctx, tx, digest, true, now.Unix()); e != nil {
+	a, _, e := actor(ctx, tx, digest, false, now.Unix())
+	if e != nil {
 		return nil, e
+	}
+	_, p, e := effectiveRole(ctx, tx, a.ID, a.Role)
+	if e != nil {
+		return nil, e
+	}
+	if !p.Audit {
+		return nil, ErrForbidden
 	}
 	rows, e := tx.QueryContext(ctx, `SELECT e.id,a.login_name,b.login_name,e.event_code,e.outcome,e.created_at FROM audit_events e LEFT JOIN users a ON a.id=e.actor_user_id LEFT JOIN users b ON b.id=e.target_user_id WHERE (?=0 OR e.id<?) ORDER BY e.id DESC LIMIT 101`, before, before)
 	if e != nil {

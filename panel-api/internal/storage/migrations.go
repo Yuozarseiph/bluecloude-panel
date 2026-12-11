@@ -13,12 +13,15 @@ import (
 //go:embed migrations/0001_identity.sql
 var identitySQL string
 
+//go:embed migrations/0002_roles.sql
+var rolesSQL string
+
 type migration struct {
 	version int
 	source  string
 }
 
-func embeddedMigrations() []migration { return []migration{{1, identitySQL}} }
+func embeddedMigrations() []migration { return []migration{{1, identitySQL}, {2, rolesSQL}} }
 
 // Canonical LF prevents Git checkout line endings from changing a checksum.
 func canonical(source string) string { return strings.ReplaceAll(source, "\r\n", "\n") }

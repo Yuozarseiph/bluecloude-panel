@@ -106,7 +106,7 @@ func NewAuthenticated(p Pinger, assets fs.FS, logger *log.Logger, identity Ident
 			if !requireMethod(w, r, http.MethodGet) {
 				return
 			}
-			send(w, 200, map[string]any{"user_id": session.UserID, "login": session.Login, "role": session.Role, "csrf_token": base64.RawURLEncoding.EncodeToString(session.CSRF[:]), "idle_expires_at": session.IdleExpiresAt, "absolute_expires_at": session.AbsoluteExpiresAt})
+			send(w, 200, map[string]any{"user_id": session.UserID, "login": session.Login, "role": session.Role, "permissions": session.Permissions, "csrf_token": base64.RawURLEncoding.EncodeToString(session.CSRF[:]), "idle_expires_at": session.IdleExpiresAt, "absolute_expires_at": session.AbsoluteExpiresAt})
 		case "/api/v1/auth/logout":
 			if !requireMethod(w, r, http.MethodPost) || !mutationOrigin(w, r) {
 				return

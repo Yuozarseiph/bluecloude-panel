@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Run only from a root-approved committed installer. Install the fixed helper
+# into the root-owned release, not the API-writable state or user checkout.
+set -Eeuo pipefail
+[[ $EUID == 0 && $# == 1 ]] || exit 1
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+release=$1
+[[ $release == /opt/hosting-panel/releases/0.5.0 && -d $release && ! -L $release && $(stat -c '%u:%g' "$release") == 0:0 && $(readlink -f /opt/hosting-panel/current) == "$release" ]] || exit 1
+install -d -m 0755 "$release/hosting-tools/installer/systemd" "$release/hosting-tools/panel-agent/drivers/nginx"
+for f in preview-sites.sh provision-preview-tls.sh site-create-request.py; do
+    install -m 0644 "$ROOT/installer/$f" "$release/hosting-tools/installer/$f"
+done
+install -m 0644 "$ROOT/installer/systemd/bluecloude-preview-nginx.service" "$release/hosting-tools/installer/systemd/bluecloude-preview-nginx.service"
+install -m 0644 "$ROOT/panel-agent/drivers/nginx/preview-config.sh" "$release/hosting-tools/panel-agent/drivers/nginx/preview-config.sh"
+for f in bluecloude-site-create.socket bluecloude-site-create@.service; do
+    target="/etc/systemd/system/$f"
+    if [[ -e $target || -L $target ]]; then
+        [[ -f $target && ! -L $target && $(stat -c '%u:%a:%h' "$target") == 0:644:1 ]] && cmp -s "$ROOT/installer/systemd/$f" "$target" || { echo "Unexpected existing worker unit: $target" >&2; exit 1; }
+    else
+        install -m 0644 "$ROOT/installer/systemd/$f" "$target"
+    fi
+done
+systemctl daemon-reload

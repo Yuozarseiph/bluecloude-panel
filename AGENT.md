@@ -58,3 +58,9 @@ All default UI, CLI, logs, errors, source comments, READMEs, ADRs, commit sugges
 - Services: `hosting-panel-api.service`, `hosting-panel-agent.socket`, `hosting-panel-agent.service`.
 - Clean VM checkpoint: `Ubuntu-24.04-Clean-Base`. Take a verified phase checkpoint after each accepted phase. Do not confuse a checkpoint with an independent backup.
 - `Panel-SSH.bat` and `Panel-Git.bat` are workstation tools. Keep their local configuration and the tools themselves outside tracked product source unless the owner explicitly decides otherwise.
+
+### Role and hosting extension rules
+
+Role selection must be a reusable custom dropdown populated from the actual backend role catalog, never a two-option segmented switch. Preserve keyboard support and inline feedback. Built-in Administrator and User remain stable; custom roles grant only explicitly implemented server-side permissions. Add new permission definitions, UI controls and negative authorization tests with each real feature. Never infer authorization from navigation visibility. Custom role changes revoke assigned sessions. Do not silently downgrade a database schema or discard post-upgrade records.
+
+For privileged operations use fixed allowlisted requests, root-owned code/config and strict validation at both API and worker boundaries. The v0.5.0 static preview helper has a single create-domain request; it must never accept a shell command, uploaded configuration, arbitrary filesystem path, or general service-control request. Keep PHP tenant isolation and public hosting closed until independently verified. Keep tests separate from builds and run live acceptance against the deployed revision, not an unrelated provisioning-only commit.

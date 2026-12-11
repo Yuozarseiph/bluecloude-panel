@@ -5,7 +5,7 @@ ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 BASE=/opt/hosting-panel
 ETC=/etc/hosting-panel
 PORT=${PANEL_PORT:-8443}
-readonly PANEL_RELEASE_VERSION=0.4.2
+readonly PANEL_RELEASE_VERSION=0.5.0
 readonly PANEL_NODE_VERSION=v22.24.0
 UNITS=(hosting-panel-agent.socket hosting-panel-agent.service hosting-panel-api.service)
 fail(){ printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -24,6 +24,8 @@ if [[ -f $ETC/phase0-installed && -L $BASE/current ]]; then
     [[ -z ${PANEL_PORT:-} || $PORT == "$(cat "$ETC/port")" ]] || fail 'Port change not supported.'
     runuser -u hosting-panel-api -- "$BASE/current/bin/panel-cli" status
     bash "$ROOT/installer/provision-nginx.sh"
+    bash "$ROOT/installer/install-site-worker.sh" "$BASE/releases/$PANEL_RELEASE_VERSION"
+    systemctl enable --now bluecloude-site-create.socket
     exit 0
 fi
 [[ ! -e $BASE && ! -L $BASE && ! -e $ETC && ! -L $ETC && ! -e /var/lib/hosting-panel && ! -L /var/lib/hosting-panel ]] || fail 'Existing or partial installation detected.'
@@ -40,7 +42,7 @@ done
 case $(dpkg --print-architecture) in amd64) arch=x64;; arm64) arch=arm64;; *) fail 'Unsupported architecture';; esac
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get install -y --no-install-recommends ca-certificates curl openssl golang-go git unzip xz-utils
+apt-get install -y --no-install-recommends ca-certificates curl openssl golang-go git unzip xz-utils python3
 created_accounts=()
 created_paths=false
 stage=''
@@ -107,6 +109,11 @@ build cat panel-ui/package-lock.json > "$release/build-manifest/package-lock.jso
 build cat go.mod > "$release/build-manifest/go.mod"
 build cat go.sum > "$release/build-manifest/go.sum"
 cmp -s "$ROOT/panel-ui/package-lock.json" "$release/build-manifest/package-lock.json" || fail 'Build lockfile differs from source.'
+# A source archive may not carry Git metadata. Only stamp a clean checkout.
+if [[ -d $ROOT/.git || -f $ROOT/.git ]]; then
+    [[ -z $(git -c safe.directory="$ROOT" -C "$ROOT" status --porcelain --untracked-files=no) ]] || fail 'Fresh installation requires clean tracked source.'
+    git -c safe.directory="$ROOT" -C "$ROOT" rev-parse HEAD > "$release/build-manifest/git-commit"
+fi
 # Retire build account and any remaining build processes before activating services.
 pkill -KILL -u hosting-panel-build 2>/dev/null || true
 userdel hosting-panel-build
@@ -139,9 +146,12 @@ printf '%s\n' "$PANEL_RELEASE_VERSION" > "$ETC/phase0-installed"
 rm -rf -- "$stage"
 stage=''
 trap - EXIT INT TERM
-printf '\nBlueCloude v0.4.2 installed: https://127.0.0.1:%s\nAdministrator configured. Keep access local.\n' "$PORT"
+printf '\nBlueCloude v0.5.0 installed: https://127.0.0.1:%s\nAdministrator configured. Keep access local.\n' "$PORT"
 
 if ! bash "$ROOT/installer/provision-nginx.sh"; then
     echo "Panel installed; Nginx provisioning failed. Retry with installer/update.sh as the regular SSH user." >&2
     exit 1
 fi
+
+bash "$ROOT/installer/install-site-worker.sh" "$release"
+systemctl enable --now bluecloude-site-create.socket

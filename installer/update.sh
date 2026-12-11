@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Supported: 0.4.1 -> 0.4.2; 0.4.2 hosting-only reconciliation.
+# Supported: 0.4.2 -> 0.5.0; 0.5.0 hosting-only reconciliation.
 set -Eeuo pipefail
 [[ $EUID != 0 ]] || { echo 'Run as your regular SSH user, without sudo.' >&2; exit 1; }
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -7,23 +7,32 @@ cd "$ROOT"
 [[ $# == 0 && -z $(git status --porcelain --untracked-files=no) ]] || { echo 'Use a clean committed checkout.' >&2; exit 1; }
 commit=$(git rev-parse HEAD)
 installed=$(cat /etc/hosting-panel/phase0-installed)
-[[ $installed == 0.4.1 || $installed == 0.4.2 ]] || { echo 'This updater supports 0.4.1 -> 0.4.2 or 0.4.2 hosting reconciliation only.' >&2; exit 1; }
+[[ $installed == 0.4.2 || $installed == 0.5.0 ]] || { echo 'This updater supports 0.4.2 -> 0.5.0 or 0.5.0 hosting reconciliation only.' >&2; exit 1; }
 [[ $(cat /etc/hosting-panel/port) != 8080 && $(cat /etc/hosting-panel/port) != 8444 ]] || { echo "Panel port conflicts with reserved preview ports 8080/8444." >&2; exit 1; }
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/source"
 git archive --format=tar "$commit" | tar -xf - -C "$work/source"
 cd "$work/source"
-if [[ $installed == 0.4.1 ]]; then
+if [[ $installed == 0.4.2 ]]; then
     printf '[update] Building committed source %s\n' "$commit"
     bash installer/build.sh
     # The existing root agent binary and contracts are deliberately retained.
     sudo bash installer/deploy-management.sh "$work/source/build" "$commit" "$work/source/installer/systemd/hosting-panel-api.service"
 else
-    echo '[update] v0.4.2 already active; hosting-only setup, no panel rebuild.'
+    echo '[update] v0.5.0 already active; hosting-only setup, no panel rebuild.'
+    [[ -f /opt/hosting-panel/current/build-manifest/git-commit && $commit == "$(cat /opt/hosting-panel/current/build-manifest/git-commit)" ]] || echo '[update] Checkout differs from binary build; only hosting scripts are reconciled. Use a new release version for API/UI changes.'
+    sudo systemctl stop bluecloude-site-create.socket 2>/dev/null || true
+    if [[ -n $(systemctl list-units --type=service --state=running,activating 'bluecloude-site-create@*.service' --no-legend --plain) ]]; then
+        echo 'A site creation is in progress; retry after it completes.' >&2; exit 1
+    fi
 fi
 if ! sudo bash installer/provision-nginx.sh; then
     echo '[update] Panel release retained. Nginx provisioning failed; retry update after resolving the reported issue.' >&2
     exit 1
 fi
-printf '\n[update] v0.4.2 active. Existing accounts retained. Open the existing SSH-forwarded HTTPS URL; run tests/test-auth-live.sh separately.\n'
+sudo bash installer/install-site-worker.sh /opt/hosting-panel/releases/0.5.0
+sudo systemctl enable --now bluecloude-site-create.socket
+# Record infrastructure reconciliation independently of the binary build revision.
+printf '%s\n' "$commit" | sudo tee /etc/hosting-panel/hosting-provision-commit >/dev/null
+printf '\n[update] v0.5.0 active. Existing accounts retained. Open the existing SSH-forwarded HTTPS URL; run tests/test-auth-live.sh separately.\n'

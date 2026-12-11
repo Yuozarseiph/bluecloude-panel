@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Hosting Panel API
-  version: 0.4.0
+  version: 0.5.0
 servers:
   - url: /api/v1
 paths:
@@ -86,12 +86,20 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [user_id, login, role, csrf_token, idle_expires_at, absolute_expires_at]
+                required: [user_id, login, role, permissions, csrf_token, idle_expires_at, absolute_expires_at]
                 additionalProperties: false
                 properties:
                   user_id: {type: integer}
                   login: {type: string}
-                  role: {type: string, enum: [admin, user]}
+                  role: {type: string, pattern: '^(admin|user|custom:[a-z0-9][a-z0-9-]{1,30}[a-z0-9])$'}
+                  permissions:
+                    type: object
+                    required: [metrics, domains, audit]
+                    additionalProperties: false
+                    properties:
+                      metrics: {type: boolean}
+                      domains: {type: boolean}
+                      audit: {type: boolean}
                   csrf_token: {type: string}
                   idle_expires_at: {type: integer, description: Unix seconds}
                   absolute_expires_at: {type: integer, description: Unix seconds}
@@ -142,9 +150,7 @@ paths:
                           type: string
                         role:
                           type: string
-                          enum:
-                          - admin
-                          - user
+                          pattern: '^(admin|user|custom:[a-z0-9][a-z0-9-]{1,30}[a-z0-9])$'
                         enabled:
                           type: boolean
                         created_at:
@@ -237,9 +243,7 @@ paths:
                   type: string
                 role:
                   type: string
-                  enum:
-                  - admin
-                  - user
+                  pattern: '^(admin|user|custom:[a-z0-9][a-z0-9-]{1,30}[a-z0-9])$'
                 password:
                   type: string
                   format: password
@@ -292,9 +296,7 @@ paths:
                   type: integer
                 role:
                   type: string
-                  enum:
-                  - admin
-                  - user
+                  pattern: '^(admin|user|custom:[a-z0-9][a-z0-9-]{1,30}[a-z0-9])$'
                 enabled:
                   type: boolean
   /admin/users/reset-password:
@@ -394,7 +396,7 @@ paths:
   /admin/audit:
     get:
       operationId: listAudit
-      description: Administrator only; 100 latest records per page.
+      description: Administrator or custom audit read permission required.
       security:
       - sessionCookie: []
       responses:
@@ -456,7 +458,7 @@ paths:
   /admin/metrics:
     get:
       operationId: readMetrics
-      description: Administrator only; on-demand host measurements in bytes and seconds.
+      description: Administrator or custom metrics read permission required.
       security:
       - sessionCookie: []
       responses:
@@ -609,7 +611,7 @@ paths:
   /admin/preview-sites:
     get:
       operationId: listPreviewSites
-      description: Administrator-only read-only inventory of root-configured local static preview websites. Configuration is not a health check.
+      description: Read-only inventory of root-configured local static preview websites. Requires Administrator or custom domains permission. Configuration is not a health check.
       security:
       - sessionCookie: []
       responses:
@@ -637,11 +639,126 @@ paths:
         '401':
           description: Authentication required
         '403':
-          description: Administrator role required
+          description: Administrator or domains permission required
         '503':
           description: Unsafe or unavailable preview inventory
 
+
+  /admin/roles:
+    get:
+      operationId: listCustomRoles
+      description: Administrator only. Built-in roles are not editable; list returns custom roles only.
+      security: [{sessionCookie: []}]
+      responses:
+        '200':
+          description: Custom roles
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [roles]
+                properties:
+                  roles:
+                    type: array
+                    maxItems: 100
+                    items: {$ref: '#/components/schemas/CustomRole'}
+        '401': {description: Authentication required}
+        '403': {description: Administrator required}
+        '503': {description: Unavailable}
+  /admin/roles/create:
+    post:
+      operationId: createCustomRole
+      description: Administrator only; update revokes assigned account sessions; delete requires no assignments.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CustomRole'}
+      responses:
+        '200': {description: Success}
+        '400': {description: Invalid or unknown role}
+        '401': {description: Authentication required}
+        '403': {description: Administrator or CSRF requirement}
+        '409': {description: Duplicate, assigned role or role limit}
+        '503': {description: Unavailable}
+  /admin/roles/update:
+    post:
+      operationId: updateCustomRole
+      description: Administrator only; update revokes assigned account sessions; delete requires no assignments.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CustomRole'}
+      responses:
+        '200': {description: Success}
+        '400': {description: Invalid or unknown role}
+        '401': {description: Authentication required}
+        '403': {description: Administrator or CSRF requirement}
+        '409': {description: Duplicate, assigned role or role limit}
+        '503': {description: Unavailable}
+  /admin/roles/delete:
+    post:
+      operationId: deleteCustomRole
+      description: Administrator only; update revokes assigned account sessions; delete requires no assignments.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, required: [name], additionalProperties: false, properties: {name: {type: string}}}
+      responses:
+        '200': {description: Success}
+        '400': {description: Invalid or unknown role}
+        '401': {description: Authentication required}
+        '403': {description: Administrator or CSRF requirement}
+        '409': {description: Duplicate, assigned role or role limit}
+        '503': {description: Unavailable}
+  /admin/preview-sites/create:
+    post:
+      operationId: createStaticPreviewSite
+      description: Administrator only. Create an independent local static domain or subdomain; provision local TLS automatically. A failure can leave a committed HTTP site for reconciliation; never overwrite existing files.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [domain]
+              additionalProperties: false
+              properties:
+                domain: {type: string, maxLength: 253, description: Lowercase valid DNS labels ending in .test}
+      responses:
+        '201': {description: HTTP and certificate-verified local HTTPS creation succeeded}
+        '400': {description: Invalid domain}
+        '401': {description: Authentication required}
+        '403': {description: Administrator or CSRF requirement}
+        '409': {description: Existing domain or document root}
+        '429': {description: Hosting operation already in progress}
+        '503': {description: Unavailable or incomplete operation; refresh inventory before retrying}
+
 components:
+  schemas:
+    CustomRole:
+      type: object
+      required: [name, metrics, domains, audit]
+      additionalProperties: false
+      properties:
+        name: {type: string, pattern: '^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$', description: Excludes admin and user}
+        metrics: {type: boolean}
+        domains: {type: boolean}
+        audit: {type: boolean}
   securitySchemes:
     sessionCookie:
       type: apiKey

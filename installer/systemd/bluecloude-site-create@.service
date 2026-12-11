@@ -1,0 +1,24 @@
+[Unit]
+Description=BlueCloude restricted static site creation request
+
+[Service]
+Type=simple
+User=root
+Group=root
+ExecStart=/usr/bin/python3 -I /opt/hosting-panel/current/hosting-tools/installer/site-create-request.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=110s
+TimeoutStopSec=10s
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectSystem=strict
+ReadWritePaths=/etc/hosting-panel /var/lib/bluecloude-preview-sites /run/lock /run/bluecloude-preview-nginx
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+UMask=0022

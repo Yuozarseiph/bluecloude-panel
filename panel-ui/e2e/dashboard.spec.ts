@@ -1,7 +1,9 @@
 import {test,expect} from '@playwright/test';
 import {readFileSync} from 'node:fs';
+import {randomBytes} from 'node:crypto';
 
 test('real administrator signs in, uses dashboard and signs out',async({page})=>{
+ test.setTimeout(180000);
  const fixture=process.env.PANEL_E2E_CREDENTIAL_FILE;
  if(!fixture)throw new Error('Use tests/test-auth-live.sh to supply interactive credentials.');
  const {login,password}=JSON.parse(readFileSync(fixture,'utf8')) as {login:string,password:string};
@@ -37,6 +39,14 @@ test('real administrator signs in, uses dashboard and signs out',async({page})=>
  await page.getByRole('navigation').getByRole('button',{name:'Domains',exact:true}).click();
  await expect(page.getByRole('heading',{name:'Domains',exact:true})).toBeVisible();
  await expect(page.getByText('Local HTTP and HTTPS preview only.',{exact:false})).toBeVisible();
+ await page.getByRole('button',{name:'Create website',exact:true}).click();
+ await expect(page.getByLabel('Domain',{exact:true}).locator('..').getByRole('alert')).toBeVisible();
+ const qaDomain='qa-'+randomBytes(4).toString('hex')+'.test';
+ await page.getByLabel('Domain',{exact:true}).fill(qaDomain);
+ await page.getByRole('button',{name:'Create website',exact:true}).click();
+ await expect(page.getByText('Website created. HTTP and local HTTPS verified.',{exact:true})).toBeVisible({timeout:115000});
+ await expect(page.getByRole('cell',{name:qaDomain,exact:true})).toBeVisible();
+ console.log('Retained static hosting test fixture:',qaDomain);
  await page.getByRole('navigation').getByRole('button',{name:'Users',exact:true}).click();
  await expect(page.getByRole('heading',{name:'Create user'})).toBeVisible();
  await page.getByRole('button',{name:'Create account',exact:true}).click();
@@ -44,7 +54,25 @@ test('real administrator signs in, uses dashboard and signs out',async({page})=>
  const initialPassword=page.getByLabel('Initial password',{exact:true});
  await expect(createLogin.locator('..').getByRole('alert')).toBeVisible();
  await expect(initialPassword.locator('..').getByRole('alert')).toHaveText('Use at least 15 characters.');
- await expect(page.getByRole('group',{name:'Role',exact:true}).getByRole('button',{name:'User',exact:true})).toHaveAttribute('aria-pressed','true');
+ const picker=page.getByRole('button',{name:'Role User',exact:true});
+ await expect(picker).toHaveAttribute('aria-expanded','false');
+ await picker.focus();await picker.press('ArrowDown');
+ await expect(page.getByRole('listbox',{name:'Role',exact:true})).toBeVisible();
+ await expect(page.getByRole('option',{name:'User',exact:true})).toHaveAttribute('aria-selected','true');
+ await page.getByRole('listbox').press('ArrowDown');await page.getByRole('listbox').press('Enter');
+ await expect(page.getByRole('button',{name:'Role Administrator',exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'Role Administrator',exact:true}).click();
+ await page.getByRole('option',{name:'User',exact:true}).click();
+ const name='qa-ui-'+randomBytes(4).toString('hex');
+ await page.getByLabel('Role name',{exact:true}).fill(name);
+ await page.getByRole('switch',{name:'Read server monitoring',exact:true}).click();
+ await page.getByRole('button',{name:'Create role',exact:true}).click();
+ await expect(page.getByText('Role saved.',{exact:true})).toBeVisible();
+ await picker.click();await page.getByRole('option',{name,exact:true}).click();
+ await expect(page.getByRole('button',{name:'Role '+name,exact:true})).toBeVisible();
+ await page.getByRole('row').filter({has:page.getByRole('cell',{name,exact:true})}).getByRole('button',{name:'Delete role',exact:true}).click();
+ await page.getByRole('dialog').getByRole('button',{name:'Confirm',exact:true}).click();
+ await expect(page.getByText('Role deleted.',{exact:true})).toBeVisible();
  await expect(page.locator('select,input[type="checkbox"],progress')).toHaveCount(0);
  await expect(page.getByRole('cell',{name:login.toLowerCase()+' (you)',exact:true})).toBeVisible();
  await page.getByRole('navigation').getByRole('button',{name:'Audit log',exact:true}).click();

@@ -161,7 +161,7 @@ func TestAuthHTTPSessionLifecycle(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &obj); err != nil {
 		t.Fatal(err)
 	}
-	if len(obj) != 6 || obj["role"] != "admin" || obj["login"] != "admin" {
+	if len(obj) != 7 || obj["role"] != "admin" || obj["login"] != "admin" {
 		t.Fatal("unexpected session response")
 	}
 	csrf := obj["csrf_token"].(string)

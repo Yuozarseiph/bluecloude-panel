@@ -91,7 +91,7 @@ func (p *PreviewSites) ServeManagement(w http.ResponseWriter, r *http.Request, s
 	if r.URL.Path != "/api/v1/admin/preview-sites" {
 		return false
 	}
-	if s.Role != "admin" {
+	if s.Role != "admin" && !s.Permissions.Domains {
 		authStatus(w, 403, "forbidden")
 		return true
 	}

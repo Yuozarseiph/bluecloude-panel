@@ -17,16 +17,19 @@ type Manager struct {
 	store         *storage.Store
 	passwordLimit *auth.LoginLimiter
 	metricsSlots  chan struct{}
+	siteSlots     chan struct{}
 	stateDir      string
 }
 
 func NewManager(s *storage.Store, stateDir string) *Manager {
-	return &Manager{s, auth.NewLoginLimiter(), make(chan struct{}, 2), stateDir}
+	return &Manager{store: s, passwordLimit: auth.NewLoginLimiter(), metricsSlots: make(chan struct{}, 2), siteSlots: make(chan struct{}, 1), stateDir: stateDir}
 }
 func managementError(w http.ResponseWriter, e error) {
 	switch {
 	case errors.Is(e, storage.ErrForbidden):
 		authStatus(w, 403, "forbidden")
+	case errors.Is(e, storage.ErrInvalidRole):
+		authStatus(w, 400, "invalid_role")
 	case errors.Is(e, storage.ErrAccountConflict):
 		authStatus(w, 409, "account_conflict")
 	case errors.Is(e, storage.ErrAccountNotFound):
@@ -62,12 +65,16 @@ func cursor(w http.ResponseWriter, r *http.Request, key string) (int64, bool) {
 }
 func (m *Manager) ServeManagement(w http.ResponseWriter, r *http.Request, s storage.Session, token string) bool {
 	path := r.URL.Path
+	if path == "/api/v1/admin/preview-sites/create" {
+		m.createSite(w, r, s, token)
+		return true
+	}
 	switch path {
-	case "/api/v1/admin/users", "/api/v1/admin/users/create", "/api/v1/admin/users/update", "/api/v1/admin/users/reset-password", "/api/v1/admin/users/revoke-sessions", "/api/v1/admin/audit", "/api/v1/admin/metrics", "/api/v1/account/password", "/api/v1/account/revoke-sessions":
+	case "/api/v1/admin/roles", "/api/v1/admin/roles/create", "/api/v1/admin/roles/update", "/api/v1/admin/roles/delete", "/api/v1/admin/users", "/api/v1/admin/users/create", "/api/v1/admin/users/update", "/api/v1/admin/users/reset-password", "/api/v1/admin/users/revoke-sessions", "/api/v1/admin/audit", "/api/v1/admin/metrics", "/api/v1/account/password", "/api/v1/account/revoke-sessions":
 	default:
 		return false
 	}
-	if path != "/api/v1/account/password" && path != "/api/v1/account/revoke-sessions" && s.Role != "admin" {
+	if path != "/api/v1/account/password" && path != "/api/v1/account/revoke-sessions" && s.Role != "admin" && !(path == "/api/v1/admin/metrics" && s.Permissions.Metrics) && !(path == "/api/v1/admin/audit" && s.Permissions.Audit) {
 		authStatus(w, 403, "forbidden")
 		return true
 	}
@@ -87,6 +94,16 @@ func (m *Manager) ServeManagement(w http.ResponseWriter, r *http.Request, s stor
 		return true
 	}
 	switch path {
+	case "/api/v1/admin/roles":
+		if !requireMethod(w, r, http.MethodGet) {
+			return true
+		}
+		roles, e := m.store.ListRoles(ctx, d, now)
+		if e != nil {
+			return fail(e)
+		}
+		send(w, 200, map[string]any{"roles": roles})
+		return true
 	case "/api/v1/admin/users":
 		if !requireMethod(w, r, http.MethodGet) {
 			return true
@@ -147,6 +164,34 @@ func (m *Manager) ServeManagement(w http.ResponseWriter, r *http.Request, s stor
 		return true
 	}
 	switch path {
+	case "/api/v1/admin/roles/create", "/api/v1/admin/roles/update":
+		var x *struct {
+			Name    string `json:"name"`
+			Metrics *bool  `json:"metrics"`
+			Domains *bool  `json:"domains"`
+			Audit   *bool  `json:"audit"`
+		}
+		if !readJSON(w, r, &x) {
+			return true
+		}
+		if x == nil || x.Metrics == nil || x.Domains == nil || x.Audit == nil {
+			authStatus(w, 400, "invalid_request")
+			return true
+		}
+		role := storage.Role{Name: x.Name, Permissions: storage.Permissions{Metrics: *x.Metrics, Domains: *x.Domains, Audit: *x.Audit}}
+		return fail(m.store.PutRole(ctx, d, role, path == "/api/v1/admin/roles/update", now))
+	case "/api/v1/admin/roles/delete":
+		var x *struct {
+			Name string `json:"name"`
+		}
+		if !readJSON(w, r, &x) {
+			return true
+		}
+		if x == nil {
+			authStatus(w, 400, "invalid_request")
+			return true
+		}
+		return fail(m.store.DeleteRole(ctx, d, x.Name, now))
 	case "/api/v1/admin/users/create":
 		var x *struct {
 			Login    string `json:"login"`
@@ -289,4 +334,4 @@ func (m *Manager) ServeManagement(w http.ResponseWriter, r *http.Request, s stor
 func clearSessionCookie(w http.ResponseWriter) {
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1})
 }
-func validRole(role string) bool { return role == "admin" || role == "user" }
+func validRole(role string) bool { return storage.ValidRole(role) }

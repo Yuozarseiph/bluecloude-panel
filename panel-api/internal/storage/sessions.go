@@ -31,6 +31,7 @@ type Credential struct {
 type Session struct {
 	UserID                           int64
 	Login, Role                      string
+	Permissions                      Permissions
 	CSRF                             [32]byte
 	IdleExpiresAt, AbsoluteExpiresAt int64
 }
@@ -129,6 +130,10 @@ func (s *Store) ResolveSession(ctx context.Context, digest [32]byte, now time.Ti
 			return Session{}, err
 		}
 		v.IdleExpiresAt = expiry
+	}
+	v.Role, v.Permissions, err = effectiveRole(ctx, tx, v.UserID, v.Role)
+	if err != nil {
+		return Session{}, err
 	}
 	if err = tx.Commit(); err != nil {
 		return Session{}, err

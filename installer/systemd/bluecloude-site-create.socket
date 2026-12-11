@@ -1,0 +1,16 @@
+[Unit]
+Description=BlueCloude restricted static site creation socket
+
+[Socket]
+ListenStream=/run/hosting-panel/site-create.sock
+SocketUser=root
+SocketGroup=hosting-panel-api
+SocketMode=0660
+DirectoryMode=0755
+Accept=yes
+MaxConnections=1
+Backlog=4
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

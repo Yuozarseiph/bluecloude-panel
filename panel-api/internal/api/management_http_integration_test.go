@@ -61,4 +61,18 @@ func TestRealManagementHTTP(t *testing.T) {
 	mustCode(t, authRequest(h, "GET", "/api/v1/admin/users", "", admin, "", "", "same-origin", ""), 200)
 	mustCode(t, authRequest(h, "GET", "/api/v1/admin/audit", "", admin, "", "", "same-origin", ""), 200)
 	mustCode(t, authRequest(h, "GET", "/api/v1/admin/metrics", "", admin, "", "", "same-origin", ""), 200)
+	role := `{"name":"support","metrics":true,"domains":true,"audit":false}`
+	mustCode(t, authRequest(h, "POST", "/api/v1/admin/roles/create", role, admin, origin, "", "same-origin", "application/json"), 403)
+	mustCode(t, authRequest(h, "POST", "/api/v1/admin/roles/create", role, admin, origin, csrf, "same-origin", "application/json"), 200)
+	mustCode(t, authRequest(h, "POST", "/api/v1/admin/users/update", `{"id":2,"role":"custom:support","enabled":true}`, admin, origin, csrf, "same-origin", "application/json"), 200)
+	custom, customCSRF := login(`{"login":"operator","password":"independent user fixture passphrase"}`)
+	mustCode(t, authRequest(h, "GET", "/api/v1/admin/metrics", "", custom, "", "", "same-origin", ""), 200)
+	mustCode(t, authRequest(h, "GET", "/api/v1/admin/audit", "", custom, "", "", "same-origin", ""), 403)
+	mustCode(t, authRequest(h, "GET", "/api/v1/admin/users", "", custom, "", "", "same-origin", ""), 403)
+	mustCode(t, authRequest(h, "POST", "/api/v1/admin/roles/update", role, custom, origin, customCSRF, "same-origin", "application/json"), 403)
+	mustCode(t, authRequest(h, "POST", "/api/v1/admin/preview-sites/create", `{"domain":"denied.test"}`, custom, origin, customCSRF, "same-origin", "application/json"), 403)
+	mustCode(t, authRequest(h, "POST", "/api/v1/admin/preview-sites/create", `{"domain":"invalid.com"}`, admin, origin, csrf, "same-origin", "application/json"), 400)
+	mustCode(t, authRequest(h, "POST", "/api/v1/admin/preview-sites/create", `{"domain":"denied.test"}`, admin, origin, "", "same-origin", "application/json"), 403)
+	mustCode(t, authRequest(h, "POST", "/api/v1/admin/roles/update", `{"name":"support","metrics":false,"domains":false,"audit":true}`, admin, origin, csrf, "same-origin", "application/json"), 200)
+	mustCode(t, authRequest(h, "GET", sessionPath, "", custom, "", "", "same-origin", ""), 401)
 }
