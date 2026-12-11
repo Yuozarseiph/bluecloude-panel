@@ -2,7 +2,7 @@
 
 A lightweight, self-hosted web hosting control panel built with Go and React.
 
-**Current development target:** v0.5.5 — administrator-only static ZIP publication and one-version rollback. v0.5.4 passed the installed runtime statistics, multi-runtime isolation and browser acceptance at `4e2a7147fcb07c23554c816028ab16bd9fe52527`. v0.5.5 VM acceptance is pending.
+**Current development target:** v0.5.6 — administrator-only static File Manager with bounded per-file operations, revision checks and one-version rollback. v0.5.5 acceptance is operator-reported as passing; the operator also supplied a browser screenshot of the uploaded demo website with JavaScript loaded. v0.5.6 installed acceptance is pending.
 
 The unprivileged Go HTTPS API embeds a React interface and communicates with a separate privileged Go agent using a Unix socket. SQLite stores identity state outside the release directory. No PHP, Laravel, Composer, Nginx or Apache is required for the panel itself.
 
@@ -27,7 +27,7 @@ sudo bash installer/install.sh
 
 The installer builds unprivileged, uses Node v22.24.0 and Go 1.27.5, checks the frontend lock and verified Go checksum manifest, creates a private SQLite directory and asks for the first administrator username (default `admin`), password and confirmation. Choose a password at least 15 characters long and no more than 256 UTF-8 bytes. Input is hidden, never passed as a command argument or saved to Git. The default HTTPS port is 8443; `sudo PANEL_PORT=9443 bash installer/install.sh` selects another port for initial installation. Installation failure attempts to remove newly created panel files and accounts; APT packages can remain.
 
-## Upgrade from v0.5.4 or reconcile v0.5.5
+## Upgrade from v0.5.5 or reconcile v0.5.6
 
 From the regular SSH user, on the development VM only:
 
@@ -36,7 +36,7 @@ git pull --ff-only origin main
 bash installer/update.sh
 ```
 
-The updater builds the committed revision in a temporary directory, stops the hosting request socket, retains the existing ping agent and its schemas, and snapshots SQLite while the API is stopped. Schema v3 is unchanged. Failed binary activation restores the previous release only if schema v3 can be verified; otherwise the new release and current database are retained and the API is stopped for reviewed recovery. The first management-host setup prompts for a separate lowercase `.test` name (default `panel.bluecloude.test`), verifies it does not collide with existing site files or descendants, and issues a new panel-only self-signed certificate with localhost and 127.0.0.1 SANs. The previous panel TLS pair is retained in a root-only directory. Hosted website certificates, administrator accounts and site contents are preserved. Re-run update to reconcile an incomplete hosting/management-domain setup. Active v0.5.5 reconciliation does not rebuild binaries. Take a checkpoint before updating. Successful-release automatic downgrade remains disabled. The hosting-provision commit is tracked separately from the deployed build commit.
+The updater builds the committed revision in a temporary directory, stops the hosting request socket, retains the existing ping agent and its schemas, and snapshots SQLite while the API is stopped. Schema v3 is unchanged. Failed binary activation restores the previous release only if schema v3 can be verified; otherwise the new release and current database are retained and the API is stopped for reviewed recovery. The first management-host setup prompts for a separate lowercase `.test` name (default `panel.bluecloude.test`), verifies it does not collide with existing site files or descendants, and issues a new panel-only self-signed certificate with localhost and 127.0.0.1 SANs. The previous panel TLS pair is retained in a root-only directory. Hosted website certificates, administrator accounts and site contents are preserved. Re-run update to reconcile an incomplete hosting/management-domain setup. Active v0.5.6 reconciliation does not rebuild binaries. Take a checkpoint before updating. Successful-release automatic downgrade remains disabled. The hosting-provision commit is tracked separately from the deployed build commit.
 
 ## Access
 
@@ -80,7 +80,7 @@ For an existing upgraded development VM:
 sudo bash installer/rollback.sh
 ```
 
-**This intentionally refuses an unreviewed downgrade.** The release build manifests retain private cold snapshots. A failed v0.5.5 binary activation restores the previous release only if schema v3 can be verified; uncertain state is preserved for reviewed recovery. A failed management-domain setup attempts to restore the previous TLS pair and removes the new domain setting. After successful activation, preserve current state and use a reviewed recovery procedure; never silently restore an older database. A VM checkpoint alone is not a production backup.
+**This intentionally refuses an unreviewed downgrade.** The release build manifests retain private cold snapshots. A failed v0.5.6 binary activation restores the previous release only if schema v3 can be verified; uncertain state is preserved for reviewed recovery. A failed management-domain setup attempts to restore the previous TLS pair and removes the new domain setting. After successful activation, preserve current state and use a reviewed recovery procedure; never silently restore an older database. A VM checkpoint alone is not a production backup.
 
 ## Repository and installed paths
 
@@ -132,7 +132,7 @@ All panel controls must follow the common theme; field validation appears beneat
 
 The Users page keeps built-in Administrator and User choices and a keyboard-accessible shared role dropdown. The Roles and permissions section creates, edits and deletes custom role definitions and assigns them through the account form. Grants are explicitly allowlisted: read monitoring, read all local preview domains, read global audit log. Only the built-in Administrator can manage accounts/roles or request privileged operations. A role update revokes all assigned sessions; deleting an assigned role is rejected. Reassign or disable and reassign users before deleting a role. No arbitrary permission strings, wildcard grants or privilege inheritance are supported. Schema migration 0002 adds role definitions/assignments without replacing identity rows. More permissions will be added alongside the corresponding real features.
 
-Run `bash tests/test-auth-live.sh` separately after update. The live test exercises role grants/revocation, denied root operations, custom dropdown keyboard behavior and real browser site creation; it retains generated static test domains and disabled synthetic accounts for audit. The final Nginx check verifies all configured preview sites over HTTP and HTTPS. A mismatched source checkout runs the UI/auth tests from the recorded deployed commit automatically. The worker and v0.5.2 production build passed on Ubuntu; v0.5.3 installed acceptance passed; v0.5.4 acceptance passed; v0.5.5 acceptance is pending.
+Run `bash tests/test-auth-live.sh` separately after update. The live test exercises role grants/revocation, denied root operations, custom dropdown keyboard behavior and real browser site creation; it retains generated static test domains and disabled synthetic accounts for audit. The final Nginx check verifies all configured preview sites over HTTP and HTTPS. A mismatched source checkout runs the UI/auth tests from the recorded deployed commit automatically. The worker and v0.5.2 production build passed on Ubuntu; v0.5.3 installed acceptance passed; v0.5.4 acceptance passed; v0.5.5 acceptance is operator-reported as passing; v0.5.6 acceptance is pending.
 
 ## Production milestone
 
@@ -193,3 +193,11 @@ The archive limits are 8 MiB compressed, 8 MiB per file, 32 MiB expanded, 256 ar
 Upgrading expands the old known vhost templates to allow static assets. Existing legacy document roots must contain only the original managed `index.html`; unknown files or vhosts stop reconciliation for review instead of becoming public silently. Existing PHP pilot routes and certificates are preserved. No new SQLite migration. Take a VM checkpoint first. A failed operation attempts to exchange the old root back; if a process or power interruption leaves `.pending-*` in `/var/lib/bluecloude-preview-sites/.bluecloude-backups`, stop publication and inspect both trees with the operator. Do not delete the pending path or restore an old database automatically. Private rollback trees are root-only; they are not served. Use `sudo journalctl -u 'bluecloude-static-publish@*.service' -n 100 --no-pager` for diagnostics.
 
 Independent tests: `python3 -B tests/test-static-publish.py`, `bash tests/test-preview-nginx.sh` (non-root), `go test -race ./...`, `go vet ./...`. Installed acceptance: `bash tests/test-auth-live.sh` separately after update. The API and browser tests upload and restore a synthetic QA bundle, never an operator's existing website. The full tenant File Manager, arbitrary PHP execution, per-account resource caps, databases and public hosting remain pending.
+
+## Static File Manager (v0.5.6)
+
+Open **Domains → Static website files → File Manager**, select a website and enter a relative new or destination path such as `assets/logo.png`. Select a listed item for download, UTF-8 editing, copy, move/rename or deletion. Create parent folders first. Upload can create or explicitly replace a file after confirmation; create an empty file with New file. Search filters paths locally. Every edit stages a private copy of the bounded static tree, validates it and exchanges it atomically, verifies the index through HTTP and local HTTPS, and retains the preceding tree. Restore previous version swaps these trees (one snapshot only). Root `index.html` must always remain nonempty; it cannot be deleted or moved. Folder deletion is recursive after confirmation. A stale manifest revision returns a conflict; refresh and reopen the editor rather than overwriting another operator's changes.
+
+Individual upload/download limit: 1 MiB; UTF-8 text editor: 256 KiB. Existing ZIP limits remain unchanged. Files above the individual limit may still be managed as part of ZIP publication (and copied, moved or deleted within existing limits). Read operations require an administrator, same origin and CSRF, and return encoded bytes, never HTML rendered in the panel. File mutations are audited; the worker logs operation/domain, not file contents. All static files remain root-owned and non-writable by tenants. This release adds no tenant file access, PHP source upload, account-level cgroups, real storage quota, trash history, file permissions UI, or public hosting. No database or systemd unit changes. Keep the existing loopback/SSH configuration.
+
+Independent tests: `python3 -B tests/test-static-publish.py`, `bash tests/test-preview-nginx.sh` as a regular user, `go test -race ./...`, `go vet ./...`. Installed acceptance separately: `bash tests/test-auth-live.sh`. The new live and browser cases operate only on generated QA domains and exercise authorization, revision rejection, file CRUD and restoration. Operator sites remain untouched by the tests.

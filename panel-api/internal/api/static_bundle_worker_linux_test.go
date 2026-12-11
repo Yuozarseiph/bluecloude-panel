@@ -15,12 +15,14 @@ func TestStaticBundleWorkerProtocol(t *testing.T) {
 		op, body, reply, want string
 		bad                   bool
 	}{
-		{"list", "", `{"status":"ok","files":[{"path":"index.html","size":3}],"total_bytes":3,"backup_available":false}` + "\n", "ok", false},
+		{"list", "", `{"status":"ok","files":[{"path":"index.html","size":3}],"total_bytes":3,"backup_available":false,"directories":[],"revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}` + "\n", "ok", false},
 		{"publish", "zip bytes\x00", `{"status":"invalid_archive"}` + "\n", "invalid_archive", false},
+		{"edit", `{"action":"mkdir"}`, `{"status":"hosting_conflict"}` + "\n", "hosting_conflict", false},
+		{"read", `{"action":"read"}`, `{"status":"ok","files":[{"path":"index.html","size":3}],"directories":[],"revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","total_bytes":3,"backup_available":false,"content":"YWJj"}` + "\n", "ok", false},
 		{"restore", "", `{"status":"hosting_conflict"}` + "\n", "hosting_conflict", false},
 		{"list", "", `{"status":"ok","files":[],"total_bytes":0}` + "\n", "", true},
 		{"list", "", `{"status":"untrusted"}` + "\n", "", true},
-		{"list", "", strings.Repeat("a", 128*1024+1) + "\n", "", true},
+		{"list", "", strings.Repeat("a", 384*1024+1) + "\n", "", true},
 	} {
 		t.Run(tc.op+tc.want, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "worker.sock")

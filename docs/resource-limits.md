@@ -51,3 +51,5 @@ Read-only cgroup CPU sampling, memory, tasks, per-site caps, optional accounted 
 ## v0.5.5 static publication milestone
 
 The static file manifest reports actual file sizes and total bytes for the selected site. The 8 MiB compressed/32 MiB expanded/256-entry import limits and one-version rollback retention are safety bounds for this operator-only upload operation, not a package storage entitlement, inode quota, or account-level resource limit. All required account-level CPU/RAM/process/EP, I/O/IOPS, disk/inode, bandwidth and service counts remain on the roadmap.
+
+The v0.5.6 individual file transfer bound is 1 MiB and the browser text editor bound is 256 KiB. These are operation safety limits, not plan-level storage quota. Actual file manifest bytes and SHA-256 revision do not measure inode quota, account disk usage or account-level CPU/RAM/process enforcement.

@@ -2,6 +2,8 @@
 """Independent archive, atomic publication and rollback tests; no installed state."""
 import importlib.util
 import io
+import base64
+import json
 import os
 from pathlib import Path
 import stat
@@ -39,6 +41,51 @@ class StaticBundleTests(unittest.TestCase):
 
     def publish(self, data, check=lambda: None):
         publisher.publish(self.site, self.backup, self.pending, data, check, self.owner)
+
+    def edit(self, action, path, check=lambda: None, revision=None, **extra):
+        revision = revision or publisher.manifest(self.site, self.owner)['revision']
+        command = json.dumps(dict(action=action, path=path, revision=revision, **extra)).encode()
+        publisher.edit(self.site, self.backup, self.pending, command, check, self.owner)
+
+    def test_file_manager_roundtrip(self):
+        self.edit('mkdir', 'assets')
+        self.assertIn('assets', publisher.manifest(self.site, self.owner)['directories'])
+        self.edit('create', 'assets/a.txt', content='')
+        self.edit('replace', 'assets/a.txt', content=base64.b64encode(b'updated').decode())
+        m = publisher.manifest(self.site, self.owner)
+        result = publisher.read_file(self.site, json.dumps(dict(action='read', path='assets/a.txt', revision=m['revision'])).encode(), self.owner)
+        self.assertEqual(base64.b64decode(result['content']), b'updated')
+        self.edit('copy', 'assets', destination='second')
+        self.edit('move', 'second/a.txt', destination='second/b.txt')
+        self.assertEqual((self.site/'second/b.txt').read_bytes(), b'updated')
+        self.edit('delete', 'second')
+        self.assertFalse((self.site/'second').exists())
+        publisher.restore(self.site, self.backup, self.pending, lambda: None, self.owner)
+        self.assertEqual((self.site/'second/b.txt').read_bytes(), b'updated')
+
+    def test_revision_and_security(self):
+        before = publisher.manifest(self.site, self.owner)['revision']
+        self.edit('replace', 'index.html', content=base64.b64encode(b'new').decode())
+        self.assertNotEqual(before, publisher.manifest(self.site, self.owner)['revision'])
+        with self.assertRaises(publisher.Conflict): self.edit('mkdir', 'stale', revision=before)
+        for path in ('../escape.txt', '/escape.txt', 'x\\escape.txt', '.env', 'secret.php', 'a//b.txt', 'a/.hidden/x.txt'):
+            with self.subTest(path=path), self.assertRaises((publisher.Invalid, publisher.Conflict)):
+                self.edit('create', path, content='')
+        for action, path, extra in [('delete','index.html',{}),('move','index.html',{'destination':'other.html'}),('replace','index.html',{'content':''}),('create','other.txt',{'content':'!!!'}),('create','big.txt',{'content':base64.b64encode(b'a'*(publisher.MAX_EDIT_FILE+1)).decode()}),('create','INDEX.HTML',{'content':'YQ=='})]:
+            with self.subTest(action=action,path=path), self.assertRaises((publisher.Invalid,publisher.Conflict)):
+                self.edit(action,path,**extra)
+        self.assertEqual((self.site/'index.html').read_bytes(),b'new')
+        self.assertFalse(self.pending.exists())
+        self.assertFalse((self.root/'escape.txt').exists())
+
+    def test_edit_rollback_and_read_refusal(self):
+        def fail(): raise publisher.Conflict('verification failed')
+        with self.assertRaises(publisher.Conflict): self.edit('mkdir','assets',check=fail)
+        self.assertFalse((self.site/'assets').exists())
+        self.assertFalse(self.backup.exists())
+        self.assertFalse(self.pending.exists())
+        (self.site/'bad.txt').symlink_to('/etc/passwd')
+        with self.assertRaises(publisher.Conflict): publisher.read_file(self.site,b'{}',self.owner)
 
     def test_roundtrip(self):
         self.publish(self.good)

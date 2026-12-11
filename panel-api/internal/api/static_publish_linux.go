@@ -20,6 +20,10 @@ func (m *Manager) serveStaticBundle(w http.ResponseWriter, r *http.Request, s st
 		op = "list"
 	case "/api/v1/admin/preview-sites/publish":
 		op = "publish"
+	case "/api/v1/admin/preview-sites/edit":
+		op = "edit"
+	case "/api/v1/admin/preview-sites/read":
+		op = "read"
 	case "/api/v1/admin/preview-sites/restore":
 		op = "restore"
 	default:
@@ -58,17 +62,24 @@ func (m *Manager) serveStaticBundle(w http.ResponseWriter, r *http.Request, s st
 		return true
 	}
 	var data []byte
-	if op == "publish" {
+	if op == "publish" || op == "edit" || op == "read" {
+		limit, media := int64(maxStaticArchive), "application/zip"
+		if op != "publish" {
+			limit, media = maxStaticCommand, "application/json"
+		}
+		if op == "read" {
+			limit = maxStaticReadCommand
+		}
 		ct, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-		if err != nil || ct != "application/zip" || r.Header.Get("Content-Encoding") != "" {
+		if err != nil || ct != media || r.Header.Get("Content-Encoding") != "" {
 			authStatus(w, 415, "unsupported_media_type")
 			return true
 		}
-		if r.ContentLength > maxStaticArchive {
+		if r.ContentLength > limit {
 			authStatus(w, 413, "request_too_large")
 			return true
 		}
-		data, e = io.ReadAll(http.MaxBytesReader(w, r.Body, maxStaticArchive))
+		data, e = io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 		if e != nil {
 			var large *http.MaxBytesError
 			if errors.As(e, &large) {
@@ -111,7 +122,7 @@ func (m *Manager) serveStaticBundle(w http.ResponseWriter, r *http.Request, s st
 		return true
 	}
 	var actor int64
-	if op != "list" {
+	if op != "list" && op != "read" {
 		actor, e = m.store.AuthorizeStaticBundle(r.Context(), d, op, time.Now())
 		if e != nil {
 			managementError(w, e)
@@ -131,7 +142,7 @@ func (m *Manager) serveStaticBundle(w http.ResponseWriter, r *http.Request, s st
 			code = 409
 		}
 	}
-	if op != "list" {
+	if op != "list" && op != "read" {
 		outcome := "failure"
 		if code == 200 {
 			outcome = "success"

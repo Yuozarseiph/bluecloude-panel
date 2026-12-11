@@ -216,7 +216,7 @@ func (s *Store) AuditSiteCreate(ctx context.Context, actorID int64, outcome stri
 
 // Static bundle mutations are audited separately from privileged filesystem changes.
 func (s *Store) AuthorizeStaticBundle(ctx context.Context, d [32]byte, op string, now time.Time) (int64, error) {
-	if op != "publish" && op != "restore" {
+	if op != "publish" && op != "restore" && op != "edit" {
 		return 0, ErrForbidden
 	}
 	tx, e := s.db.BeginTx(ctx, nil)
@@ -234,7 +234,7 @@ func (s *Store) AuthorizeStaticBundle(ctx context.Context, d [32]byte, op string
 	return a.ID, tx.Commit()
 }
 func (s *Store) AuditStaticBundle(ctx context.Context, actorID int64, op, outcome string, now time.Time) error {
-	if (op != "publish" && op != "restore") || (outcome != "success" && outcome != "failure") {
+	if (op != "publish" && op != "restore" && op != "edit") || (outcome != "success" && outcome != "failure") {
 		return ErrForbidden
 	}
 	_, e := s.db.ExecContext(ctx, `INSERT INTO audit_events(actor_user_id,event_code,outcome,created_at) VALUES (?,?,?,?)`, actorID, "site.static."+op, outcome, now.Unix())

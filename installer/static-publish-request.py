@@ -1,6 +1,8 @@
 #!/usr/bin/python3
-"""Bounded admin-only static bundle publication. No shell, user-selected OS paths,
+"""Bounded admin-only static bundle publication and file management. No shell, user-selected OS paths,
 PHP, symlinks, archive permissions, or arbitrary configuration are accepted."""
+import base64
+import binascii
 import ctypes
 import fcntl
 import hashlib
@@ -16,7 +18,7 @@ import subprocess
 import sys
 import zipfile
 
-RELEASE = '0.5.5'
+RELEASE = '0.5.6'
 BASE = Path('/etc/hosting-panel')
 DOCS = Path('/var/lib/bluecloude-preview-sites')
 BACKUPS = DOCS / '.bluecloude-backups'
@@ -25,6 +27,9 @@ MAX_FILE = 8 * 1024**2
 MAX_TOTAL = 32 * 1024**2
 MAX_ENTRIES = 256
 MAX_NODES = 1024
+MAX_EDIT_FILE = 1024**2
+MAX_COMMAND = 1500 * 1024
+MAX_READ_COMMAND = 4096
 LABEL = re.compile(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z')
 COMPONENT = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,99}\Z')
 EXTENSIONS = {'.html', '.css', '.js', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.svg', '.woff', '.woff2', '.txt'}
@@ -64,7 +69,8 @@ def require_path(path, directory, mode, owner=0):
 
 def manifest(root, owner=0):
     require_path(root, True, 0o755, owner)
-    files = []
+    files, directories = [], []
+    digest = hashlib.sha256()
     total = nodes = 0
     seen = set()
     def walk(directory):
@@ -81,17 +87,21 @@ def manifest(root, owner=0):
                 raise Conflict('ambiguous file names')
             seen.add(name.casefold())
             require_path(path, is_dir, 0o755 if is_dir else 0o644, owner)
+            digest.update(json.dumps([name, is_dir, info.st_size if not is_dir else 0], separators=(',', ':')).encode() + b"\n")
             if is_dir:
+                directories.append(name)
                 walk(path)
             else:
                 total += info.st_size
                 if info.st_size > MAX_FILE or total > MAX_TOTAL or len(files) >= MAX_ENTRIES:
                     raise Conflict('existing content exceeds pilot limits')
+                with path.open('rb') as src:
+                    digest.update(hashlib.file_digest(src, 'sha256').digest())
                 files.append({'path': name, 'size': info.st_size})
     walk(root)
     if not any(x['path'] == 'index.html' and x['size'] > 0 for x in files):
         raise Conflict('missing nonempty index.html')
-    return {'files': files, 'total_bytes': total}
+    return {'files': files, 'directories': directories, 'total_bytes': total, 'revision': digest.hexdigest()}
 
 
 def unpack(data, root, owner=0):
@@ -179,7 +189,7 @@ def verify(domain, site):
             raise Conflict('served content mismatch')
 
 
-def publish(site, backup, pending, data, check, owner=0):
+def change_tree(site, backup, pending, prepare, check, owner=0):
     manifest(site, owner)
     if os.path.lexists(backup):
         manifest(backup, owner)
@@ -190,7 +200,8 @@ def publish(site, backup, pending, data, check, owner=0):
     pending.mkdir(mode=0o755)
     swapped = committed = False
     try:
-        unpack(data, pending, owner)
+        prepare(pending)
+        manifest(pending, owner)
         exchange(pending, site)
         swapped = True
         check()
@@ -209,6 +220,110 @@ def publish(site, backup, pending, data, check, owner=0):
         if not committed and os.path.lexists(pending):
             shutil.rmtree(pending)
         raise
+
+
+def publish(site, backup, pending, data, check, owner=0):
+    change_tree(site, backup, pending, lambda root: unpack(data, root, owner), check, owner)
+
+
+def command(data, current, reading=False):
+    try:
+        obj = json.loads(data)
+    except (ValueError, UnicodeError) as err:
+        raise Invalid('invalid command JSON') from err
+    if not isinstance(obj, dict) or not all(isinstance(v, str) for v in obj.values()):
+        raise Invalid('invalid command fields')
+    action = obj.get('action')
+    fields = {'revision', 'action', 'path'}
+    extra = {'read': set(), 'mkdir': set(), 'delete': set(), 'create': {'content'},
+             'replace': {'content'}, 'move': {'destination'}, 'copy': {'destination'}}
+    if action not in extra or set(obj) != fields | extra[action] or reading != (action == 'read'):
+        raise Invalid('unknown command')
+    if obj['revision'] != current['revision']:
+        raise Conflict('stale file inventory; refresh before retrying')
+    files = {f['path']: f['size'] for f in current['files']}
+    dirs = set(current['directories'])
+    path = obj['path']
+    # Path components are validated independently of existence; no dot paths,
+    # absolute names, backslashes, hidden entries or special objects.
+    is_dir = action == 'mkdir' or path in dirs
+    if path.endswith('/'):
+        raise Invalid('noncanonical path')
+    parts(path, is_dir)
+    if action in ('read', 'replace') and path not in files:
+        raise Conflict('file not found')
+    if action in ('delete', 'move', 'copy') and path not in files and path not in dirs:
+        raise Conflict('source not found')
+    if action == 'read' and files[path] > MAX_EDIT_FILE:
+        raise Invalid('individual file download limit')
+    if action in ('create', 'mkdir') and (path in files or path in dirs):
+        raise Conflict('destination exists')
+    if action in ('create', 'mkdir', 'move', 'copy'):
+        dest = obj.get('destination', path)
+        if dest.endswith('/'):
+            raise Invalid('noncanonical destination')
+        parts(dest, is_dir)
+        if dest in files or dest in dirs or dest.startswith(path + '/') and action in ('move', 'copy'):
+            raise Conflict('destination exists or is within source')
+        parent = dest.rpartition('/')[0]
+        if parent and parent not in dirs:
+            raise Conflict('parent directory not found')
+    if action in ('create', 'replace'):
+        try:
+            content = base64.b64decode(obj['content'], validate=True)
+        except (ValueError, binascii.Error) as err:
+            raise Invalid('invalid file content') from err
+        if len(content) > MAX_EDIT_FILE:
+            raise Invalid('individual file size limit')
+        obj['decoded'] = content
+    # The canonical root index is mandatory; never delete or move it.
+    if path == 'index.html' and action in ('delete', 'move'):
+        raise Invalid('root index cannot be removed')
+    return obj
+
+
+def edit(site, backup, pending, data, check, owner=0):
+    current = manifest(site, owner)
+    obj = command(data, current)
+    action, path = obj['action'], obj['path']
+    def prepare(root):
+        # All source paths were verified as root-owned, non-writable by tenants,
+        # regular files or directories under the shared hosting lock.
+        shutil.copytree(site, root, dirs_exist_ok=True)
+        target = root.joinpath(*path.split('/'))
+        if action == 'mkdir':
+            target.mkdir(mode=0o755)
+        elif action in ('create', 'replace'):
+            with target.open('xb' if action == 'create' else 'wb') as out:
+                out.write(obj['decoded'])
+                out.flush()
+                os.fsync(out.fileno())
+        elif action == 'delete':
+            if target.is_dir():
+                shutil.rmtree(target)
+            else:
+                target.unlink()
+        elif action in ('move', 'copy'):
+            dest = root.joinpath(*obj['destination'].split('/'))
+            if action == 'move':
+                target.rename(dest)
+            elif target.is_dir():
+                shutil.copytree(target, dest)
+            else:
+                shutil.copyfile(target, dest)
+    change_tree(site, backup, pending, prepare, check, owner)
+
+
+def read_file(site, data, owner=0):
+    current = manifest(site, owner)
+    obj = command(data, current, reading=True)
+    path = site.joinpath(*obj['path'].split('/'))
+    with path.open('rb') as src:
+        content = src.read(MAX_EDIT_FILE + 1)
+    if len(content) > MAX_EDIT_FILE:
+        raise Invalid('individual file download limit')
+    current['content'] = base64.b64encode(content).decode('ascii')
+    return current
 
 
 def restore(site, backup, pending, check, owner=0):
@@ -234,8 +349,8 @@ def main():
         size = int(n)
     except (ValueError, UnicodeError) as err:
         raise Invalid('invalid header') from err
-    if (op not in {'list', 'publish', 'restore'} or not valid_domain(domain) or
-            not (0 < size <= MAX_ARCHIVE if op == 'publish' else size == 0)):
+    if (op not in {'list', 'publish', 'restore', 'edit', 'read'} or not valid_domain(domain) or
+            not (0 < size <= MAX_ARCHIVE if op == 'publish' else 0 < size <= MAX_COMMAND if op == 'edit' else 0 < size <= MAX_READ_COMMAND if op == 'read' else size == 0)):
         raise Invalid('invalid operation')
     data = sys.stdin.buffer.read(size)
     signal.alarm(0)
@@ -271,7 +386,9 @@ def main():
             publish(site, backup, pending, data, lambda: verify(domain, site))
         elif op == 'restore':
             restore(site, backup, pending, lambda: verify(domain, site))
-        result = manifest(site)
+        elif op == 'edit':
+            edit(site, backup, pending, data, lambda: verify(domain, site))
+        result = read_file(site, data) if op == 'read' else manifest(site)
         result['backup_available'] = os.path.lexists(backup)
         result['status'] = 'ok'
         print(f'Static bundle {op}: {domain}', file=sys.stderr)

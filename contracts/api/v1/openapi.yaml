@@ -824,6 +824,64 @@ paths:
         '429': {description: Another hosting request is running}
         '503': {description: Unknown result; refresh before retrying}
 
+  /admin/preview-sites/edit:
+    post:
+      operationId: editStaticFile
+      description: Administrator only. Create, replace, copy, move, or delete an allowlisted static file or directory using relative paths and a current manifest revision. Mutations atomically exchange the full tree, verify HTTP and local HTTPS index, and retain one previous version. The root index.html cannot be removed. Maximum 1 MiB decoded per individual upload.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: domain, in: query, required: true, schema: {type: string, maxLength: 253}}
+        - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/StaticFileEdit'}
+      responses:
+        '200':
+          description: Updated and verified manifest
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/StaticBundleManifest'}
+        '400': {description: Invalid domain, path, operation or content}
+        '401': {description: Authentication required}
+        '403': {description: Administrator, Origin or CSRF required}
+        '404': {description: Website not found}
+        '409': {description: Stale revision, conflict, reserved domain, busy or review required}
+        '413': {description: Request exceeds safety bound}
+        '415': {description: Expected application/json}
+        '429': {description: Another hosting request is running}
+        '503': {description: Unknown result; refresh before retrying}
+
+  /admin/preview-sites/read:
+    post:
+      operationId: readStaticFile
+      description: Administrator only. Return base64 bytes for a single existing static file of at most 1 MiB using a current manifest revision. Origin and CSRF are required even for this POST read. No arbitrary OS path or PHP source is accessible.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: domain, in: query, required: true, schema: {type: string, maxLength: 253}}
+        - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/StaticFileRead'}
+      responses:
+        '200':
+          description: File bytes encoded as base64 with current manifest
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/StaticBundleManifest'}
+        '400': {description: Invalid domain, path, operation or content}
+        '401': {description: Authentication required}
+        '403': {description: Administrator, Origin or CSRF required}
+        '404': {description: Website not found}
+        '409': {description: Stale revision, conflict, reserved domain, busy or review required}
+        '413': {description: Request exceeds safety bound}
+        '415': {description: Expected application/json}
+        '429': {description: Another hosting request is running}
+        '503': {description: Unknown result; refresh before retrying}
+
   /admin/hosting:
     get:
       operationId: listHostingAccounts
@@ -995,7 +1053,7 @@ components:
   schemas:
     StaticBundleManifest:
       type: object
-      required: [status, files, total_bytes, backup_available]
+      required: [status, files, directories, revision, total_bytes, backup_available]
       additionalProperties: false
       properties:
         status: {type: string, enum: [ok]}
@@ -1009,8 +1067,33 @@ components:
             properties:
               path: {type: string, maxLength: 240}
               size: {type: integer, minimum: 0, maximum: 8388608}
+        directories:
+          type: array
+          maxItems: 1024
+          items: {type: string, maxLength: 240}
+        revision: {type: string, pattern: '^[a-f0-9]{64}$', description: Content and path revision of the static tree}
+        content: {type: string, format: byte, maxLength: 1398104, description: Present only in a successful read response}
         total_bytes: {type: integer, minimum: 0, maximum: 33554432}
         backup_available: {type: boolean}
+    StaticFileRead:
+      type: object
+      additionalProperties: false
+      required: [action, path, revision]
+      properties:
+        action: {type: string, enum: [read]}
+        path: {type: string, maxLength: 240}
+        revision: {type: string, pattern: '^[a-f0-9]{64}$'}
+    StaticFileEdit:
+      type: object
+      additionalProperties: false
+      required: [action, path, revision]
+      description: Content is required for create/replace only; destination is required for move/copy only. Other actions accept neither. Paths are relative to the selected root, without trailing slash.
+      properties:
+        action: {type: string, enum: [mkdir, create, replace, copy, move, delete]}
+        path: {type: string, maxLength: 240}
+        revision: {type: string, pattern: '^[a-f0-9]{64}$'}
+        content: {type: string, format: byte, maxLength: 1398104}
+        destination: {type: string, maxLength: 240}
     RuntimeStatistics:
       type: object
       required: [scope, sampled_at, sites]

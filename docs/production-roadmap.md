@@ -43,3 +43,5 @@ The v0.5.3 single-runtime pilot passed live acceptance. v0.5.4 adds ownership-sc
 
 
 v0.5.4 passed actual two-runtime and ownership-scoped statistics acceptance. v0.5.5 prioritizes administrator-only static ZIP publication and rollback to enable real local website testing; it deliberately does not open tenant writes, general PHP execution, public listeners, or mark Gate B complete. Account-level resource enforcement and real Linux ownership remain prerequisites for the general File Manager and dynamic customer workloads.
+
+The operator reports v0.5.5 live acceptance passed and demonstrated the uploaded static website in a browser. v0.5.6 adds administrator-only per-file management using the existing static publication boundary. Shared account resource enforcement, tenant-owned roots and safe general PHP remain mandatory before customer-controlled dynamic hosting; do not mark Gate B complete.

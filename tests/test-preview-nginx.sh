@@ -89,6 +89,41 @@ for d in demo.test other.test; do
 done
 if curl --noproxy '*' -fsS --max-time 3 --cacert "$work/certs/demo.test/cert.pem" --resolve "unknown.test:$tlsport:127.0.0.1" "https://unknown.test:$tlsport/" >/dev/null 2>&1; then exit 1; fi
 echo 'PASS: actual Nginx serves two separate static preview roots over HTTP and verified HTTPS; rejects unknown host, POST and unsupported paths.' 
+# Only the disposable fixtures above contain deliberately unsafe objects.
+rm -- "$work/docs/demo.test/assets/secret.php" "$work/docs/demo.test/assets/.hidden.txt" "$work/docs/demo.test/assets/link.txt"
+python3 -B - "$ROOT/installer/static-publish-request.py" "$work" "$port" "$tlsport" <<'FILE_MANAGER'
+import base64,importlib.util,json,os,subprocess,sys
+from pathlib import Path
+spec=importlib.util.spec_from_file_location('publisher',sys.argv[1])
+p=importlib.util.module_from_spec(spec);spec.loader.exec_module(p)
+work=Path(sys.argv[2]);site=work/'docs/demo.test';backup=work/'backup';pending=work/'pending';owner=os.getuid()
+original=(site/'index.html').read_bytes()
+other=(work/'docs/other.test/index.html').read_bytes()
+def web(domain,route,https=False):
+    port=sys.argv[4] if https else sys.argv[3]
+    cmd=['curl','--noproxy','*','-fsS','--max-time','4','--resolve',f'{domain}:{port}:127.0.0.1']
+    if https: cmd+=['--cacert',str(work/'certs'/domain/'cert.pem')]
+    return subprocess.check_output(cmd+[f'{"https" if https else "http"}://{domain}:{port}{route}'])
+def verify():
+    for https in (False,True):
+        assert web('demo.test','/',https)==(site/'index.html').read_bytes()
+        assert web('other.test','/',https)==other
+revision=p.manifest(site,owner)['revision']
+new=b'<!doctype html><h1>Updated by File Manager</h1>'
+cmd=dict(action='replace',path='index.html',revision=revision,content=base64.b64encode(new).decode())
+p.edit(site,backup,pending,json.dumps(cmd).encode(),verify,owner)
+assert web('demo.test','/')==new
+revision=p.manifest(site,owner)['revision']
+cmd=dict(action='create',path='assets/new.txt',revision=revision,content=base64.b64encode(b'New file').decode())
+p.edit(site,backup,pending,json.dumps(cmd).encode(),verify,owner)
+assert web('demo.test','/assets/new.txt',True)==b'New file'
+p.restore(site,backup,pending,verify,owner)
+assert not (site/'assets/new.txt').exists()
+assert web('demo.test','/',True)==new
+assert web('other.test','/',True)==other
+assert original!=new
+print('PASS: actual Nginx serves edited index and newly uploaded file; atomic restore and peer website unchanged.')
+FILE_MANAGER
 # Verify the installed helper's independent parser without root or live writes.
 python3 -B - "$ROOT/installer/site-create-request.py" <<'WORKER'
 import importlib.util,sys

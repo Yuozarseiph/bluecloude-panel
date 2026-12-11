@@ -5,7 +5,7 @@ set -Eeuo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd "$ROOT"
 [[ $# == 0 ]] || { echo 'Usage: bash tests/test-auth-live.sh' >&2; exit 1; }
-[[ $(cat /etc/hosting-panel/phase0-installed) == 0.5.5 ]]
+[[ $(cat /etc/hosting-panel/phase0-installed) == 0.5.6 ]]
 if [[ -f /opt/hosting-panel/current/build-manifest/git-commit ]]; then
     deployed=$(cat /opt/hosting-panel/current/build-manifest/git-commit)
     [[ $deployed =~ ^[0-9a-f]{40}$ ]] || { echo 'Invalid deployed Git revision.' >&2; exit 1; }
@@ -40,7 +40,7 @@ sudo -v
 # The private file contains real credentials only during this interactive test.
 # Neither credentials nor session tokens are printed or passed as CLI arguments.
 python3 - "$port" "$cert" "$credential_dir/credentials.json" <<'PY'
-import getpass, http.client, json, os, ssl, subprocess, sys, time, secrets, io, zipfile
+import getpass, http.client, json, os, ssl, subprocess, sys, time, secrets, io, zipfile, base64
 port, cert, credential_file = sys.argv[1:]
 port = int(port)
 origin = f'https://127.0.0.1:{port}'
@@ -59,7 +59,7 @@ def call(method, path, body=None, cookie=None, csrf=None, origin_header=None):
     try:
         conn.request(method, '/api/v1/'+path, body=body, headers=headers)
         response = conn.getresponse()
-        raw = response.read(131072)
+        raw = response.read(2*1024*1024)
         return response.status, json.loads(raw), response.getheader('Set-Cookie')
     finally: conn.close()
 def expect(response, status, label):
@@ -176,6 +176,37 @@ try:
         assert web('/')==html and web('/assets/site.css')==css
         expect(call('POST',restore_path,b'',cookie=cookie,csrf=csrf),200,'leave original QA page active')
         assert web('/')==original
+        edit_path='admin/preview-sites/edit?domain='+qa_domain
+        read_path='admin/preview-sites/read?domain='+qa_domain
+        m=expect(call('GET',files_path,cookie=cookie),200,'file manager initial revision')[1]
+        def cmd(action,path,**extra): return dict(action=action,path=path,revision=m['revision'],**extra)
+        expect(call('POST',edit_path,cmd('mkdir','assets'),cookie=cookie),403,'file operations require CSRF')
+        expect(call('POST',edit_path,cmd('mkdir','assets'),cookie=uc,csrf=us['csrf_token']),403,'normal user denied file edits')
+        expect(call('POST',read_path,cmd('read','index.html'),cookie=uc,csrf=us['csrf_token']),403,'normal user denied file download')
+        expect(call('POST',read_path,cmd('read','index.html')),401,'anonymous file download denied')
+        initial_revision=m['revision']
+        downloaded=expect(call('POST',read_path,cmd('read','index.html'),cookie=cookie,csrf=csrf),200,'download existing website file')[1]
+        assert base64.b64decode(downloaded['content'])==original
+        m=expect(call('POST',edit_path,cmd('mkdir','assets'),cookie=cookie,csrf=csrf),200,'create real website folder')[1]
+        assert 'assets' in m['directories']
+        expect(call('POST',edit_path,dict(action='mkdir',path='stale',revision=initial_revision),cookie=cookie,csrf=csrf),409,'stale file revision denied')
+        expect(call('POST',edit_path,cmd('create','../escape.txt',content=''),cookie=cookie,csrf=csrf),400,'reject traversal in file manager')
+        expect(call('POST',edit_path,cmd('create','assets/test.php',content=''),cookie=cookie,csrf=csrf),400,'reject PHP in file manager')
+        content=b'body{color:purple}'
+        m=expect(call('POST',edit_path,cmd('create','assets/custom.css',content=base64.b64encode(content).decode()),cookie=cookie,csrf=csrf),200,'upload individual website file')[1]
+        assert web('/assets/custom.css')==content
+        m=expect(call('POST',edit_path,cmd('replace','assets/custom.css',content='Ym9keXtjb2xvcjpibHVlfQ=='),cookie=cookie,csrf=csrf),200,'edit individual file')[1]
+        assert web('/assets/custom.css')==b'body{color:blue}'
+        m=expect(call('POST',edit_path,cmd('copy','assets/custom.css',destination='assets/copy.css'),cookie=cookie,csrf=csrf),200,'copy file')[1]
+        m=expect(call('POST',edit_path,cmd('move','assets/copy.css',destination='assets/renamed.css'),cookie=cookie,csrf=csrf),200,'rename file')[1]
+        assert web('/assets/renamed.css')==b'body{color:blue}'
+        m=expect(call('POST',edit_path,cmd('delete','assets'),cookie=cookie,csrf=csrf),200,'delete folder and contents')[1]
+        assert not m['directories'] and len(m['files'])==1 and web('/')==original
+        m=expect(call('POST',restore_path,b'',cookie=cookie,csrf=csrf),200,'restore deleted folder from previous version')[1]
+        assert web('/assets/renamed.css')==b'body{color:blue}'
+        expect(call('POST',restore_path,b'',cookie=cookie,csrf=csrf),200,'return QA to original page')
+        assert web('/')==original
+
         subprocess.run(['sudo','bash','installer/provision-php-preview.sh','enable',runtime_fixture],check=True)
         runtime_enabled=True
         subprocess.run(['sudo','bash','tests/test-php-live.sh','--require-peer'],check=True)
@@ -313,4 +344,4 @@ rm -f -- "$credential_dir/credentials.json"
 cd ..
 sudo bash tests/test-preview-live.sh
 sudo bash tests/test-php-live.sh
-echo 'Live authentication, custom roles, hosting ownership, site creation, static ZIP publication and rollback, runtime statistics, multi-runtime isolation, PHP preview and Chromium checks passed.'
+echo 'Live authentication, custom roles, hosting ownership, site creation, static ZIP publication and rollback, file manager, runtime statistics, multi-runtime isolation, PHP preview and Chromium checks passed.'
