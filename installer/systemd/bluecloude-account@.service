@@ -16,6 +16,6 @@ PrivateTmp=yes
 PrivateDevices=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
-ReadWritePaths=/home /etc/systemd/system /etc/passwd /etc/group /etc/shadow /etc/gshadow /etc/subuid /etc/subgid /etc/hosting-panel /var/lib/hosting-panel-homes /run/lock
+ReadWritePaths=/home /etc /var/lib/hosting-panel-homes /run/lock
 RestrictAddressFamilies=AF_UNIX
 UMask=0022
