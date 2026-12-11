@@ -71,7 +71,7 @@ def main() -> int:
             # Verify exact escaped GRANT syntax (underscore escaped as \_, no wildcard).
             for host in ("localhost", "127.0.0.1"):
                 grants = subprocess.run(
-                    ["mariadb", "--batch", "--skip-column-names", "-e", f"SHOW GRANTS FOR '{a['db_user']}'@'{host}';"],
+                    ["mariadb", "--raw", "--batch", "--skip-column-names", "-e", f"SHOW GRANTS FOR '{a['db_user']}'@'{host}';"],
                     capture_output=True,
                     text=True,
                     check=True,
