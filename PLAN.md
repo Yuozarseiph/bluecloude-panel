@@ -403,3 +403,13 @@ Initial inventory: the static worker and API currently derive paths from the leg
 - The operator confirmed ownership of the existing preview site. The installed v0.5.14 administrator API assigned it to the designated hosting account, confirmed it as the primary domain and saved the desired `public_html` root. The current service route still points to the legacy document root.
 - The operator staging command created the account's Linux home and verified a private staging copy with a journal. The stage directory has mode 0700. The installed API and Nginx remained active, and the existing site's HTTP check passed. The staged content and journal remain on the VM for the next step.
 - The next gate is a coordinated switch of the installed API/worker and Nginx paths with the existing PHP isolation and rollback behavior preserved. Recheck the stored ownership and content revision before switching. Reuse the disposable route test as regression coverage.
+
+#### Requested installed cutover for bluecloude.test
+
+| Step | State | Acceptance |
+| --- | --- | --- |
+| Review saved ownership, staging journal and deployed configuration | In progress | Confirm staged and active revisions match. Inventory every listener and file consumer. |
+| Integrate the active path and recovery | Pending | Nginx HTTP/TLS, File Manager path and inventory must agree. Keep the existing PHP service isolated and guard ownership transfer. |
+| Apply to the VM and drill rollback | Pending | Exercise the live site over HTTP/TLS, fixed PHP runtime and a reversible File Manager edit. Verify a return to the old route and then the intended final route. |
+
+The tested disposable design mounts the account directory, so an atomic exchange of a child document root remains visible. The installed service must use the same boundary. Mounting the document-root inode itself would break File Manager atomic edits.
