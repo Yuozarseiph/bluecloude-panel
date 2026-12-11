@@ -16,9 +16,10 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
 import zipfile
 
-RELEASE = '0.5.6'
+RELEASE = '0.5.7'
 BASE = Path('/etc/hosting-panel')
 DOCS = Path('/var/lib/bluecloude-preview-sites')
 BACKUPS = DOCS / '.bluecloude-backups'
@@ -29,7 +30,8 @@ MAX_ENTRIES = 256
 MAX_NODES = 1024
 MAX_EDIT_FILE = 1024**2
 MAX_COMMAND = 1500 * 1024
-MAX_READ_COMMAND = 4096
+MAX_READ_COMMAND = 8192
+MAX_BATCH = 16
 LABEL = re.compile(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z')
 COMPONENT = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,99}\Z')
 EXTENSIONS = {'.html', '.css', '.js', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.svg', '.woff', '.woff2', '.txt'}
@@ -67,7 +69,7 @@ def require_path(path, directory, mode, owner=0):
     return info
 
 
-def manifest(root, owner=0):
+def manifest(root, owner=0, require_index=True):
     require_path(root, True, 0o755, owner)
     files, directories = [], []
     digest = hashlib.sha256()
@@ -99,12 +101,12 @@ def manifest(root, owner=0):
                     digest.update(hashlib.file_digest(src, 'sha256').digest())
                 files.append({'path': name, 'size': info.st_size})
     walk(root)
-    if not any(x['path'] == 'index.html' and x['size'] > 0 for x in files):
+    if require_index and not any(x['path'] == 'index.html' and x['size'] > 0 for x in files):
         raise Conflict('missing nonempty index.html')
     return {'files': files, 'directories': directories, 'total_bytes': total, 'revision': digest.hexdigest()}
 
 
-def unpack(data, root, owner=0):
+def unpack(data, root, owner=0, require_index=True):
     if not 0 < len(data) <= MAX_ARCHIVE:
         raise Invalid('archive size')
     # root is freshly created under a private, root-owned backup directory.
@@ -141,7 +143,7 @@ def unpack(data, root, owner=0):
             total += item.file_size
             if item.file_size > MAX_FILE or total > MAX_TOTAL or (directory and item.file_size):
                 raise Invalid('uncompressed size limit')
-        if known.get('index.html') != ('index.html', False):
+        if require_index and known.get('index.html') != ('index.html', False):
             raise Invalid('root index.html required')
         for item in entries:
             directory = item.is_dir()
@@ -161,7 +163,7 @@ def unpack(data, root, owner=0):
                     raise Invalid('truncated archive')
                 dest.flush()
                 os.fsync(dest.fileno())
-    return manifest(root, owner)
+    return manifest(root, owner, require_index)
 
 
 def exchange(a, b):
@@ -236,7 +238,7 @@ def command(data, current, reading=False):
     action = obj.get('action')
     fields = {'revision', 'action', 'path'}
     extra = {'read': set(), 'mkdir': set(), 'delete': set(), 'create': {'content'},
-             'replace': {'content'}, 'move': {'destination'}, 'copy': {'destination'}}
+             'replace': {'content'}, 'move': {'destination'}, 'copy': {'destination'}, 'extract': {'content'}}
     if action not in extra or set(obj) != fields | extra[action] or reading != (action == 'read'):
         raise Invalid('unknown command')
     if obj['revision'] != current['revision']:
@@ -246,15 +248,18 @@ def command(data, current, reading=False):
     path = obj['path']
     # Path components are validated independently of existence; no dot paths,
     # absolute names, backslashes, hidden entries or special objects.
-    is_dir = action == 'mkdir' or path in dirs
+    is_dir = action in ('mkdir', 'extract') or path in dirs
     if path.endswith('/'):
         raise Invalid('noncanonical path')
-    parts(path, is_dir)
+    if action != 'extract' or path:
+        parts(path, is_dir)
+    if action == 'extract' and path and path not in dirs:
+        raise Conflict('extraction folder not found')
     if action in ('read', 'replace') and path not in files:
         raise Conflict('file not found')
     if action in ('delete', 'move', 'copy') and path not in files and path not in dirs:
         raise Conflict('source not found')
-    if action == 'read' and files[path] > MAX_EDIT_FILE:
+    if action == 'read' and files[path] > MAX_FILE:
         raise Invalid('individual file download limit')
     if action in ('create', 'mkdir') and (path in files or path in dirs):
         raise Conflict('destination exists')
@@ -268,7 +273,7 @@ def command(data, current, reading=False):
         parent = dest.rpartition('/')[0]
         if parent and parent not in dirs:
             raise Conflict('parent directory not found')
-    if action in ('create', 'replace'):
+    if action in ('create', 'replace', 'extract'):
         try:
             content = base64.b64decode(obj['content'], validate=True)
         except (ValueError, binascii.Error) as err:
@@ -282,46 +287,119 @@ def command(data, current, reading=False):
     return obj
 
 
+def apply_command(root, obj, owner):
+    action, path = obj['action'], obj['path']
+    target = root.joinpath(*path.split('/'))
+    if action == 'mkdir':
+        target.mkdir(mode=0o755)
+    elif action in ('create', 'replace'):
+        with target.open('xb' if action == 'create' else 'wb') as out:
+            out.write(obj['decoded'])
+            out.flush()
+            os.fsync(out.fileno())
+    elif action == 'delete':
+        if target.is_dir():
+            shutil.rmtree(target)
+        else:
+            target.unlink()
+    elif action in ('move', 'copy'):
+        dest = root.joinpath(*obj['destination'].split('/'))
+        if action == 'move':
+            target.rename(dest)
+        elif target.is_dir():
+            shutil.copytree(target, dest)
+        else:
+            shutil.copyfile(target, dest)
+    elif action == 'extract':
+        # Extract to a private temporary directory, never directly into the
+        # live tree. Existing directories can be merged, files cannot be overwritten.
+        with tempfile.TemporaryDirectory(prefix='.extract-', dir=root.parent) as temp:
+            fragment = Path(temp) / 'files'
+            fragment.mkdir(mode=0o755)
+            unpack(obj['decoded'], fragment, owner, require_index=False)
+            def merge(src, dest):
+                for item in src.iterdir():
+                    out = dest / item.name
+                    if item.is_dir() and out.is_dir():
+                        merge(item, out)
+                    elif os.path.lexists(out):
+                        raise Conflict('archive destination exists')
+                    else:
+                        item.rename(out)
+            merge(fragment, target)
+
+
 def edit(site, backup, pending, data, check, owner=0):
     current = manifest(site, owner)
-    obj = command(data, current)
-    action, path = obj['action'], obj['path']
+    try:
+        payload = json.loads(data)
+    except (ValueError, UnicodeError) as err:
+        raise Invalid('invalid command JSON') from err
+    if isinstance(payload, dict) and payload.get('action') == 'batch':
+        if set(payload) != {'action', 'revision', 'commands'} or not isinstance(payload['commands'], list) or not 1 <= len(payload['commands']) <= MAX_BATCH:
+            raise Invalid('invalid batch')
+        if payload['revision'] != current['revision']:
+            raise Conflict('stale file inventory; refresh before retrying')
+        commands = payload['commands']
+        if not all(isinstance(item, dict) and 'revision' not in item and item.get('action') != 'extract' for item in commands):
+            raise Invalid('invalid batch member')
+    else:
+        # Legacy single command remains supported.
+        commands = None
+        single = command(data, current)
     def prepare(root):
-        # All source paths were verified as root-owned, non-writable by tenants,
-        # regular files or directories under the shared hosting lock.
         shutil.copytree(site, root, dirs_exist_ok=True)
-        target = root.joinpath(*path.split('/'))
-        if action == 'mkdir':
-            target.mkdir(mode=0o755)
-        elif action in ('create', 'replace'):
-            with target.open('xb' if action == 'create' else 'wb') as out:
-                out.write(obj['decoded'])
-                out.flush()
-                os.fsync(out.fileno())
-        elif action == 'delete':
-            if target.is_dir():
-                shutil.rmtree(target)
-            else:
-                target.unlink()
-        elif action in ('move', 'copy'):
-            dest = root.joinpath(*obj['destination'].split('/'))
-            if action == 'move':
-                target.rename(dest)
-            elif target.is_dir():
-                shutil.copytree(target, dest)
-            else:
-                shutil.copyfile(target, dest)
+        if commands is None:
+            apply_command(root, single, owner)
+        else:
+            # Validate each step against the staged tree, not the live tree.
+            # A failing member discards the entire stage; one snapshot per batch.
+            staged = current
+            uploaded = 0
+            for item in commands:
+                obj = command(json.dumps(dict(item, revision=staged['revision'])).encode(), staged)
+                uploaded += len(obj.get('decoded', b''))
+                if uploaded > MAX_EDIT_FILE:
+                    raise Invalid('batch upload size limit')
+                apply_command(root, obj, owner)
+                staged = manifest(root, owner)
     change_tree(site, backup, pending, prepare, check, owner)
 
 
 def read_file(site, data, owner=0):
     current = manifest(site, owner)
-    obj = command(data, current, reading=True)
-    path = site.joinpath(*obj['path'].split('/'))
-    with path.open('rb') as src:
-        content = src.read(MAX_EDIT_FILE + 1)
-    if len(content) > MAX_EDIT_FILE:
-        raise Invalid('individual file download limit')
+    try:
+        payload = json.loads(data)
+    except (ValueError, UnicodeError) as err:
+        raise Invalid('invalid command JSON') from err
+    if isinstance(payload, dict) and payload.get('action') == 'archive':
+        paths = payload.get('paths')
+        if set(payload) != {'action', 'paths', 'revision'} or not isinstance(paths, list) or not 1 <= len(paths) <= MAX_BATCH or not all(isinstance(p, str) for p in paths):
+            raise Invalid('invalid archive selection')
+        if payload['revision'] != current['revision']:
+            raise Conflict('stale file inventory')
+        names = {f['path'] for f in current['files']} | set(current['directories'])
+        if any(p not in names and p != '' for p in paths) or ('' in paths and paths != ['']):
+            raise Invalid('unknown archive path')
+        chosen = sorted(n for n in names if any(p == '' or n == p or n.startswith(p + '/') for p in paths))
+        if len(chosen) > MAX_ENTRIES:
+            raise Invalid('archive export entry limit')
+        out = io.BytesIO()
+        with zipfile.ZipFile(out, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+            for name in chosen:
+                archive.write(site.joinpath(*name.split('/')), arcname=name)
+                if out.tell() > MAX_ARCHIVE:
+                    raise Invalid('archive export size limit')
+        content = out.getvalue()
+        if len(content) > MAX_ARCHIVE:
+            raise Invalid('archive export size limit')
+    else:
+        obj = command(data, current, reading=True)
+        path = site.joinpath(*obj['path'].split('/'))
+        with path.open('rb') as src:
+            content = src.read(MAX_FILE + 1)
+        if len(content) > MAX_FILE:
+            raise Invalid('individual file download limit')
     current['content'] = base64.b64encode(content).decode('ascii')
     return current
 

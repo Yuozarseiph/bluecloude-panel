@@ -827,7 +827,7 @@ paths:
   /admin/preview-sites/edit:
     post:
       operationId: editStaticFile
-      description: Administrator only. Create, replace, copy, move, or delete an allowlisted static file or directory using relative paths and a current manifest revision. Mutations atomically exchange the full tree, verify HTTP and local HTTPS index, and retain one previous version. The root index.html cannot be removed. Maximum 1 MiB decoded per individual upload.
+      description: Administrator only. Create, replace, copy, move, or delete an allowlisted static file or directory using relative paths and a current manifest revision. Mutations atomically exchange the full tree, verify HTTP and local HTTPS index, and retain one previous version. The root index.html cannot be removed. Supports a batch of up to 16 file operations or a ZIP extract into an existing directory (no overwrites). Maximum 1 MiB decoded per upload or total per batch; request body limited to 1500 KiB.
       security: [{sessionCookie: []}]
       parameters:
         - {name: domain, in: query, required: true, schema: {type: string, maxLength: 253}}
@@ -856,7 +856,7 @@ paths:
   /admin/preview-sites/read:
     post:
       operationId: readStaticFile
-      description: Administrator only. Return base64 bytes for a single existing static file of at most 1 MiB using a current manifest revision. Origin and CSRF are required even for this POST read. No arbitrary OS path or PHP source is accessible.
+      description: Administrator only. Return base64 bytes for a single existing static file or a ZIP of selected files and folders, at most 8 MiB, using a current manifest revision. Origin and CSRF are required even for this POST read. No arbitrary OS path or PHP source is accessible.
       security: [{sessionCookie: []}]
       parameters:
         - {name: domain, in: query, required: true, schema: {type: string, maxLength: 253}}
@@ -1072,28 +1072,62 @@ components:
           maxItems: 1024
           items: {type: string, maxLength: 240}
         revision: {type: string, pattern: '^[a-f0-9]{64}$', description: Content and path revision of the static tree}
-        content: {type: string, format: byte, maxLength: 1398104, description: Present only in a successful read response}
+        content: {type: string, format: byte, maxLength: 11184812, description: Present only in a successful read response}
         total_bytes: {type: integer, minimum: 0, maximum: 33554432}
         backup_available: {type: boolean}
     StaticFileRead:
-      type: object
-      additionalProperties: false
-      required: [action, path, revision]
-      properties:
-        action: {type: string, enum: [read]}
-        path: {type: string, maxLength: 240}
-        revision: {type: string, pattern: '^[a-f0-9]{64}$'}
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [action, path, revision]
+          properties:
+            action: {type: string, enum: [read]}
+            path: {type: string, maxLength: 240}
+            revision: {type: string, pattern: '^[a-f0-9]{64}$'}
+        - type: object
+          additionalProperties: false
+          required: [action, paths, revision]
+          properties:
+            action: {type: string, enum: [archive]}
+            paths:
+              type: array
+              minItems: 1
+              maxItems: 16
+              items: {type: string, maxLength: 240}
+              description: Relative file or directory paths; a single empty string selects the entire tree.
+            revision: {type: string, pattern: '^[a-f0-9]{64}$'}
     StaticFileEdit:
-      type: object
-      additionalProperties: false
-      required: [action, path, revision]
-      description: Content is required for create/replace only; destination is required for move/copy only. Other actions accept neither. Paths are relative to the selected root, without trailing slash.
-      properties:
-        action: {type: string, enum: [mkdir, create, replace, copy, move, delete]}
-        path: {type: string, maxLength: 240}
-        revision: {type: string, pattern: '^[a-f0-9]{64}$'}
-        content: {type: string, format: byte, maxLength: 1398104}
-        destination: {type: string, maxLength: 240}
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [action, path, revision]
+          properties:
+            action: {type: string, enum: [mkdir, create, replace, copy, move, delete, extract]}
+            path: {type: string, maxLength: 240}
+            revision: {type: string, pattern: '^[a-f0-9]{64}$'}
+            content: {type: string, format: byte, maxLength: 1398104}
+            destination: {type: string, maxLength: 240}
+          description: Content required for create, replace and extract; destination for copy/move only. Extract permits empty path for root. All other paths must be relative and nonempty.
+        - type: object
+          additionalProperties: false
+          required: [action, revision, commands]
+          properties:
+            action: {type: string, enum: [batch]}
+            revision: {type: string, pattern: '^[a-f0-9]{64}$'}
+            commands:
+              type: array
+              minItems: 1
+              maxItems: 16
+              items:
+                type: object
+                additionalProperties: false
+                required: [action, path]
+                properties:
+                  action: {type: string, enum: [mkdir, create, replace, copy, move, delete]}
+                  path: {type: string, maxLength: 240}
+                  content: {type: string, format: byte, maxLength: 1398104}
+                  destination: {type: string, maxLength: 240}
+          description: All commands are applied to a staged tree; failure discards the entire batch. Each member follows single-command content/destination rules.
     RuntimeStatistics:
       type: object
       required: [scope, sampled_at, sites]

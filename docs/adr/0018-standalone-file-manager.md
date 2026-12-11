@@ -1,0 +1,3 @@
+# ADR 0018 — Standalone static file workspace
+
+Separate file operations from domain management. Retain the administrator-only static publisher, reauthorization, CSRF, fixed document roots and shared hosting lock. Add staged atomic batches (up to 16 commands), safe ZIP extraction without overwrites, bounded download ZIP, folder navigation and multi-selection. Keep per-upload batch size 1 MiB in UI, request limit 1500 KiB, download/export size 8 MiB; existing tree limits remain. Maintain one prior version, not a backup service. Tenant file access is deferred until filesystem ownership and snapshot transfer isolation are proven. Use stronger shared contrast tokens without replacing layout. No schema change.

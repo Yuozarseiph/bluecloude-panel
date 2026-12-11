@@ -5,7 +5,7 @@ set -Eeuo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd "$ROOT"
 [[ $# == 0 ]] || { echo 'Usage: bash tests/test-auth-live.sh' >&2; exit 1; }
-[[ $(cat /etc/hosting-panel/phase0-installed) == 0.5.6 ]]
+[[ $(cat /etc/hosting-panel/phase0-installed) == 0.5.7 ]]
 if [[ -f /opt/hosting-panel/current/build-manifest/git-commit ]]; then
     deployed=$(cat /opt/hosting-panel/current/build-manifest/git-commit)
     [[ $deployed =~ ^[0-9a-f]{40}$ ]] || { echo 'Invalid deployed Git revision.' >&2; exit 1; }
@@ -200,6 +200,18 @@ try:
         m=expect(call('POST',edit_path,cmd('copy','assets/custom.css',destination='assets/copy.css'),cookie=cookie,csrf=csrf),200,'copy file')[1]
         m=expect(call('POST',edit_path,cmd('move','assets/copy.css',destination='assets/renamed.css'),cookie=cookie,csrf=csrf),200,'rename file')[1]
         assert web('/assets/renamed.css')==b'body{color:blue}'
+        batch=dict(action='batch',revision=m['revision'],commands=[dict(action='create',path='assets/one.txt',content='MQ=='),dict(action='create',path='assets/two.txt',content='Mg==')])
+        m=expect(call('POST',edit_path,batch,cookie=cookie,csrf=csrf),200,'atomic multi-file creation')[1]
+        bad=dict(action='batch',revision=m['revision'],commands=[dict(action='delete',path='assets/one.txt'),dict(action='create',path='../escape.txt',content='')])
+        expect(call('POST',edit_path,bad,cookie=cookie,csrf=csrf),400,'reject entire invalid batch')
+        assert web('/assets/one.txt')==b'1' and web('/assets/two.txt')==b'2'
+        out=expect(call('POST',read_path,dict(action='archive',paths=['assets'],revision=m['revision']),cookie=cookie,csrf=csrf),200,'download folder as ZIP')[1]
+        with zipfile.ZipFile(io.BytesIO(base64.b64decode(out['content']))) as z:
+            assert z.read('assets/one.txt')==b'1' and 'index.html' not in z.namelist()
+        fragment=io.BytesIO()
+        with zipfile.ZipFile(fragment,'w') as z: z.writestr('third.txt','3')
+        m=expect(call('POST',edit_path,cmd('extract','assets',content=base64.b64encode(fragment.getvalue()).decode()),cookie=cookie,csrf=csrf),200,'extract ZIP into folder')[1]
+        assert web('/assets/third.txt')==b'3'
         m=expect(call('POST',edit_path,cmd('delete','assets'),cookie=cookie,csrf=csrf),200,'delete folder and contents')[1]
         assert not m['directories'] and len(m['files'])==1 and web('/')==original
         m=expect(call('POST',restore_path,b'',cookie=cookie,csrf=csrf),200,'restore deleted folder from previous version')[1]

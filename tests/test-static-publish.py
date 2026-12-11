@@ -63,6 +63,42 @@ class StaticBundleTests(unittest.TestCase):
         publisher.restore(self.site, self.backup, self.pending, lambda: None, self.owner)
         self.assertEqual((self.site/'second/b.txt').read_bytes(), b'updated')
 
+    def test_atomic_batch_and_archive(self):
+        def batch(commands):
+            revision = publisher.manifest(self.site, self.owner)['revision']
+            publisher.edit(self.site, self.backup, self.pending,
+                           json.dumps(dict(action='batch', revision=revision, commands=commands)).encode(),
+                           lambda: None, self.owner)
+        batch([dict(action='mkdir', path='assets'), dict(action='create', path='assets/a.txt', content='YQ=='), dict(action='create', path='assets/b.txt', content='Yg==')])
+        before = publisher.manifest(self.site, self.owner)
+        with self.assertRaises((publisher.Invalid, publisher.Conflict)):
+            batch([dict(action='delete', path='assets/a.txt'), dict(action='create', path='../escape.txt', content='')])
+        self.assertEqual(publisher.manifest(self.site, self.owner), before)
+        self.assertEqual((self.site/'assets/a.txt').read_bytes(), b'a')
+        self.assertFalse(self.pending.exists())
+        request = dict(action='archive', paths=['assets'], revision=before['revision'])
+        response = publisher.read_file(self.site, json.dumps(request).encode(), self.owner)
+        with zipfile.ZipFile(io.BytesIO(base64.b64decode(response['content']))) as archive:
+            self.assertEqual(archive.read('assets/a.txt'), b'a')
+            self.assertEqual(archive.read('assets/b.txt'), b'b')
+            self.assertNotIn('index.html', archive.namelist())
+        batch([dict(action='delete', path='assets/a.txt'), dict(action='delete', path='assets/b.txt')])
+        self.assertEqual(list((self.site/'assets').iterdir()), [])
+        publisher.restore(self.site, self.backup, self.pending, lambda: None, self.owner)
+        self.assertEqual(publisher.manifest(self.site, self.owner), before)
+
+    def test_extract_into_folder(self):
+        self.edit('mkdir', 'assets')
+        fragment = bundle([('a.txt', b'one'), ('nested/b.txt', b'two')])
+        self.edit('extract', 'assets', content=base64.b64encode(fragment).decode())
+        self.assertEqual((self.site/'assets/nested/b.txt').read_bytes(), b'two')
+        before = publisher.manifest(self.site, self.owner)
+        for fragment in [bundle([('a.txt', b'overwrite')]), bundle([('../escape.txt', b'bad')]), bundle([('new.php', b'bad')])]:
+            with self.assertRaises((publisher.Invalid, publisher.Conflict)):
+                self.edit('extract', 'assets', content=base64.b64encode(fragment).decode())
+            self.assertEqual(publisher.manifest(self.site, self.owner), before)
+            self.assertFalse(self.pending.exists())
+
     def test_revision_and_security(self):
         before = publisher.manifest(self.site, self.owner)['revision']
         self.edit('replace', 'index.html', content=base64.b64encode(b'new').decode())

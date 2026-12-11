@@ -3,7 +3,6 @@ import {Globe,RefreshCw,Info} from 'lucide-react';
 import t from './locales/en.json';
 import {Field,Feedback,primaryClass} from './Controls';
 import type {Identity} from './identity';
-import {StaticPublisher} from './StaticPublisher';
 type Site={domain:string;document_root:string;php_preview:boolean};
 type Result={sites:Site[];listener:string;panel_domain?:string};
 export function PreviewSitesPage({session}:{session:Identity}){
@@ -16,6 +15,5 @@ export function PreviewSitesPage({session}:{session:Identity}){
  {session.role==='admin'&&<form noValidate onSubmit={create} className="mt-6 space-y-4 rounded-xl border border-border bg-surface p-5"><h2 className="font-semibold">{t.sites_create_title}</h2><Field label={t.sites_domain} value={domain} onChange={v=>{setDomain(v);setDomainIssue('');setNotice('');setCreateError('');}} help={t.sites_domain_help} error={domainIssue} autoComplete="off" disabled={creating}/><div><button className={primaryClass} disabled={creating}>{creating?t.sites_creating:t.sites_create_button}</button><Feedback error={createError} notice={notice}/></div></form>}
  {busy&&<p role="status" className="mt-6 text-sm text-muted">{t.sites_loading}</p>}{error&&<p role="alert" className="mt-6 text-sm text-danger">{t.sites_error}</p>}
  {result&&<section className="mt-6 rounded-xl border border-border bg-surface p-5"><h2 className="flex items-center gap-2 font-semibold"><Globe size={20} className="text-accent"/>{t.sites_type}</h2><p className="mt-2 text-sm text-muted">{t.sites_address}: {result.listener}</p>{result.sites.length===0?<p className="mt-5 text-sm text-muted">{t.sites_empty}</p>:<div className="mt-4 overflow-x-auto"><table className="w-full text-start text-sm"><thead className="text-muted"><tr><th scope="col" className="p-3 text-start">{t.sites_domain}</th><th scope="col" className="p-3 text-start">{t.sites_root}</th><th scope="col" className="p-3 text-start">{t.sites_configured}</th></tr></thead><tbody>{result.sites.map(s=><tr key={s.domain} className="border-t border-border"><td className="p-3 font-medium">{s.domain}</td><td className="break-all p-3 text-muted">{s.document_root}</td><td className="p-3 text-muted">{s.php_preview?<span>{t.sites_php_type}<span className="block text-xs mt-1">/runtime.php</span></span>:t.sites_static_type}</td></tr>)}</tbody></table></div>}</section>}
- {session.role==='admin'&&result&&<StaticPublisher session={session} domains={result.sites.map(s=>s.domain)}/>}
  <section className="mt-6 rounded-xl border border-border bg-surface p-5"><h2 className="font-semibold">{t.sites_command}</h2><p className="mt-2 text-sm text-muted">{t.sites_setup}</p></section></>;
 }

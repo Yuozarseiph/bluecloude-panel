@@ -17,8 +17,8 @@ import (
 const staticPublishSocket = "/run/hosting-panel/static-publish.sock"
 const maxStaticArchive = 8 * 1024 * 1024
 const maxStaticCommand = 1500 * 1024
-const maxStaticReadCommand = 4096
-const maxStaticFile = 1024 * 1024
+const maxStaticReadCommand = 8192
+const maxStaticFile = 8 * 1024 * 1024
 
 type staticBundleResult struct {
 	Status string `json:"status"`
@@ -72,7 +72,7 @@ func staticBundleRequest(ctx context.Context, socket, op, domain string, data []
 	// Worker emits a single bounded JSON line. Never forward raw helper output.
 	responseLimit := int64(384 * 1024)
 	if op == "read" {
-		responseLimit = 2 * 1024 * 1024
+		responseLimit = 12 * 1024 * 1024
 	}
 	raw, e := bufio.NewReader(io.LimitReader(c, responseLimit)).ReadBytes('\n')
 	if e != nil {

@@ -1,14 +1,21 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
-:root { color-scheme:light; --on-accent:#fff; --bg:#faf9f5; --surface:#fff; --border:#e8e6dc; --text:#1f1e1d; --text-muted:#6b6a65; --accent:#2f6feb; --accent-hover:#2559c4; --accent-soft:#e8f0fe; --danger:#c0392b; --success:#2e7d32; }
-[data-theme="dark"] { color-scheme:dark; --on-accent:#171717; --bg:#262624; --surface:#30302e; --border:#43423e; --text:#ecebe6; --text-muted:#a3a29b; --accent:#6c9cff; --accent-hover:#8cb1ff; --accent-soft:#1f2d4d; --danger:#ff9489; --success:#83d58a; }
+:root { color-scheme:light; --on-accent:#fff; --bg:#faf9f5; --surface:#fff; --border:#d7d4cb; --control-border:#84817a; --text:#1e1d1b; --text-muted:#514f49; --accent:#2456b8; --accent-hover:#1b459a; --accent-soft:#e4edff; --danger:#a92b21; --success:#21672d; }
+[data-theme="dark"] { color-scheme:dark; --on-accent:#151a24; --bg:#262624; --surface:#30302e; --border:#55534d; --control-border:#929087; --text:#f4f3ed; --text-muted:#c6c4bb; --accent:#9abbff; --accent-hover:#b4ceff; --accent-soft:#233653; --danger:#ffaca3; --success:#a0e3a8; }
 @layer base {
  body { @apply m-0 bg-bg font-sans text-ink antialiased; }
  button, input { -webkit-tap-highlight-color: transparent; }
  button:focus, input:focus { outline: none; }
  button:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
  input.panel-input { appearance: none; box-shadow: none; }
+ input.panel-input, textarea.panel-input, .panel-search { border-color: var(--control-border); }
+ textarea.panel-input:focus { outline: none; border-color: var(--accent); }
+ input::placeholder, textarea::placeholder { color: var(--text-muted); opacity: 1; }
+ button[role="checkbox"], button[aria-haspopup="listbox"] { border-color: var(--control-border); }
+ button[aria-haspopup="listbox"][aria-invalid="true"] { border-color: var(--danger); }
+ button[role="checkbox"]:not(:disabled):hover, button[aria-haspopup="listbox"]:not(:disabled):hover { border-color: var(--accent); }
+ thead { color: var(--text); }
  input.panel-input:focus { border-color: var(--accent); }
  input.panel-input[aria-invalid="true"] { border-color: var(--danger); }
  input.panel-input:focus[aria-invalid="true"] { border-color: var(--danger); }
@@ -17,3 +24,8 @@
  .panel-dialog::backdrop { background: rgb(0 0 0 / 45%); }
  @media (forced-colors: active) { button:focus-visible, input:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; } }
 }
+
+/* Shared contrast rules: stronger secondary text, headings and input boundaries. */
+thead.text-muted, thead .text-muted { color: var(--text); }
+button[role="checkbox"], button[aria-haspopup="listbox"]:not([aria-invalid="true"]), input.panel-input:not([aria-invalid="true"]), textarea.panel-input, .panel-search { border-color: var(--control-border); }
+input.panel-input:focus:not([aria-invalid="true"]), textarea.panel-input:focus, .panel-search:focus-within, button[aria-haspopup="listbox"]:not(:disabled):hover:not([aria-invalid="true"]), button[role="checkbox"]:not(:disabled):hover { border-color: var(--accent); }
