@@ -432,3 +432,11 @@ The tested disposable design mounts the account directory, so an atomic exchange
 - Nested roots use verified root-owned parents within the account home. Symlinks and filesystem boundaries in parent paths are rejected. Activation still requires the complete saved layout to match the staged journal. Rollback checks current ownership and the active route against that site's journal so a desired-layout change cannot strand a live root.
 - Ubuntu 24.04.5 VM: `sudo python3 -I -B tests/test-hosting-homes-live.py` passed (1/1, exit 0). The fixture staged two domains, served one from `apps/web/public`, kept the second vhost unchanged, verified atomic edits over HTTP and HTTPS and tested restart and rollback. It also checked domain selection, ownership refusal and symlink rejection. The installed bluecloude.test root was outside the fixture.
 - The operator procedure applies one confirmed site at a time. A batch cutover and recovery after an interrupted switch remain separate acceptance items.
+
+#### Batch cutover and interruption recovery
+
+| Step | State | Acceptance |
+| --- | --- | --- |
+| Journal and start-to-finish batch operation | In progress | Preflight every candidate, record all previous routes and reversible file replacements, then apply one batch under the shared lock. |
+| Automatic interrupted-operation recovery | Pending | Recovery detects which file exchanges completed, restores the previous routes and verifies every domain before reopening mutations. |
+| Ubuntu VM acceptance and Git sync | Pending | Exercise batch activation and rollback on two disposable sites, terminate the batch mid-switch, and verify recovery and cleanup. Record the exact test and commit. |
