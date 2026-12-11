@@ -1,21 +1,27 @@
 #!/usr/bin/env bash
-# Root deployment from authenticated v0.5.8; same schema v3; cold SQLite backup before activation.
+# Root deployment from authenticated v0.5.7 or v0.5.8; same schema v3; cold SQLite backup before activation.
 set -Eeuo pipefail
 umask 022
 fail(){ echo "ERROR: $*" >&2; exit 1; }
 [[ $EUID == 0 && $# == 3 ]] || fail 'Use installer/update.sh as your regular user.'
 build=$1; commit=$2; unit_source=$3
 [[ $commit =~ ^[0-9a-f]{40}$ ]] || fail 'Invalid Git revision.'
-base=/opt/hosting-panel; etc=/etc/hosting-panel; old=$base/releases/0.5.8; new=$base/releases/0.5.9
+base=/opt/hosting-panel; etc=/etc/hosting-panel; new=$base/releases/0.5.9
 unit=/etc/systemd/system/hosting-panel-api.service
 state=/var/lib/hosting-panel
 exec 9>/run/lock/hosting-panel-install.lock
 flock -n 9 || fail 'Another deployment is running.'
-[[ $(cat "$etc/phase0-installed") == 0.5.8 && $(readlink -f "$base/current") == "$old" ]] || fail 'Expected active v0.5.8.'
+previous=$(cat "$etc/phase0-installed")
+case $previous in
+    0.5.7|0.5.8) ;;
+    *) fail 'Expected active v0.5.7 or v0.5.8.' ;;
+esac
+old=$base/releases/$previous
+[[ $(readlink -f "$base/current") == "$old" ]] || fail 'Release marker and active path disagree.'
 [[ -d $old && ! -L $old && -f $unit && ! -L $unit ]] || fail 'Invalid installed paths.'
 [[ ! -e $new && ! -L $new ]] || fail 'v0.5.9 release already exists; preserve it for review before redeployment.'
 [[ $(stat -c '%U:%G' "$old") == root:root ]] || fail 'Previous release is not root-owned.'
-[[ $(runuser -u hosting-panel-api -- "$old/bin/panel-api" --version) == 0.5.8 && $(runuser -u hosting-panel-api -- "$old/bin/panel-agent" --version) == 0.2.0 ]] || fail 'Unexpected existing binary version.'
+[[ $(runuser -u hosting-panel-api -- "$old/bin/panel-api" --version) == "$previous" && $(runuser -u hosting-panel-api -- "$old/bin/panel-agent" --version) == 0.2.0 ]] || fail 'Unexpected existing binary version.'
 port=$(cat "$etc/port"); [[ $port =~ ^[0-9]{4,5}$ ]] && ((10#$port >= 1024 && 10#$port <= 65535)) || fail 'Invalid port.'
 [[ $(ss -H -ltn "sport = :$port" | awk '{print $4}') == "127.0.0.1:$port" ]] || fail 'Existing API must be loopback-only.'
 [[ -d $state && ! -L $state && $(stat -c '%U:%G:%a' "$state") == hosting-panel-api:hosting-panel-api:700 ]] || fail 'Unexpected persistent state directory.'
@@ -43,7 +49,7 @@ cleanup(){
                     echo 'Schema could not be verified; new release retained, API stopped. Inspect the journal and preserve the cold backup. Retry only after resolving the error.' >&2
                     exit "$rc"
                 fi
-                switch_to "$old" || restored=0; metadata 0.5.8 || restored=0
+                switch_to "$old" || restored=0; metadata "$previous" || restored=0
             fi
         fi
         if (( unit_changed )); then install -m 0644 "$new/build-manifest/previous-api.service" "$unit" || restored=0; systemctl daemon-reload || restored=0; fi
@@ -85,11 +91,16 @@ install -d -m 0700 "$new/build-manifest/migration-backup"
 # Snapshot before the new binary opens the database.
 runuser -u hosting-panel-api -- cat "$state/panel.sqlite3" > "$new/build-manifest/migration-backup/panel.sqlite3"
 chmod 0600 "$new/build-manifest/migration-backup/panel.sqlite3"
-python3 - "$new/build-manifest/migration-backup/panel.sqlite3" <<'BACKUPCHECK'
-import sqlite3,sys
-with sqlite3.connect('file:'+sys.argv[1]+'?mode=ro', uri=True) as db:
-    assert db.execute('pragma quick_check').fetchone()==('ok',)
-    assert db.execute('select max(version) from schema_migrations').fetchone()==(3,)
+python3 - "$new/build-manifest/migration-backup/panel.sqlite3" "$ROOT/panel-api/internal/storage/migrations" <<'BACKUPCHECK'
+import hashlib, pathlib, sqlite3, sys
+root = pathlib.Path(sys.argv[2])
+files = ['0001_identity.sql', '0002_roles.sql', '0003_hosting.sql']
+expected = [(i, hashlib.sha256((root / name).read_bytes().replace(b'\r\n', b'\n')).hexdigest()) for i, name in enumerate(files, 1)]
+with sqlite3.connect(pathlib.Path(sys.argv[1]).as_uri()+'?mode=ro', uri=True) as db:
+    if db.execute('pragma quick_check').fetchall() != [('ok',)]:
+        raise SystemExit('SQLite backup integrity check failed.')
+    if db.execute('select version, checksum from schema_migrations order by version').fetchall() != expected:
+        raise SystemExit('Existing SQLite migration ledger differs from v0.5.9; refusing activation.')
 BACKUPCHECK
 activated=1
 switch_to "$new"
@@ -108,4 +119,4 @@ done
 # Verify the unchanged schema v3, not just HTTP startup.
 runuser -u hosting-panel-api -- python3 -c 'import sqlite3; c=sqlite3.connect("file:/var/lib/hosting-panel/panel.sqlite3?mode=ro",uri=True); assert c.execute("select max(version) from schema_migrations").fetchone()==(3,)'
 metadata 0.5.9
-printf '[deploy] Active v0.5.9; v0.5.8 retained. Agent stays on 0.2.0.\n'
+printf '[deploy] Active v0.5.9; v%s retained. Agent stays on 0.2.0.\n' "$previous"
