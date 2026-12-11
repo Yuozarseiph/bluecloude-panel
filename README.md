@@ -2,7 +2,7 @@
 
 A lightweight, self-hosted web hosting control panel built with Go and React.
 
-**Current development target:** v0.5.3 — operator-managed local PHP-FPM pilot with a dedicated system identity per enabled site and per-service cgroup limits. v0.5.2 passed actual installed-service, ownership/package, custom roles, browser and Nginx checks at commit `c208a79af4025aed8919a8d471ac7e63e0d55fdb`. v0.5.3 live FPM/systemd and browser acceptance are pending.
+**Current development target:** v0.5.4 — read-only PHP runtime statistics scoped to hosting ownership and two-runtime acceptance. v0.5.3 passed installed FPM/systemd, cgroup and browser acceptance at `5999fa572355b206f093a808b79a5c04f0eaaddf` (single runtime). v0.5.4 VM acceptance is pending.
 
 The unprivileged Go HTTPS API embeds a React interface and communicates with a separate privileged Go agent using a Unix socket. SQLite stores identity state outside the release directory. No PHP, Laravel, Composer, Nginx or Apache is required for the panel itself.
 
@@ -27,7 +27,7 @@ sudo bash installer/install.sh
 
 The installer builds unprivileged, uses Node v22.24.0 and Go 1.27.5, checks the frontend lock and verified Go checksum manifest, creates a private SQLite directory and asks for the first administrator username (default `admin`), password and confirmation. Choose a password at least 15 characters long and no more than 256 UTF-8 bytes. Input is hidden, never passed as a command argument or saved to Git. The default HTTPS port is 8443; `sudo PANEL_PORT=9443 bash installer/install.sh` selects another port for initial installation. Installation failure attempts to remove newly created panel files and accounts; APT packages can remain.
 
-## Upgrade from v0.5.2 or reconcile v0.5.3
+## Upgrade from v0.5.3 or reconcile v0.5.4
 
 From the regular SSH user, on the development VM only:
 
@@ -36,7 +36,7 @@ git pull --ff-only origin main
 bash installer/update.sh
 ```
 
-The updater builds the committed revision in a temporary directory, stops the hosting request socket, retains the existing ping agent and its schemas, and snapshots SQLite while the API is stopped. Schema v3 is unchanged. Failed binary activation restores the previous release only if schema v3 can be verified; otherwise the new release and current database are retained and the API is stopped for reviewed recovery. The first management-host setup prompts for a separate lowercase `.test` name (default `panel.bluecloude.test`), verifies it does not collide with existing site files or descendants, and issues a new panel-only self-signed certificate with localhost and 127.0.0.1 SANs. The previous panel TLS pair is retained in a root-only directory. Hosted website certificates, administrator accounts and site contents are preserved. Re-run update to reconcile an incomplete hosting/management-domain setup. Active v0.5.3 reconciliation does not rebuild binaries. Take a checkpoint before updating. Successful-release automatic downgrade remains disabled. The hosting-provision commit is tracked separately from the deployed build commit.
+The updater builds the committed revision in a temporary directory, stops the hosting request socket, retains the existing ping agent and its schemas, and snapshots SQLite while the API is stopped. Schema v3 is unchanged. Failed binary activation restores the previous release only if schema v3 can be verified; otherwise the new release and current database are retained and the API is stopped for reviewed recovery. The first management-host setup prompts for a separate lowercase `.test` name (default `panel.bluecloude.test`), verifies it does not collide with existing site files or descendants, and issues a new panel-only self-signed certificate with localhost and 127.0.0.1 SANs. The previous panel TLS pair is retained in a root-only directory. Hosted website certificates, administrator accounts and site contents are preserved. Re-run update to reconcile an incomplete hosting/management-domain setup. Active v0.5.4 reconciliation does not rebuild binaries. Take a checkpoint before updating. Successful-release automatic downgrade remains disabled. The hosting-provision commit is tracked separately from the deployed build commit.
 
 ## Access
 
@@ -80,7 +80,7 @@ For an existing upgraded development VM:
 sudo bash installer/rollback.sh
 ```
 
-**This intentionally refuses an unreviewed downgrade.** The release build manifests retain private cold snapshots. A failed v0.5.3 binary activation restores the previous release only if schema v3 can be verified; uncertain state is preserved for reviewed recovery. A failed management-domain setup attempts to restore the previous TLS pair and removes the new domain setting. After successful activation, preserve current state and use a reviewed recovery procedure; never silently restore an older database. A VM checkpoint alone is not a production backup.
+**This intentionally refuses an unreviewed downgrade.** The release build manifests retain private cold snapshots. A failed v0.5.4 binary activation restores the previous release only if schema v3 can be verified; uncertain state is preserved for reviewed recovery. A failed management-domain setup attempts to restore the previous TLS pair and removes the new domain setting. After successful activation, preserve current state and use a reviewed recovery procedure; never silently restore an older database. A VM checkpoint alone is not a production backup.
 
 ## Repository and installed paths
 
@@ -132,7 +132,7 @@ All panel controls must follow the common theme; field validation appears beneat
 
 The Users page keeps built-in Administrator and User choices and a keyboard-accessible shared role dropdown. The Roles and permissions section creates, edits and deletes custom role definitions and assigns them through the account form. Grants are explicitly allowlisted: read monitoring, read all local preview domains, read global audit log. Only the built-in Administrator can manage accounts/roles or request privileged operations. A role update revokes all assigned sessions; deleting an assigned role is rejected. Reassign or disable and reassign users before deleting a role. No arbitrary permission strings, wildcard grants or privilege inheritance are supported. Schema migration 0002 adds role definitions/assignments without replacing identity rows. More permissions will be added alongside the corresponding real features.
 
-Run `bash tests/test-auth-live.sh` separately after update. The live test exercises role grants/revocation, denied root operations, custom dropdown keyboard behavior and real browser site creation; it retains one generated static test domain and disabled synthetic accounts for audit. The final Nginx check verifies all configured preview sites over HTTP and HTTPS. A mismatched source checkout runs the UI/auth tests from the recorded deployed commit automatically. The worker and v0.5.2 production build passed on Ubuntu; v0.5.3 acceptance is pending.
+Run `bash tests/test-auth-live.sh` separately after update. The live test exercises role grants/revocation, denied root operations, custom dropdown keyboard behavior and real browser site creation; it retains generated static test domains and disabled synthetic accounts for audit. The final Nginx check verifies all configured preview sites over HTTP and HTTPS. A mismatched source checkout runs the UI/auth tests from the recorded deployed commit automatically. The worker and v0.5.2 production build passed on Ubuntu; v0.5.3 installed acceptance passed; v0.5.4 acceptance is pending.
 
 ## Production milestone
 
@@ -176,3 +176,9 @@ bash tests/test-auth-live.sh
 ```
 
 This also runs the root-only `tests/test-php-live.sh` against the actual installed service, checking PHP-FPM over HTTP and HTTPS, effective UID, socket/key/code access, private network namespace, cgroup limits and denied requests. For explicit two-runtime peer tests, enable a second existing development site with the operator command and repeat `sudo bash tests/test-php-live.sh`. The independent `tests/test-php-config.sh` uses actual PHP CLI and Nginx, but is not FPM or systemd acceptance. No tests run as part of the build.
+
+## Runtime statistics (v0.5.4)
+
+Open Hosting accounts (administrator) or My websites (personal). The Runtime statistics section reads CPU rate over a roughly 250 ms sample, cgroup memory, tasks and the three local cgroup caps from the actual Linux kernel, plus cumulative throttled-period, OOM-kill and task-limit-hit counters. Optional I/O throughput and IOPS are computed from block-device counter deltas when available, not an I/O quota. Refresh manually. Static and unavailable runtimes omit metrics. The aggregate for a group is shown only when every configured PHP runtime has a valid sample. The sum of per-site limits is **not** an enforced account or package quota. It excludes Nginx, static serving, database, disk and network usage. No new privileges or tenant code access are granted.
+
+The full live acceptance creates a distinct QA website, enables its PHP pilot, verifies peer access denial and scoped statistics with two runtimes, then disables the QA runtime. Its static site, dedicated identity and operator-owned runtime files remain for audit/reuse. The existing browser test also retains a generated static site. Review QA inventory periodically; this is not a production cleanup/termination mechanism. A PHP runtime must already be active before acceptance.

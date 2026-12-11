@@ -5,7 +5,7 @@ set -Eeuo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd "$ROOT"
 [[ $# == 0 ]] || { echo 'Usage: bash tests/test-auth-live.sh' >&2; exit 1; }
-[[ $(cat /etc/hosting-panel/phase0-installed) == 0.5.3 ]]
+[[ $(cat /etc/hosting-panel/phase0-installed) == 0.5.4 ]]
 if [[ -f /opt/hosting-panel/current/build-manifest/git-commit ]]; then
     deployed=$(cat /opt/hosting-panel/current/build-manifest/git-commit)
     [[ $deployed =~ ^[0-9a-f]{40}$ ]] || { echo 'Invalid deployed Git revision.' >&2; exit 1; }
@@ -88,6 +88,16 @@ try:
     print('Configured preview domains:', ', '.join(s['domain'] for s in sites['sites']) or '(none)',flush=True)
     m=expect(call('GET','admin/metrics',cookie=cookie),200,'real Linux metrics')[1]
     assert 0<=m['cpu_percent']<=100 and 0<=m['memory_available']<=m['memory_total'] and 0<m['disk_total'] and 0<=m['disk_available']<=m['disk_total'] and m['hostname']
+    expect(call('GET','account/statistics'),401,'anonymous runtime statistics denied')
+    runtime=expect(call('GET','admin/hosting/statistics',cookie=cookie),200,'read actual runtime statistics')[1]
+    assert runtime['scope']=='php_preview_per_site' and runtime['sampled_at']
+    active=[x for x in runtime['sites'] if x['state']=='active']
+    assert active, 'Expected at least one active PHP runtime sample'
+    for x in active:
+        m=x['metrics']; assert m['cpu_percent']>=0 and m['sample_ms']>=200 and m['cpu_limit_percent']==50 and m['memory_bytes']>0 and m['memory_limit_bytes']==134217728 and 0<m['tasks']<=8 and m['task_limit']==8
+        assert m['cpu_throttled_periods']>=0 and m['memory_oom_kills']>=0 and m['task_limit_hits']>=0
+        if 'io' in m: assert m['io']['sample_ms']>=200 and all(m['io'][k]>=0 for k in ('read_bytes_per_second','write_bytes_per_second','read_ops_per_second','write_ops_per_second'))
+    assert all('metrics' not in x for x in runtime['sites'] if x['state']!='active')
     fixture='qa-'+secrets.token_hex(6)
     fixture_password=secrets.token_urlsafe(32)
     data={'login':fixture,'role':'user','password':fixture_password}
@@ -97,6 +107,8 @@ try:
     hosting_account=False
     package_name='qa-package-'+secrets.token_hex(4)
     package_created=False
+    runtime_fixture=None
+    runtime_enabled=False
     try:
         u=expect(call('POST','auth/login',{'login':fixture,'password':fixture_password}),200,'real normal-user login')
         uc=u[2].split(';',1)[0]
@@ -107,6 +119,9 @@ try:
         expect(call('POST','admin/users/update',{'id':uid,'role':'admin','enabled':True},cookie=uc,csrf=us['csrf_token']),403,'role escalation denied')
         expect(call('GET','account/sites'),401,'anonymous personal hosting denied')
         expect(call('GET','admin/hosting',cookie=uc),403,'normal user denied global hosting management')
+        expect(call('GET','admin/hosting/statistics',cookie=uc),403,'normal user denied global runtime statistics')
+        empty_stats=expect(call('GET','account/statistics',cookie=uc),200,'new user has empty runtime statistics')[1]
+        assert empty_stats['sites']==[]
         empty=expect(call('GET','account/sites',cookie=uc),200,'new user has own hosting view')[1]
         assert empty['sites']==[] and empty['owners']==[] and empty['accounts']==[]
         expect(call('POST','admin/hosting/account',{'login':fixture,'max_sites':1},cookie=uc,csrf=us['csrf_token']),403,'user cannot grant hosting quota')
@@ -121,13 +136,15 @@ try:
         expect(call('POST','admin/hosting/package/delete',{'name':package_name},cookie=cookie,csrf=csrf),409,'attached package cannot be deleted')
         all_hosts=expect(call('GET','admin/hosting',cookie=cookie),200,'admin hosting inventory')[1]
         owned={x['domain'] for x in all_hosts['owners']}
-        # Reuse an unassigned QA fixture, not an actual customer or administrator site.
-        qa_sites=[x['domain'] for x in all_hosts['sites'] if x['domain'].startswith('qa-') and x['domain'] not in owned]
-        if not qa_sites:
-            qa_domain='qa-'+secrets.token_hex(4)+'.test'
-            expect(call('POST','admin/preview-sites/create',{'domain':qa_domain},cookie=cookie,csrf=csrf),201,'create hosting QA site')
-            qa_sites=[qa_domain]
-        assigned_domain=qa_sites[0]
+        # Create a unique fixture, never enable PHP on an operator/customer site.
+        qa_domain='qa-runtime-'+secrets.token_hex(4)+'.test'
+        expect(call('POST','admin/preview-sites/create',{'domain':qa_domain},cookie=cookie,csrf=csrf),201,'create isolated PHP QA site')
+        runtime_fixture=qa_domain
+        subprocess.run(['sudo','bash','installer/provision-php-preview.sh','enable',runtime_fixture],check=True)
+        runtime_enabled=True
+        subprocess.run(['sudo','bash','tests/test-php-live.sh','--require-peer'],check=True)
+        qa_sites=[qa_domain]+[x['domain'] for x in all_hosts['sites'] if x['domain'].startswith('qa-') and x['domain'] not in owned and x['domain']!=qa_domain]
+        assigned_domain=qa_domain
         expect(call('POST','admin/hosting/assign',{'domain':assigned_domain,'user_id':uid},cookie=cookie),403,'ownership change requires CSRF')
         expect(call('POST','admin/hosting/assign',{'domain':assigned_domain,'user_id':uid},cookie=cookie,csrf=csrf),200,'assign existing website')
         own=expect(call('GET','account/sites',cookie=uc),200,'read own assigned website')[1]
@@ -135,6 +152,11 @@ try:
         assert [x['domain'] for x in own['owners']]==[assigned_domain]
         assert len(own['accounts'])==1 and own['accounts'][0]['used_sites']==1 and own['accounts'][0]['max_sites']==1
         assert own['accounts'][0]['package_name']==package_name and own['packages']==[]
+        stats=expect(call('GET','account/statistics',cookie=uc),200,'owned runtime statistics')[1]
+        assert len(stats['sites'])==1 and stats['sites'][0]['domain']==qa_domain and stats['sites'][0]['user_id']==uid and stats['sites'][0]['state']=='active'
+        m=stats['sites'][0]['metrics']; assert m['memory_bytes']>0 and m['memory_limit_bytes']==134217728 and m['cpu_limit_percent']==50 and m['task_limit']==8
+        all_stats=expect(call('GET','admin/hosting/statistics',cookie=cookie),200,'administrator sees both runtimes')[1]
+        assert sum(x['state']=='active' for x in all_stats['sites'])>=2 and any(x['domain']==qa_domain and x['user_id']==uid for x in all_stats['sites'])
         expect(call('POST','admin/hosting/account',{'login':fixture,'max_sites':0},cookie=cookie,csrf=csrf),409,'cannot remove account with assigned site')
         if len(qa_sites)>1:
             expect(call('POST','admin/hosting/assign',{'domain':qa_sites[1],'user_id':uid},cookie=cookie,csrf=csrf),409,'site quota enforced')
@@ -144,6 +166,7 @@ try:
         expect(call('POST','admin/hosting/assign',{'domain':assigned_domain,'user_id':0},cookie=uc,csrf=us['csrf_token']),403,'user cannot reassign website')
         expect(call('POST','admin/hosting/assign',{'domain':assigned_domain,'user_id':0},cookie=cookie,csrf=csrf),200,'return QA site to administrator pool')
         assigned_domain=None
+        assert expect(call('GET','account/statistics',cookie=uc),200,'transferred runtime no longer visible')[1]['sites']==[]
         own=expect(call('GET','account/sites',cookie=uc),200,'reassigned website no longer visible')[1]
         assert own['sites']==[] and own['owners']==[]
         expect(call('POST','admin/hosting/account',{'login':fixture,'max_sites':0},cookie=cookie,csrf=csrf),200,'remove unused hosting account')
@@ -169,15 +192,22 @@ try:
         expect(call('GET','admin/users',cookie=cookie),200,'list accounts')
         expect(call('GET','admin/audit',cookie=cookie),200,'read actual audit events')
     finally:
-        if assigned_domain is not None:
-            expect(call('POST','admin/hosting/assign',{'domain':assigned_domain,'user_id':0},cookie=cookie,csrf=csrf),200,'cleanup QA ownership')
-        if hosting_account:
-            expect(call('POST','admin/hosting/account',{'login':fixture,'max_sites':0},cookie=cookie,csrf=csrf),200,'cleanup QA hosting account')
-        if package_created:
-            expect(call('POST','admin/hosting/package/delete',{'name':package_name},cookie=cookie,csrf=csrf),200,'cleanup QA package')
-        # Keep a disabled synthetic account as an auditable test record.
-        expect(call('POST','admin/users/update',{'id':uid,'role':'user','enabled':False},cookie=cookie,csrf=csrf),200,'fixture cleanup (disabled)')
-        print('Disabled synthetic account retained for audit:',fixture,flush=True)
+        try:
+            if assigned_domain is not None:
+                expect(call('POST','admin/hosting/assign',{'domain':assigned_domain,'user_id':0},cookie=cookie,csrf=csrf),200,'cleanup QA ownership')
+            if hosting_account:
+                expect(call('POST','admin/hosting/account',{'login':fixture,'max_sites':0},cookie=cookie,csrf=csrf),200,'cleanup QA hosting account')
+            if package_created:
+                expect(call('POST','admin/hosting/package/delete',{'name':package_name},cookie=cookie,csrf=csrf),200,'cleanup QA package')
+            # Keep a disabled synthetic account as an auditable test record.
+            expect(call('POST','admin/users/update',{'id':uid,'role':'user','enabled':False},cookie=cookie,csrf=csrf),200,'fixture cleanup (disabled)')
+            print('Disabled synthetic account retained for audit:',fixture,flush=True)
+        finally:
+            if runtime_enabled:
+                subprocess.run(['sudo','bash','installer/provision-php-preview.sh','disable',runtime_fixture],check=True)
+                states=expect(call('GET','admin/hosting/statistics',cookie=cookie),200,'disabled runtime becomes static')[1]['sites']
+                assert any(x['domain']==runtime_fixture and x['state']=='static' and 'metrics' not in x for x in states)
+                print('Retained static QA fixture:',runtime_fixture,flush=True)
     # Custom roles use the same live auth/session flow; clean up by reassigning
     # and disabling the synthetic account before deleting its role.
     role_name='qa-role-'+secrets.token_hex(4)
@@ -195,7 +225,7 @@ try:
         assert us['role']=='custom:'+role_name and us['permissions']=={'metrics':True,'domains':True,'audit':False}
         expect(call('GET','admin/metrics',cookie=uc),200,'custom role can read metrics')
         expect(call('GET','admin/preview-sites',cookie=uc),200,'custom role can read domains')
-        for path in ('admin/users','admin/audit','admin/roles','agent/ping'):
+        for path in ('admin/users','admin/audit','admin/roles','agent/ping','admin/hosting/statistics'):
             expect(call('GET',path,cookie=uc),403,'custom role denied '+path)
         expect(call('POST','admin/preview-sites/create',{'domain':'denied.test'},cookie=uc,csrf=us['csrf_token']),403,'custom role denied site creation')
         expect(call('POST','admin/roles/delete',{'name':role_name},cookie=cookie,csrf=csrf),409,'assigned role cannot be deleted')
@@ -245,4 +275,4 @@ rm -f -- "$credential_dir/credentials.json"
 cd ..
 sudo bash tests/test-preview-live.sh
 sudo bash tests/test-php-live.sh
-echo 'Live authentication, custom roles, hosting ownership, site creation, monitoring, PHP preview and Chromium checks passed.'
+echo 'Live authentication, custom roles, hosting ownership, site creation, runtime statistics, multi-runtime isolation, PHP preview and Chromium checks passed.'

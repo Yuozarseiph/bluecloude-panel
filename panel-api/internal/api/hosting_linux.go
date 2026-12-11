@@ -10,14 +10,17 @@ import (
 	"time"
 )
 
+var runtimeStatsSlots = make(chan struct{}, 2)
+
 func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage.Session, token string) bool {
 	path := r.URL.Path
 	switch path {
-	case "/api/v1/admin/hosting", "/api/v1/admin/hosting/account", "/api/v1/admin/hosting/assign", "/api/v1/admin/hosting/package", "/api/v1/admin/hosting/package/delete", "/api/v1/account/sites":
+	case "/api/v1/admin/hosting", "/api/v1/admin/hosting/account", "/api/v1/admin/hosting/assign", "/api/v1/admin/hosting/package", "/api/v1/admin/hosting/package/delete", "/api/v1/account/sites", "/api/v1/admin/hosting/statistics", "/api/v1/account/statistics":
 	default:
 		return false
 	}
-	admin := path != "/api/v1/account/sites"
+	admin := path != "/api/v1/account/sites" && path != "/api/v1/account/statistics"
+	statistics := path == "/api/v1/admin/hosting/statistics" || path == "/api/v1/account/statistics"
 	if admin && s.Role != "admin" {
 		authStatus(w, 403, "forbidden")
 		return true
@@ -42,7 +45,7 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 	}
 	ctx := r.Context()
 	switch path {
-	case "/api/v1/admin/hosting", "/api/v1/account/sites":
+	case "/api/v1/admin/hosting", "/api/v1/account/sites", "/api/v1/admin/hosting/statistics", "/api/v1/account/statistics":
 		if !requireMethod(w, r, http.MethodGet) {
 			return true
 		}
@@ -69,6 +72,41 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 			if admin || owned[site.Domain] {
 				visible = append(visible, site)
 			}
+		}
+		if statistics {
+			select {
+			case runtimeStatsSlots <- struct{}{}:
+				defer func() { <-runtimeStatsSlots }()
+			default:
+				authStatus(w, 429, "busy")
+				return true
+			}
+			ownerIDs := map[string]int64{}
+			for _, o := range v.Owners {
+				ownerIDs[o.Domain] = o.UserID
+			}
+			stats, e := collectRuntimeStats(ctx, "/sys/fs/cgroup", visible, ownerIDs, 250*time.Millisecond)
+			if e != nil {
+				authStatus(w, 503, "runtime_statistics_unavailable")
+				return true
+			}
+			// Revalidate session and ownership after sampling, fail closed on transfer.
+			latest, e := m.store.HostingInventory(ctx, d, admin, time.Now())
+			if e != nil {
+				return fail(e)
+			}
+			current := map[string]int64{}
+			for _, o := range latest.Owners {
+				current[o.Domain] = o.UserID
+			}
+			for _, item := range stats.Sites {
+				if current[item.Domain] != item.UserID || (!admin && current[item.Domain] == 0) {
+					authStatus(w, 409, "hosting_changed")
+					return true
+				}
+			}
+			send(w, 200, stats)
+			return true
 		}
 		// Preserve stale ownership in admin output for reconciliation; never list
 		// a missing or reserved site's path to an ordinary user.

@@ -58,6 +58,10 @@ test('real administrator signs in, uses dashboard and signs out',async({page})=>
  await page.getByRole('navigation').getByRole('button',{name:'Hosting accounts',exact:true}).click();
  await expect(page.getByRole('heading',{name:'Configure hosting account',exact:true})).toBeVisible();
  await expect(page.getByRole('heading',{name:'Hosting packages',exact:true})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Runtime statistics',exact:true})).toBeVisible();
+ await expect(page.getByText('Sampled at:',{exact:false})).toBeVisible();
+ await expect(page.getByText('Combined measurements and sum of configured per-site limits; not an account-level limit.',{exact:true}).first()).toBeVisible();
+ await expect(page.getByRole('progressbar',{name:'Cgroup memory'}).first()).toBeVisible();
  const qaPackage='qa-package-'+randomBytes(4).toString('hex');
  await page.getByLabel('Package name',{exact:true}).fill(qaPackage);
  await page.getByLabel('Package website limit',{exact:true}).fill('3');

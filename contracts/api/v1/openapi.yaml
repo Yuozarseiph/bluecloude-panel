@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Hosting Panel API
-  version: 0.5.2
+  version: 0.5.4
 servers:
   - url: /api/v1
 paths:
@@ -781,6 +781,37 @@ paths:
               schema: {$ref: '#/components/schemas/HostingInventory'}
         '401': {description: Authentication required}
         '503': {description: Inventory unavailable}
+  /admin/hosting/statistics:
+    get:
+      operationId: adminRuntimeStatistics
+      description: Administrator-only per-site PHP preview cgroup samples. Does not report package-level resource enforcement.
+      security: [{sessionCookie: []}]
+      responses:
+        '200':
+          description: Current site samples
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RuntimeStatistics'}
+        '401': {description: Authentication required}
+        '403': {description: Administrator required}
+        '409': {description: Ownership changed during sampling}
+        '429': {description: Sampler busy; retry manually}
+        '503': {description: Inventory or sampling unavailable}
+  /account/statistics:
+    get:
+      operationId: ownRuntimeStatistics
+      description: Samples only domains currently assigned to the authenticated account. Unassigned and other accounts' domains are excluded.
+      security: [{sessionCookie: []}]
+      responses:
+        '200':
+          description: Current own site samples
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/RuntimeStatistics'}
+        '401': {description: Authentication required}
+        '409': {description: Ownership changed during sampling}
+        '429': {description: Sampler busy; retry manually}
+        '503': {description: Inventory or sampling unavailable}
   /admin/hosting/account:
     post:
       operationId: configureHostingAccount
@@ -892,6 +923,51 @@ paths:
 
 components:
   schemas:
+    RuntimeStatistics:
+      type: object
+      required: [scope, sampled_at, sites]
+      additionalProperties: false
+      properties:
+        scope: {type: string, enum: [php_preview_per_site]}
+        sampled_at: {type: string, format: date-time}
+        sites:
+          type: array
+          maxItems: 100
+          items:
+            type: object
+            required: [domain, user_id, state]
+            additionalProperties: false
+            properties:
+              domain: {type: string}
+              user_id: {type: integer, format: int64, minimum: 0, description: Zero is administrator-managed unassigned site}
+              state: {type: string, enum: [static, unavailable, active]}
+              metrics:
+                type: object
+                description: Present only for active samples. Null limits mean no local cgroup cap; ancestor constraints may still apply.
+                required: [cpu_percent, cpu_limit_percent, memory_bytes, memory_limit_bytes, tasks, task_limit, cpu_throttled_periods, memory_oom_kills, task_limit_hits, sample_ms]
+                additionalProperties: false
+                properties:
+                  cpu_percent: {type: number, minimum: 0, description: Sampled CPU rate; 100 is one core}
+                  cpu_limit_percent: {type: number, nullable: true, minimum: 0}
+                  memory_bytes: {type: integer, format: int64, minimum: 0}
+                  memory_limit_bytes: {type: integer, format: int64, nullable: true, minimum: 0}
+                  tasks: {type: integer, format: int64, minimum: 0}
+                  task_limit: {type: integer, format: int64, nullable: true, minimum: 0}
+                  cpu_throttled_periods: {type: integer, format: int64, minimum: 0}
+                  memory_oom_kills: {type: integer, format: int64, minimum: 0}
+                  task_limit_hits: {type: integer, format: int64, minimum: 0}
+                  sample_ms: {type: integer, minimum: 1}
+                  io:
+                    type: object
+                    description: Optional sum of accounted block-device counters per second; omitted when unavailable or reset. Not an enforced I/O quota.
+                    required: [read_bytes_per_second, write_bytes_per_second, read_ops_per_second, write_ops_per_second, sample_ms]
+                    additionalProperties: false
+                    properties:
+                      read_bytes_per_second: {type: number, minimum: 0}
+                      write_bytes_per_second: {type: number, minimum: 0}
+                      read_ops_per_second: {type: number, minimum: 0}
+                      write_ops_per_second: {type: number, minimum: 0}
+                      sample_ms: {type: integer, minimum: 1}
     HostingInventory:
       type: object
       required: [accounts, owners, sites, packages]

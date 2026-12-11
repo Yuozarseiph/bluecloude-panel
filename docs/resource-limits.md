@@ -42,3 +42,7 @@ This contract records the complete owner-requested inventory, including cPanel/C
 2. Enforce CPU, memory, tasks, storage, inode and I/O caps with Linux and filesystem support checks; meter request concurrency and bandwidth independently. Add real per-account statistics and historical/fault counters.
 3. Add domain lifecycle and domain-category counts; enforce service-specific quotas and feature lists as file, DB, DNS, mail and backup services are implemented.
 4. Verify package updates, overrides, safe suspension, quotas, cross-tenant separation and recovery before customer-controlled code/public hosting. Full feature parity remains a staged backlog, not a production-readiness claim.
+
+## v0.5.4 statistics milestone
+
+Read-only cgroup CPU sampling, memory, tasks, per-site caps, optional accounted block I/O throughput/IOPS and CPU throttled periods/OOM kills/task-limit hits are exposed to the administrator or current site owner. Counters are cumulative over the cgroup lifetime and may reset on restart. A group sum is not a shared account cap. No cap, I/O, disk or bandwidth entitlement is added to packages in this release. The other resource categories remain planned; no synthetic counters are displayed.

@@ -81,3 +81,7 @@ Treat cPanel/WHM capability parity as a staged product backlog, not permission t
 ### Resource enforcement and runtime rules
 
 See `docs/resource-limits.md` for the complete package quota and statistics contract. Keep zero, unlimited, unsupported, unavailable and real zero consumption distinct. An editable quota is not operational unless actually enforced by the owning backend/service; never display fictional usage or claim a package cap from an unrelated host-level metric. Package propagation must update effective limits safely and be tested under concurrent operations, restart and failure. Per-site PHP pilot limits are not account quotas. Preserve the dedicated root-managed runtime/UID boundary, least privilege and static hosting recovery; tenant code, network access, uploads and public hosting remain gated until isolation and ownership are verified. All UI additions use the shared design system with sticky header, full-width workspace, custom controls and inline feedback.
+
+### Runtime statistics scope
+
+Read only the managed runtime cgroup for inventory domains authorized by the current session. Never accept caller paths, command arguments, or user IDs as statistics selectors. Revalidate ownership/session after sampling. Distinguish unavailable from actual zero and local cap from enforced account cap; grouped sums are not account-level quotas. No tenant PHP code, network access or file writes until the corresponding isolation and quota gates pass.

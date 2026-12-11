@@ -3,17 +3,23 @@
 set -Eeuo pipefail
 fail(){ printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 [[ $EUID == 0 ]] || fail 'Run with sudo.'
+[[ $# == 0 || ( $# == 1 && $1 == --require-peer ) ]] || fail 'Usage: test-php-live.sh [--require-peer]'
+require_peer=${1:-}
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 source "$ROOT/panel-agent/drivers/nginx/preview-config.sh"
 base=/etc/hosting-panel; registry=$base/preview-php-enabled
-[[ $(cat "$base/phase0-installed") == 0.5.3 ]] || fail 'Expected v0.5.3.'
+[[ $(cat "$base/phase0-installed") == 0.5.4 ]] || fail 'Expected v0.5.4.'
 shopt -s nullglob
 entries=("$registry"/*); (( ${#entries[@]} > 0 )) || fail 'No enabled PHP runtime; enable the local pilot before acceptance.'
+[[ $require_peer != --require-peer || ${#entries[@]} -ge 2 ]] || fail 'Two independently enabled PHP sites are required.'
+declare -A seen_uid=()
 for f in "${entries[@]}"; do
     domain=${f##*/}; id=$(preview_php_registered "$domain" "$registry") || fail 'Unsafe runtime marker.'
     [[ -n $id ]] || fail 'Empty runtime marker.'
     unit=bluecloude-php-preview@$id.service; uid=$(id -u "$id"); gid=$(id -g "$id")
     [[ $uid != 0 && $gid != 0 && $(id -G "$id") == "$gid" ]] || fail 'Unexpected privileged identity.'
+    [[ -z ${seen_uid[$uid]+x} ]] || fail 'Duplicate runtime UID.'
+    seen_uid[$uid]=1
     systemctl is-active --quiet "$unit" && systemctl is-enabled --quiet "$unit" || fail "Inactive runtime: $domain"
     [[ $(systemctl show -p User --value "$unit") == "$id" ]] || fail 'Wrong service identity.'
     pid=$(systemctl show -p MainPID --value "$unit"); [[ $pid =~ ^[1-9][0-9]*$ ]]
@@ -22,6 +28,9 @@ for f in "${entries[@]}"; do
     [[ $(readlink "/proc/$pid/ns/net") != "$(readlink /proc/1/ns/net)" ]] || fail 'Missing private network namespace.'
     cg=$(systemctl show -p ControlGroup --value "$unit"); [[ $cg == /* && $cg != / && $cg != *..* ]] || fail 'Invalid cgroup path.'
     cgroup=/sys/fs/cgroup$cg
+    expected="/system.slice/system-bluecloude\x2dphp\x2dpreview.slice/$unit"
+    [[ $cg == "$expected" ]] || fail "Unexpected managed cgroup layout: $cg"
+    runuser -u hosting-panel-api -- test -r "$cgroup/cpu.stat" || fail 'API cannot read runtime counters.'
     [[ $(cat "$cgroup/memory.max") == 134217728 && $(cat "$cgroup/pids.max") == 8 ]] || fail 'Memory or task cap not enforced.'
     read -r quota period < "$cgroup/cpu.max"
     [[ $quota =~ ^[0-9]+$ && $period =~ ^[0-9]+$ ]] && (( 2 * quota == period )) || fail 'CPU cap not enforced.'
@@ -48,4 +57,5 @@ for f in "${entries[@]}"; do
     systemctl show "$unit" -p CPUUsageNSec -p MemoryCurrent -p TasksCurrent
  done
 if (( ${#entries[@]} == 1 )); then echo 'NOTE: only one configured PHP site; unrelated-UID tests ran, multi-runtime peer tests require a second explicitly enabled site.'; fi
+if (( ${#entries[@]} >= 2 )); then echo 'PASS: multiple independent PHP runtimes and peer UID/socket isolation.'; fi
 echo 'Live PHP preview acceptance passed (fixed operator code only).'
