@@ -313,3 +313,8 @@ Next action:
 - Add owner-scoped list, publish, read and atomic edit endpoints and customer File Manager navigation. Reauthorize sessions and ownership after worker lock acquisition. Serialize ownership transfer against the same root-owned lock. Keep restore and backup metadata administrator-only.
 - Extend the real VM suite with unauthorized access, tenant publication, revocation after transfer, simultaneous same-revision edits and separate customer Chromium session. Optional stress mode: 6 rounds, 16 concurrent requests each.
 - No schema migration. Retain root-owned static files, existing static safety bounds and isolated fixed PHP pilot. This is not general tenant Linux ownership, account resource enforcement, unrestricted PHP, MariaDB or production hosting. Next gates remain per-account OS identities and quotas, secure dynamic PHP execution, database lifecycle, and real application acceptance.
+
+## v0.5.10 — account-first navigation
+- Account-scoped folder navigation and simplified file actions; retain existing API authorization, revision checks and locks. Browser acceptance pending.
+- Initial deployment at f2cb594 failed before activation: API and CLI were still 0.5.9 while deployment expected 0.5.10. Correct all release markers directly in tracked source, preserve schema v3, and validate both binaries before quiescing sockets. Live acceptance pending.
+- Next mandatory hosting milestone: real Linux account homes, explicit primary domain, default public_html and subdomain folders, safe configurable roots, transactional migration of existing content, Nginx/TLS/PHP/worker integration, and cross-account tests. Do not enable customer-created roots or arbitrary PHP until the isolation boundary is verified. See ADR 0021.

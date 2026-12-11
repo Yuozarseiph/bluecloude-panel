@@ -21,6 +21,8 @@ cd "$work/source"
 if (( upgrade )); then
     printf '[update] Building committed source %s\n' "$commit"
     bash installer/build.sh
+    # Do not stop hosting workers until both built artifacts match the deployment target.
+    [[ $(build/panel-api --version) == 0.5.10 && $(build/panel-cli version) == 0.5.10 ]] || { echo 'Build release does not match v0.5.10; existing services left untouched.' >&2; exit 1; }
 fi
 # Quiesce the socket before switching the release or reserving a domain.
 for socket in bluecloude-site-create.socket bluecloude-static-publish.socket; do

@@ -51,3 +51,5 @@ The operator reports v0.5.5 live acceptance passed and demonstrated the uploaded
 - v0.5.8: independent editor and navigation polish; selected inert dotfiles are permitted, while tenant ownership, account limits and dynamic PHP remain open.
 
 - v0.5.9: customer File Manager for assigned static websites, fresh authorization under shared worker/transfer lock, administrator-only snapshots, concurrency and real customer browser tests. This does not satisfy the tenant Linux identity, shared account cgroup, storage quota, dynamic PHP, database or public hosting acceptance gates.
+
+- v0.5.10: account-first managed website-folder navigation (not a physical Linux home), simplified domain workflow; release consistency correction. Next: physical account homes, explicit primary domain, safe relative document roots, migration and Linux isolation, then dynamic PHP and databases.
