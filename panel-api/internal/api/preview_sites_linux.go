@@ -1,6 +1,7 @@
 package api
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"net/http"
@@ -34,6 +35,7 @@ func validPreviewDomain(domain string) bool {
 type PreviewSite struct {
 	Domain       string `json:"domain"`
 	DocumentRoot string `json:"document_root"`
+	PHPPreview   bool   `json:"php_preview"`
 }
 
 type PreviewSites struct {
@@ -58,6 +60,45 @@ func (p *panelDomainInventory) ServeManagement(w http.ResponseWriter, r *http.Re
 func ownedPreviewPath(info os.FileInfo, owner uint32, directory bool) bool {
 	st, ok := info.Sys().(*syscall.Stat_t)
 	return ok && st.Uid == owner && info.Mode().Perm()&0022 == 0 && ((directory && info.IsDir()) || (!directory && info.Mode().IsRegular() && st.Nlink == 1))
+}
+
+// A marker records configuration, not service health. Only the root operator
+// can publish it. Reject invalid marker paths and contents rather than treating
+// an unsafe marker as a live runtime.
+func phpPreviewConfigured(dir, domain string, owner uint32) (bool, error) {
+	if !validPreviewDomain(domain) {
+		return false, fmt.Errorf("invalid PHP preview domain")
+	}
+	info, err := os.Lstat(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !ownedPreviewPath(info, owner, true) || info.Mode().Perm() != 0755 {
+		return false, fmt.Errorf("unsafe PHP preview registry")
+	}
+	path := filepath.Join(dir, domain)
+	info, err = os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !ownedPreviewPath(info, owner, false) || info.Mode().Perm() != 0644 || info.Size() != 27 {
+		return false, fmt.Errorf("unsafe PHP preview marker")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false, err
+	}
+	digest := sha256.Sum256([]byte(domain))
+	if string(raw) != fmt.Sprintf("bcphp-%x\n", digest[:10]) {
+		return false, fmt.Errorf("invalid PHP preview marker")
+	}
+	return true, nil
 }
 
 func listPreviewSites(dir string, owner uint32) ([]PreviewSite, error) {
@@ -91,7 +132,11 @@ func listPreviewSites(dir string, owner uint32) ([]PreviewSite, error) {
 		if !ownedPreviewPath(info, owner, false) {
 			return nil, fmt.Errorf("unsafe preview inventory entry")
 		}
-		sites = append(sites, PreviewSite{domain, filepath.Join(previewDocumentRoot, domain)})
+		phpEnabled, err := phpPreviewConfigured(filepath.Join(filepath.Dir(dir), "preview-php-enabled"), domain, owner)
+		if err != nil {
+			return nil, err
+		}
+		sites = append(sites, PreviewSite{Domain: domain, DocumentRoot: filepath.Join(previewDocumentRoot, domain), PHPPreview: phpEnabled})
 		if len(sites) > 100 {
 			return nil, fmt.Errorf("preview inventory limit exceeded")
 		}

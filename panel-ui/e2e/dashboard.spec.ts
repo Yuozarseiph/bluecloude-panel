@@ -39,6 +39,7 @@ test('real administrator signs in, uses dashboard and signs out',async({page})=>
  await page.getByRole('navigation').getByRole('button',{name:'Domains',exact:true}).click();
  await expect(page.getByRole('heading',{name:'Domains',exact:true})).toBeVisible();
  await expect(page.getByText('Local HTTP and HTTPS preview only.',{exact:false})).toBeVisible();
+ await expect(page.getByText('PHP 8.3 preview configured',{exact:false}).first()).toBeVisible();
  await page.getByRole('button',{name:'Create website',exact:true}).click();
  await expect(page.getByLabel('Domain',{exact:true}).locator('..').getByRole('alert')).toBeVisible();
  const managementDomain=process.env.PANEL_E2E_DOMAIN;
@@ -52,7 +53,7 @@ test('real administrator signs in, uses dashboard and signs out',async({page})=>
  await page.getByLabel('Domain',{exact:true}).fill(qaDomain);
  await page.getByRole('button',{name:'Create website',exact:true}).click();
  await expect(page.getByText('Website created. HTTP and local HTTPS verified.',{exact:true})).toBeVisible({timeout:115000});
- await expect(page.getByRole('cell',{name:qaDomain,exact:true})).toBeVisible();
+ await expect(page.getByRole('row').filter({has:page.getByRole('cell',{name:qaDomain,exact:true})}).getByText('Static preview',{exact:true})).toBeVisible();
  console.log('Retained static hosting test fixture:',qaDomain);
  await page.getByRole('navigation').getByRole('button',{name:'Hosting accounts',exact:true}).click();
  await expect(page.getByRole('heading',{name:'Configure hosting account',exact:true})).toBeVisible();

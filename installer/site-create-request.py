@@ -9,7 +9,7 @@ import subprocess
 import sys
 
 ROOT = '/opt/hosting-panel/current/hosting-tools'
-RELEASE = '0.5.2'
+RELEASE = '0.5.3'
 LABEL = re.compile(rb'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?')
 
 

@@ -35,3 +35,6 @@ The first production target is a real multi-tenant web-hosting service with Ngin
 | UX / integrations | Shared custom controls, full-width workspace, sticky header, inline feedback, keyboard accessibility, theme, locales, extension/API integrations and optional installers; real backend contracts for every visible feature |
 
 No public listener or customer PHP execution is enabled by the development preview. Mail, authoritative DNS hosting, Apache selection and extra application integrations may follow the initial single-server web-hosting milestone. If advertised as enabled in any release, they must pass their own acceptance gates. Preserve the same UI design system and installer-owned configuration throughout.
+
+
+The full package resource/feature quota and Statistics inventory is maintained in [resource-limits.md](resource-limits.md). Enforce each quota alongside the service it controls; unsupported limits must not appear operational. The v0.5.3 fixed-code local PHP-FPM pilot is a step toward Gate B, not acceptance of arbitrary tenant workloads.

@@ -40,8 +40,12 @@ ${tls_include:+$tls_include
 NGINX
 }
 preview_site_config() {
-    local domain=$1 root=$2 port=$3
+    local domain=$1 root=$2 port=$3 php_id=${4:-} php_location=""
     preview_domain_valid "$domain" || return 1
+    if [[ -n $php_id ]]; then
+        [[ $php_id == "$(preview_php_id "$domain")" ]] || return 1
+        php_location=$(preview_php_location "$php_id") || return 1
+    fi
     cat <<NGINX
 server {
     listen 127.0.0.1:$port;
@@ -52,7 +56,8 @@ server {
     add_header Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'" always;
     location = / { limit_except GET { deny all; } try_files /index.html =404; }
     location = /index.html { limit_except GET { deny all; } try_files \$uri =404; }
-    location / { return 404; }
+${php_location:+$php_location
+}    location / { return 404; }
 }
 NGINX
 }
@@ -77,9 +82,9 @@ server {
 NGINX
 }
 preview_tls_site_config() {
-    local domain=$1 root=$2 port=$3 cert_dir=$4
+    local domain=$1 root=$2 port=$3 cert_dir=$4 php_id=${5:-}
     preview_domain_valid "$domain" || return 1
-    preview_site_config "$domain" "$root" "$port" | sed "s|listen 127.0.0.1:$port;|listen 127.0.0.1:$port ssl;\\n    ssl_certificate $cert_dir/$domain/cert.pem;\\n    ssl_certificate_key $cert_dir/$domain/key.pem;\\n    ssl_protocols TLSv1.2 TLSv1.3;|"
+    preview_site_config "$domain" "$root" "$port" "$php_id" | sed "s|listen 127.0.0.1:$port;|listen 127.0.0.1:$port ssl;\\n    ssl_certificate $cert_dir/$domain/cert.pem;\\n    ssl_certificate_key $cert_dir/$domain/key.pem;\\n    ssl_protocols TLSv1.2 TLSv1.3;|"
 }
 
 # Type=simple and asynchronous reload do not guarantee readiness.
@@ -131,4 +136,50 @@ preview_service_diagnostics() {
     systemctl status "$service" --no-pager -l >&2 || true
     journalctl -u "$service" -n 35 --no-pager >&2 || true
     ss -ltnp 'sport = :8080 or sport = :8444' >&2 || true
+}
+
+# A deterministic, bounded system account and instance identifier. The domain
+# is never embedded in a shell command, unit name or FPM socket path directly.
+preview_php_id() {
+    preview_domain_valid "$1" || return 1
+    local digest
+    digest=$(printf '%s' "$1" | sha256sum) || return 1
+    printf 'bcphp-%s\n' "${digest:0:20}"
+}
+
+# A root-owned marker is the sole source of truth for enabled PHP routes.
+# Missing marker is static-only; malformed or unexpected paths fail closed.
+preview_php_registered() {
+    local domain=$1 registry=$2 marker expected
+    expected=$(preview_php_id "$domain") || return 1
+    if [[ ! -e $registry && ! -L $registry ]]; then return 0; fi
+    [[ -d $registry && ! -L $registry && $(stat -c '%u:%g:%a' "$registry") == 0:0:755 ]] || return 1
+    marker=$registry/$domain
+    if [[ ! -e $marker && ! -L $marker ]]; then return 0; fi
+    [[ -f $marker && ! -L $marker && $(stat -c '%u:%g:%a:%h' "$marker") == 0:0:644:1 && $(stat -c '%s' "$marker") == 27 ]] || return 1
+    [[ $(cat "$marker") == "$expected" ]] || return 1
+    printf '%s\n' "$expected"
+}
+
+preview_php_location() {
+    local id=$1
+    [[ $id =~ ^bcphp-[a-f0-9]{20}$ ]] || return 1
+    cat <<NGINX
+    location = /runtime.php {
+        limit_except GET { deny all; }
+        fastcgi_pass unix:/run/$id/fpm.sock;
+        fastcgi_pass_request_headers off;
+        fastcgi_pass_request_body off;
+        fastcgi_connect_timeout 3s;
+        fastcgi_read_timeout 12s;
+        fastcgi_param SCRIPT_FILENAME /var/lib/bluecloude-php-preview/$id/runtime.php;
+        fastcgi_param SCRIPT_NAME /runtime.php;
+        fastcgi_param REQUEST_METHOD \$request_method;
+        fastcgi_param REQUEST_URI /runtime.php;
+        fastcgi_param SERVER_PROTOCOL \$server_protocol;
+        fastcgi_param QUERY_STRING "";
+        fastcgi_param CONTENT_LENGTH "";
+        fastcgi_param REDIRECT_STATUS 200;
+    }
+NGINX
 }

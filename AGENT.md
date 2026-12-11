@@ -76,3 +76,8 @@ Treat cPanel/WHM capability parity as a staged product backlog, not permission t
 - Separate system management hostname, administrator-managed hosted sites, and explicit user-owned hosted sites. A hosted domain is not a management endpoint. Never silently assign existing sites to arbitrary users.
 - Reauthorize administrative hosting mutations in the SQLite transaction. Scope personal inventory by authenticated user ID, not user-supplied identity. Global inventory read grants are explicit and separate from ownership.
 - Metadata ownership does not confer Linux permissions, filesystem access, PHP execution or privileged commands. Enforce per-site runtime isolation before exposing uploads or tenant-controlled code.
+
+
+### Resource enforcement and runtime rules
+
+See `docs/resource-limits.md` for the complete package quota and statistics contract. Keep zero, unlimited, unsupported, unavailable and real zero consumption distinct. An editable quota is not operational unless actually enforced by the owning backend/service; never display fictional usage or claim a package cap from an unrelated host-level metric. Package propagation must update effective limits safely and be tested under concurrent operations, restart and failure. Per-site PHP pilot limits are not account quotas. Preserve the dedicated root-managed runtime/UID boundary, least privilege and static hosting recovery; tenant code, network access, uploads and public hosting remain gated until isolation and ownership are verified. All UI additions use the shared design system with sticky header, full-width workspace, custom controls and inline feedback.

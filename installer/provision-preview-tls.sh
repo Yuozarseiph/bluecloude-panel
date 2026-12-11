@@ -14,7 +14,7 @@ root_dir(){ [[ -d $1 && ! -L $1 && $(stat -c '%u:%a' -- "$1") == 0:755 ]]; }
 root_file(){ [[ -f $1 && ! -L $1 && $(stat -c '%u:%a:%h' -- "$1") == 0:644:1 ]]; }
 for d in "$base" "$configs" "$docs"; do root_dir "$d" || fail "Unsafe directory: $d"; done
 root_file "$main" || fail 'Unsafe Nginx configuration.'
-[[ $(cat "$base/phase0-installed") == 0.5.2 && $(cat "$base/port") != 8444 ]] || fail 'Expected v0.5.2 and free HTTPS preview port.'
+[[ $(cat "$base/phase0-installed") == 0.5.3 && $(cat "$base/port") != 8444 ]] || fail 'Expected v0.5.3 and free HTTPS preview port.'
 systemctl is-active --quiet "$service" || fail 'HTTP preview must be active.'
 if cmp -s <(preview_main_config "$configs" "$runtime" 8080) "$main"; then
     [[ -z $(ss -H -ltn 'sport = :8444') ]] || fail 'Port 8444 already occupied; no existing listener will be changed.'
@@ -46,7 +46,8 @@ entries=("$configs"/*.conf); (( ${#entries[@]} > 0 && ${#entries[@]} <= 100 )) |
 # Validate the complete inventory before publishing any TLS configurations.
 for f in "${entries[@]}"; do
     domain=${f##*/}; domain=${domain%.conf}; preview_domain_valid "$domain" || fail 'Invalid inventory domain.'
-    root_file "$f" && cmp -s <(preview_site_config "$domain" "$docs" 8080) "$f" || fail "Unknown site configuration: $f"
+    php_id=$(preview_php_registered "$domain" "$base/preview-php-enabled") || fail "Unsafe PHP runtime marker: $domain"
+    root_file "$f" && cmp -s <(preview_site_config "$domain" "$docs" 8080 "$php_id") "$f" || fail "Unknown site configuration: $f"
     root_dir "$docs/$domain" && root_file "$docs/$domain/index.html" || fail "Unsafe preview content: $domain"
 done
 for f in "$tlsconf"/*.conf; do
@@ -68,7 +69,8 @@ for f in "${entries[@]}"; do
     [[ -f $dest/key.pem && ! -L $dest/key.pem && $(stat -c '%U:%G:%a:%h' "$dest/key.pem") == root:www-data:640:1 ]] || fail 'Unsafe private key.'
     openssl verify -CAfile "$dest/cert.pem" -purpose sslserver -verify_hostname "$domain" "$dest/cert.pem" >/dev/null || fail "Invalid or expired local certificate for $domain; inspect before renewal."
     cmp -s <(openssl x509 -in "$dest/cert.pem" -pubkey -noout) <(openssl pkey -in "$dest/key.pem" -pubout) || fail 'Certificate and key mismatch.'
-    preview_tls_site_config "$domain" "$docs" 8444 "$certs" > "$stage/site.conf"
+    php_id=$(preview_php_registered "$domain" "$base/preview-php-enabled") || fail "Unsafe PHP runtime marker: $domain"
+    preview_tls_site_config "$domain" "$docs" 8444 "$certs" "$php_id" > "$stage/site.conf"
     publish_config "$stage/site.conf" "$tlsconf/$domain.conf"
 done
 preview_main_config "$configs" "$runtime" 8080 "$tlsconf" > "$stage/new.conf"

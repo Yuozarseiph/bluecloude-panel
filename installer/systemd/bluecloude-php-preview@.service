@@ -1,0 +1,47 @@
+[Unit]
+Description=BlueCloude isolated local PHP preview (%i)
+After=local-fs.target
+
+[Service]
+Type=simple
+User=%i
+Group=%i
+RuntimeDirectory=%i
+RuntimeDirectoryMode=0755
+ExecStart=/usr/sbin/php-fpm8.3 -n --nodaemonize --fpm-config /etc/bluecloude-php-preview/%i/fpm.conf
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=15
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateNetwork=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX
+SystemCallArchitectures=native
+InaccessiblePaths=-/etc/hosting-panel -/opt/hosting-panel -/var/lib/hosting-panel -/run/hosting-panel -/var/lib/bluecloude-preview-sites
+CPUAccounting=yes
+MemoryAccounting=yes
+TasksAccounting=yes
+CPUQuota=50%
+MemoryMax=128M
+TasksMax=8
+LimitNOFILE=128
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

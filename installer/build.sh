@@ -31,8 +31,8 @@ go build -mod=readonly -tags phase1_auth -trimpath -o "$work/output/panel-api" .
 go build -mod=readonly -tags phase1_auth -trimpath -o "$work/output/panel-admin-bootstrap" ./panel-api/cmd/panel-admin-bootstrap
 go build -mod=readonly -trimpath -o "$work/output/panel-cli" ./panel-cli/cmd/panel-cli
 cp go.mod go.sum panel-ui/package-lock.json "$work/output/"
-[[ $("$work/output/panel-api" --version) == 0.5.2 ]]
-[[ $("$work/output/panel-cli" version) == 0.5.2 ]]
+[[ $("$work/output/panel-api" --version) == 0.5.3 ]]
+[[ $("$work/output/panel-cli" version) == 0.5.3 ]]
 mkdir -p "$ROOT/build"
 for f in panel-agent panel-api panel-admin-bootstrap panel-cli go.mod go.sum package-lock.json; do
     install -m "$([[ $f == panel-* ]] && echo 0755 || echo 0644)" "$work/output/$f" "$ROOT/build/$f"

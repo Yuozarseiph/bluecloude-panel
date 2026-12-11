@@ -229,8 +229,9 @@ Target series: v0.3.x, subject to acceptance.
 - v0.5.2 adds migration 0003 (named hosting package, hosting account quota and domain owner metadata), admin-only assignment/reassignment, personal site inventory, existing-site preservation, custom dropdowns, inline validation and audit. New sites are administrator-managed until assigned. Explicit custom-role global inventory grants are unchanged.
 - Local evidence: Go 1.23.2 `go test -race ./...` and `go vet ./...` passed (default build tags); storage integration tests compiled with `-tags sqlite_integration -run ^$` but were not executed with the external driver. SQLite 3.46.1 independently executed the original and new migrations, preserved identity/roles/sessions, and verified scoped SQL, package foreign-key restrictions, detection of quota reductions below assigned use, and linked quota update queries. Real independent unprivileged Nginx HTTP/HTTPS suite and worker version consistency check passed. Node tests 3/3, TypeScript syntax/transpilation (not a full typecheck), Bash syntax, embedded Python and OpenAPI YAML passed. External module build, tagged integration execution and browser acceptance remain pending.
 - Corrected the site worker release gate to 0.5.2 and added a regression check comparing its release to the API binary source version.
-- [ ] v0.5.2 committed production build and VM update.
-- [ ] Live authorization/ownership/package propagation/assignment quota and browser acceptance; backup/restore review.
+- [x] v0.5.2 committed production build and VM update (operator evidence, commit c208a79).
+- [x] Live authorization/ownership/package propagation/assignment quota and browser acceptance (operator evidence, exit 0).
+- [ ] Independent backup/restore review.
 - [ ] Linux per-site identities, PHP-FPM pools, filesystem/runtime isolation and user-owned provisioning (next production gate). No public exposure, file writes, PHP or self-service creation before isolation.
 - Reusable hosting packages with enforced website count are included; disk/bandwidth quotas, domain lifecycle, public DNS/ACME, backup/restore and other production features remain open.
 
@@ -249,3 +250,14 @@ Known issues / untested scope:
 Owner acceptance:
 Next action:
 ```
+
+
+### v0.5.2 acceptance and v0.5.3 local PHP runtime pilot
+
+- Operator logs verify commit `c208a79af4025aed8919a8d471ac7e63e0d55fdb`: production build, update exit 0, schema v3, actual hosting account/package propagation, ownership and quota denials, custom roles, real browser site creation, Nginx TLS and live test exit 0. Previous sites and the management hostname retained.
+- v0.5.3 adds a separate per-site non-login Linux identity and unprivileged, on-demand PHP 8.3 FPM service behind a fixed `/runtime.php` route on an existing local domain. Installer automatically selects/provisions the first runtime; root operator can enable, disable and inspect others. PHP source is root-owned; no tenant uploads, arbitrary script execution or network egress. Same SQLite schema v3; cold backup before deployment and old release retained. See ADR 0014.
+- Per-site pilot CPU (half a core), memory (128 MiB) and task (8) limits are declared in systemd; the live acceptance checks effective cgroup files. These are not per-account/package limits. `docs/resource-limits.md` records all required quota/counter/feature categories from the owner, with distinct zero/unlimited/unsupported semantics and actual enforcement requirements.
+- Local evidence: Go 1.23.2 `go test -race ./...` and `go vet ./...` passed (default tags). Independent unprivileged Nginx HTTP/HTTPS static regression and new route test passed, including unavailable FastCGI returning 502 and other PHP paths/POST denied. PHP 8.4 CLI syntax/execution passed with non-root UID; it is not PHP-FPM execution. `systemd-analyze verify` reports missing `/usr/sbin/php-fpm8.3` in this environment (PID 1 is not systemd); full FPM configuration/runtime validation, tagged Go build and Chromium need the Ubuntu VM.
+- [ ] v0.5.3 production build and automated PHP-FPM package installation on Ubuntu.
+- [ ] Real FPM HTTP/TLS and sandbox/cgroup acceptance; multi-runtime negative tests; clean installation/reboot and reviewed recovery.
+- [ ] Tenant-controlled PHP and filesystem isolation, account-level resource enforcement and site lifecycle remain release-blocking. Integrate with ownership before enabling writable content or public hosting.

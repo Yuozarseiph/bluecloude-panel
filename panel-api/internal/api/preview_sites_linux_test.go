@@ -22,7 +22,11 @@ func TestPreviewDomain(t *testing.T) {
 	}
 }
 func TestPreviewInventory(t *testing.T) {
-	dir := t.TempDir()
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "preview-sites")
+	if err := os.Mkdir(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
 	owner := uint32(os.Getuid())
 	p := &PreviewSites{dir, owner}
 	write := func(name string) {
@@ -53,4 +57,45 @@ func TestPreviewInventory(t *testing.T) {
 	if _, err = listPreviewSites(dir, owner); err == nil {
 		t.Fatal("symlink accepted")
 	}
+}
+
+func TestPHPPreviewMarker(t *testing.T) {
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "preview-php-enabled")
+	owner := uint32(os.Getuid())
+	check := func(want bool, wantErr bool) {
+		t.Helper()
+		got, err := phpPreviewConfigured(dir, "demo.test", owner)
+		if got != want || (err != nil) != wantErr {
+			t.Fatalf("got %v, %v", got, err)
+		}
+	}
+	check(false, false)
+	if err := os.Mkdir(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	check(false, false)
+	marker := filepath.Join(dir, "demo.test")
+	if err := os.WriteFile(marker, []byte("bcphp-2d46458e3d1630d7dfe6\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	check(true, false)
+	if err := os.Chmod(marker, 0666); err != nil {
+		t.Fatal(err)
+	}
+	check(false, true)
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(marker, []byte("bcphp-00000000000000000000\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	check(false, true)
+	if err := os.Remove(marker); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(parent, "missing"), marker); err != nil {
+		t.Fatal(err)
+	}
+	check(false, true)
 }
