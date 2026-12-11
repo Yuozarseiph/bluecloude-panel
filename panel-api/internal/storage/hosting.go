@@ -23,10 +23,11 @@ type HostingResourceLimits struct {
 	TasksMax        int `json:"tasks_max"`
 	DiskQuotaMB     int `json:"disk_quota_mb"`
 	InodeQuota      int `json:"inode_quota"`
+	MaxDatabases    int `json:"max_databases"`
 }
 
 func DefaultHostingResourceLimits() HostingResourceLimits {
-	return HostingResourceLimits{CPUQuotaPercent: 50, MemoryMaxMB: 128, TasksMax: 32, DiskQuotaMB: 1024, InodeQuota: 25000}
+	return HostingResourceLimits{CPUQuotaPercent: 50, MemoryMaxMB: 128, TasksMax: 32, DiskQuotaMB: 1024, InodeQuota: 25000, MaxDatabases: 2}
 }
 
 func validResourceLimits(r HostingResourceLimits) bool {
@@ -34,7 +35,8 @@ func validResourceLimits(r HostingResourceLimits) bool {
 		r.MemoryMaxMB >= 32 && r.MemoryMaxMB <= 65536 &&
 		r.TasksMax >= 8 && r.TasksMax <= 4096 &&
 		r.DiskQuotaMB >= 64 && r.DiskQuotaMB <= 1048576 &&
-		r.InodeQuota >= 500 && r.InodeQuota <= 10000000
+		r.InodeQuota >= 500 && r.InodeQuota <= 10000000 &&
+		r.MaxDatabases >= 0 && r.MaxDatabases <= 100
 }
 
 type HostingAccount struct {
@@ -49,6 +51,8 @@ type HostingAccount struct {
 	TasksMax        int    `json:"tasks_max"`
 	DiskQuotaMB     int    `json:"disk_quota_mb"`
 	InodeQuota      int    `json:"inode_quota"`
+	MaxDatabases    int    `json:"max_databases"`
+	UsedDatabases   int    `json:"used_databases"`
 }
 type SiteOwner struct {
 	Domain string `json:"domain"`
@@ -63,6 +67,14 @@ type HostingPackage struct {
 	TasksMax        int    `json:"tasks_max"`
 	DiskQuotaMB     int    `json:"disk_quota_mb"`
 	InodeQuota      int    `json:"inode_quota"`
+	MaxDatabases    int    `json:"max_databases"`
+}
+type HostingDatabase struct {
+	DBName    string `json:"db_name"`
+	UserID    int64  `json:"user_id"`
+	Login     string `json:"login"`
+	DBUser    string `json:"db_user"`
+	CreatedAt int64  `json:"created_at"`
 }
 type HostingInventory struct {
 	Packages []HostingPackage `json:"packages"`
@@ -129,13 +141,13 @@ func (s *Store) HostingInventory(ctx context.Context, d [32]byte, admin bool, no
 	if e != nil {
 		return out, e
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT u.id,u.login_name,u.enabled,h.max_sites,COALESCE(h.package_name,''),h.cpu_quota_percent,h.memory_max_mb,h.tasks_max,h.disk_quota_mb,h.inode_quota,(SELECT count(*) FROM hosting_site_owners o WHERE o.user_id=u.id) FROM hosting_accounts h JOIN users u ON u.id=h.user_id WHERE (? OR u.id=?) ORDER BY u.login_name LIMIT 101`, admin, a.ID)
+	rows, e := tx.QueryContext(ctx, `SELECT u.id,u.login_name,u.enabled,h.max_sites,COALESCE(h.package_name,''),h.cpu_quota_percent,h.memory_max_mb,h.tasks_max,h.disk_quota_mb,h.inode_quota,h.max_databases,(SELECT count(*) FROM hosting_site_owners o WHERE o.user_id=u.id),(SELECT count(*) FROM hosting_databases db WHERE db.user_id=u.id) FROM hosting_accounts h JOIN users u ON u.id=h.user_id WHERE (? OR u.id=?) ORDER BY u.login_name LIMIT 101`, admin, a.ID)
 	if e != nil {
 		return out, e
 	}
 	for rows.Next() {
 		var v HostingAccount
-		if e = rows.Scan(&v.UserID, &v.Login, &v.Enabled, &v.MaxSites, &v.PackageName, &v.CPUQuotaPercent, &v.MemoryMaxMB, &v.TasksMax, &v.DiskQuotaMB, &v.InodeQuota, &v.UsedSites); e != nil {
+		if e = rows.Scan(&v.UserID, &v.Login, &v.Enabled, &v.MaxSites, &v.PackageName, &v.CPUQuotaPercent, &v.MemoryMaxMB, &v.TasksMax, &v.DiskQuotaMB, &v.InodeQuota, &v.MaxDatabases, &v.UsedSites, &v.UsedDatabases); e != nil {
 			rows.Close()
 			return out, e
 		}
@@ -167,14 +179,14 @@ func (s *Store) HostingInventory(ctx context.Context, d [32]byte, admin bool, no
 		return out, e
 	}
 	if admin {
-		rows, e = tx.QueryContext(ctx, `SELECT name,max_sites,cpu_quota_percent,memory_max_mb,tasks_max,disk_quota_mb,inode_quota FROM hosting_packages ORDER BY name LIMIT 101`)
+		rows, e = tx.QueryContext(ctx, `SELECT name,max_sites,cpu_quota_percent,memory_max_mb,tasks_max,disk_quota_mb,inode_quota,max_databases FROM hosting_packages ORDER BY name LIMIT 101`)
 		if e != nil {
 			return out, e
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var p HostingPackage
-			if e = rows.Scan(&p.Name, &p.MaxSites, &p.CPUQuotaPercent, &p.MemoryMaxMB, &p.TasksMax, &p.DiskQuotaMB, &p.InodeQuota); e != nil {
+			if e = rows.Scan(&p.Name, &p.MaxSites, &p.CPUQuotaPercent, &p.MemoryMaxMB, &p.TasksMax, &p.DiskQuotaMB, &p.InodeQuota, &p.MaxDatabases); e != nil {
 				return out, e
 			}
 			out.Packages = append(out.Packages, p)
@@ -230,7 +242,7 @@ func (s *Store) PutHostingAccountPackageLimits(ctx context.Context, d [32]byte, 
 	}
 	var selected any
 	if packageName != "" {
-		e = tx.QueryRowContext(ctx, `SELECT max_sites,cpu_quota_percent,memory_max_mb,tasks_max,disk_quota_mb,inode_quota FROM hosting_packages WHERE name=?`, packageName).Scan(&max, &limits.CPUQuotaPercent, &limits.MemoryMaxMB, &limits.TasksMax, &limits.DiskQuotaMB, &limits.InodeQuota)
+		e = tx.QueryRowContext(ctx, `SELECT max_sites,cpu_quota_percent,memory_max_mb,tasks_max,disk_quota_mb,inode_quota,max_databases FROM hosting_packages WHERE name=?`, packageName).Scan(&max, &limits.CPUQuotaPercent, &limits.MemoryMaxMB, &limits.TasksMax, &limits.DiskQuotaMB, &limits.InodeQuota, &limits.MaxDatabases)
 		if errors.Is(e, sql.ErrNoRows) {
 			return ErrAccountNotFound
 		}
@@ -258,7 +270,7 @@ func (s *Store) PutHostingAccountPackageLimits(ctx context.Context, d [32]byte, 
 		}
 		return tx.Commit()
 	}
-	if _, e = tx.ExecContext(ctx, `INSERT INTO hosting_accounts(user_id,max_sites,package_name,cpu_quota_percent,memory_max_mb,tasks_max,disk_quota_mb,inode_quota,updated_at) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET max_sites=excluded.max_sites,package_name=excluded.package_name,cpu_quota_percent=excluded.cpu_quota_percent,memory_max_mb=excluded.memory_max_mb,tasks_max=excluded.tasks_max,disk_quota_mb=excluded.disk_quota_mb,inode_quota=excluded.inode_quota,updated_at=MAX(hosting_accounts.updated_at,excluded.updated_at)`, id, max, selected, limits.CPUQuotaPercent, limits.MemoryMaxMB, limits.TasksMax, limits.DiskQuotaMB, limits.InodeQuota, now.Unix()); e != nil {
+	if _, e = tx.ExecContext(ctx, `INSERT INTO hosting_accounts(user_id,max_sites,package_name,cpu_quota_percent,memory_max_mb,tasks_max,disk_quota_mb,inode_quota,max_databases,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET max_sites=excluded.max_sites,package_name=excluded.package_name,cpu_quota_percent=excluded.cpu_quota_percent,memory_max_mb=excluded.memory_max_mb,tasks_max=excluded.tasks_max,disk_quota_mb=excluded.disk_quota_mb,inode_quota=excluded.inode_quota,max_databases=excluded.max_databases,updated_at=MAX(hosting_accounts.updated_at,excluded.updated_at)`, id, max, selected, limits.CPUQuotaPercent, limits.MemoryMaxMB, limits.TasksMax, limits.DiskQuotaMB, limits.InodeQuota, limits.MaxDatabases, now.Unix()); e != nil {
 		return e
 	}
 	if e = audit(ctx, tx, a.ID, id, "hosting.account.update", now.Unix()); e != nil {
@@ -355,10 +367,10 @@ func (s *Store) PutHostingPackageLimits(ctx context.Context, d [32]byte, name st
 		if over > 0 || count >= 100 && exists == 0 {
 			return ErrHostingQuota
 		}
-		if _, e = tx.ExecContext(ctx, `INSERT INTO hosting_packages(name,max_sites,cpu_quota_percent,memory_max_mb,tasks_max,disk_quota_mb,inode_quota,updated_at) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET max_sites=excluded.max_sites,cpu_quota_percent=excluded.cpu_quota_percent,memory_max_mb=excluded.memory_max_mb,tasks_max=excluded.tasks_max,disk_quota_mb=excluded.disk_quota_mb,inode_quota=excluded.inode_quota,updated_at=MAX(hosting_packages.updated_at,excluded.updated_at)`, name, max, limits.CPUQuotaPercent, limits.MemoryMaxMB, limits.TasksMax, limits.DiskQuotaMB, limits.InodeQuota, now.Unix()); e != nil {
+		if _, e = tx.ExecContext(ctx, `INSERT INTO hosting_packages(name,max_sites,cpu_quota_percent,memory_max_mb,tasks_max,disk_quota_mb,inode_quota,max_databases,updated_at) VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET max_sites=excluded.max_sites,cpu_quota_percent=excluded.cpu_quota_percent,memory_max_mb=excluded.memory_max_mb,tasks_max=excluded.tasks_max,disk_quota_mb=excluded.disk_quota_mb,inode_quota=excluded.inode_quota,max_databases=excluded.max_databases,updated_at=MAX(hosting_packages.updated_at,excluded.updated_at)`, name, max, limits.CPUQuotaPercent, limits.MemoryMaxMB, limits.TasksMax, limits.DiskQuotaMB, limits.InodeQuota, limits.MaxDatabases, now.Unix()); e != nil {
 			return e
 		}
-		if _, e = tx.ExecContext(ctx, `UPDATE hosting_accounts SET max_sites=?,cpu_quota_percent=?,memory_max_mb=?,tasks_max=?,disk_quota_mb=?,inode_quota=?,updated_at=MAX(updated_at,?) WHERE package_name=?`, max, limits.CPUQuotaPercent, limits.MemoryMaxMB, limits.TasksMax, limits.DiskQuotaMB, limits.InodeQuota, now.Unix(), name); e != nil {
+		if _, e = tx.ExecContext(ctx, `UPDATE hosting_accounts SET max_sites=?,cpu_quota_percent=?,memory_max_mb=?,tasks_max=?,disk_quota_mb=?,inode_quota=?,max_databases=?,updated_at=MAX(updated_at,?) WHERE package_name=?`, max, limits.CPUQuotaPercent, limits.MemoryMaxMB, limits.TasksMax, limits.DiskQuotaMB, limits.InodeQuota, limits.MaxDatabases, now.Unix(), name); e != nil {
 			return e
 		}
 	}
@@ -366,4 +378,32 @@ func (s *Store) PutHostingPackageLimits(ctx context.Context, d [32]byte, name st
 		return e
 	}
 	return tx.Commit()
+}
+
+// ListHostingDatabases returns managed MariaDB databases visible to the caller
+// (all for admin, strictly own databases for ordinary accounts).
+func (s *Store) ListHostingDatabases(ctx context.Context, d [32]byte, admin bool, now time.Time) ([]HostingDatabase, error) {
+	out := []HostingDatabase{}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return out, e
+	}
+	defer tx.Rollback()
+	a, _, e := actor(ctx, tx, d, admin, now.Unix())
+	if e != nil {
+		return out, e
+	}
+	rows, e := tx.QueryContext(ctx, `SELECT db.db_name,u.id,u.login_name,db.db_user,db.created_at FROM hosting_databases db JOIN users u ON u.id=db.user_id WHERE (? OR u.id=?) ORDER BY db.db_name LIMIT 201`, admin, a.ID)
+	if e != nil {
+		return out, e
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var v HostingDatabase
+		if e = rows.Scan(&v.DBName, &v.UserID, &v.Login, &v.DBUser, &v.CreatedAt); e != nil {
+			return out, e
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
 }

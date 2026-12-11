@@ -114,7 +114,7 @@ func TestSQLiteConstraints(t *testing.T) {
 
 func TestSQLiteUnknownOrChangedLedger(t *testing.T) {
 	for _, tc := range []struct{ name, mutation, want string }{
-		{"future", `INSERT INTO schema_migrations VALUES (7, printf('%064d',0), 1)`, "unknown or non-contiguous"},
+		{"future", `INSERT INTO schema_migrations VALUES (8, printf('%064d',0), 1)`, "unknown or non-contiguous"},
 		{"checksum", `UPDATE schema_migrations SET checksum=printf('%064d',0) WHERE version=1`, "checksum mismatch"},
 		{"gap", `DELETE FROM schema_migrations WHERE version=1`, "unknown or non-contiguous"},
 	} {
@@ -219,7 +219,7 @@ func TestSQLiteConcurrentMigration(t *testing.T) {
 	}
 	s := testOpen(t, dir)
 	var n int
-	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&n); err != nil || n != 6 {
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&n); err != nil || n != 7 {
 		t.Fatalf("ledger duplicates: %d %v", n, err)
 	}
 }

@@ -19,7 +19,7 @@ import sys
 import tempfile
 import zipfile
 
-RELEASE = '0.5.20'
+RELEASE = '0.5.21'
 BASE = Path('/etc/hosting-panel')
 DOCS = Path('/var/lib/bluecloude-preview-sites')
 BACKUPS = DOCS / '.bluecloude-backups'

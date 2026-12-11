@@ -37,11 +37,11 @@ func beginHostingMutation(w http.ResponseWriter) *os.File {
 func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage.Session, token string) bool {
 	path := r.URL.Path
 	switch path {
-	case "/api/v1/admin/hosting/layout", "/api/v1/admin/hosting/plan", "/api/v1/admin/hosting", "/api/v1/admin/hosting/account", "/api/v1/admin/hosting/assign", "/api/v1/admin/hosting/package", "/api/v1/admin/hosting/package/delete", "/api/v1/account/sites", "/api/v1/admin/hosting/statistics", "/api/v1/account/statistics":
+	case "/api/v1/admin/hosting/layout", "/api/v1/admin/hosting/plan", "/api/v1/admin/hosting", "/api/v1/admin/hosting/account", "/api/v1/admin/hosting/assign", "/api/v1/admin/hosting/package", "/api/v1/admin/hosting/package/delete", "/api/v1/account/sites", "/api/v1/admin/hosting/statistics", "/api/v1/account/statistics", "/api/v1/admin/hosting/databases", "/api/v1/account/databases":
 	default:
 		return false
 	}
-	admin := path != "/api/v1/account/sites" && path != "/api/v1/account/statistics"
+	admin := path != "/api/v1/account/sites" && path != "/api/v1/account/statistics" && path != "/api/v1/account/databases"
 	statistics := path == "/api/v1/admin/hosting/statistics" || path == "/api/v1/account/statistics"
 	if admin && s.Role != "admin" {
 		authStatus(w, 403, "forbidden")
@@ -211,6 +211,17 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 		}
 		send(w, 200, plan)
 		return true
+	case "/api/v1/admin/hosting/databases", "/api/v1/account/databases":
+		if r.Method != http.MethodGet {
+			authStatus(w, 405, "method_not_allowed")
+			return true
+		}
+		dbs, e := m.store.ListHostingDatabases(ctx, d, admin, time.Now())
+		if e != nil {
+			return fail(e)
+		}
+		send(w, 200, map[string]any{"databases": dbs})
+		return true
 	case "/api/v1/admin/hosting/account":
 		if !mutation(w, r, s) {
 			return true
@@ -224,6 +235,7 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 			TasksMax        *int   `json:"tasks_max"`
 			DiskQuotaMB     *int   `json:"disk_quota_mb"`
 			InodeQuota      *int   `json:"inode_quota"`
+			MaxDatabases    *int   `json:"max_databases"`
 		}
 		if !readJSON(w, r, &x) {
 			return true
@@ -256,6 +268,9 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 		if x.InodeQuota != nil {
 			limits.InodeQuota = *x.InodeQuota
 		}
+		if x.MaxDatabases != nil {
+			limits.MaxDatabases = *x.MaxDatabases
+		}
 		if e = m.store.PutHostingAccountPackageLimits(ctx, d, login, max, x.PackageName, limits, time.Now()); e != nil {
 			return fail(e)
 		}
@@ -271,6 +286,7 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 			TasksMax        *int   `json:"tasks_max"`
 			DiskQuotaMB     *int   `json:"disk_quota_mb"`
 			InodeQuota      *int   `json:"inode_quota"`
+			MaxDatabases    *int   `json:"max_databases"`
 		}
 		if !readJSON(w, r, &x) {
 			return true
@@ -298,6 +314,9 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 		}
 		if x.InodeQuota != nil {
 			limits.InodeQuota = *x.InodeQuota
+		}
+		if x.MaxDatabases != nil {
+			limits.MaxDatabases = *x.MaxDatabases
 		}
 		if e = m.store.PutHostingPackageLimits(ctx, d, x.Name, max, limits, remove, time.Now()); e != nil {
 			return fail(e)
