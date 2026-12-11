@@ -1,0 +1,20 @@
+# ADR 0005 — Password hashing and one-time local bootstrap
+
+- Status: Implemented in isolated development scope; real Go dependency tests pending
+- Related: ADR 0003, ADR 0004, `PLAN.md`
+
+## Decision
+
+Use `golang.org/x/crypto/argon2` IDKey (candidate pin v0.61.0) with a 16-byte cryptographically random salt, 32-byte output, Argon2 v19, 64 MiB memory, three passes and two lanes. The memory/time choice follows the constrained-memory profile in RFC 9106; two lanes are chosen for the current two-vCPU VM rather than the RFC's four. Measure the actual VM cost before runtime acceptance. A process-wide two-slot nonblocking limiter bounds simultaneously running Argon2 calls (128 MiB of algorithm memory, excluding allocator/runtime overhead); it is not login throttling. In-flight hashes cannot be interrupted and retain their slots until completion. Future HTTP handlers must also limit request sizes, global and per-account attempts, and use generic responses and a dummy verification path for unknown users.
+
+Use a strict PHC representation with only the exact current parameter profile accepted. Never allocate from arbitrary stored hash parameters. Password verification uses constant-time digest comparison. Future profiles and rehashing require explicit reviewed changes. New passwords require 15 Unicode code points and at most 256 UTF-8 bytes; invalid UTF-8, control characters, all-whitespace values, the login and a small set of default passwords are rejected. No truncation or normalization. The default list is not a comprehensive breached-password check. Login names are normalized to lowercase ASCII following the existing SQL schema.
+
+`storage.CreateInitialAdmin` is a trusted internal persistence primitive, not an API endpoint. The immediate transaction creates one enabled admin only if no user exists and records `auth.bootstrap` with the new user as target and a NULL actor (local operator not represented by a panel identity). Audit failure rolls back creation. Concurrent independent connections cannot both create the initial admin. Any existing account closes bootstrap; administrative recovery will be a separate reviewed operation. Do not delete users to reopen bootstrap. No schema migration was rewritten.
+
+A development-only `panel-admin-bootstrap` command lives under `panel-api/cmd/` because Go's `internal` import boundary prevents the existing sibling CLI from importing the storage/auth implementation. It runs under the private state directory's non-root owner, requires a controlling terminal, reads and confirms passwords without echo using `golang.org/x/term` (candidate pin v0.49.0), and does not accept password arguments, environment variables or piped stdin. Byte buffers are cleared on best effort; Go cannot guarantee all transient memory copies are erased. The test binary is built only in a temporary directory, is not installed and is not the final product CLI. Final administrative CLI integration must preserve the service identity and authorization boundary; the current live database does not exist yet.
+
+## Staging and acceptance
+
+Keep Foundation `go.mod`, executables, UI and installer unchanged. External-dependency code is guarded by `linux && phase1_auth`; untagged policy tests and the storage primitive remain in the root build. `tests/test-identity.sh` creates an isolated module with Go 1.27.5, SQLite v1.64.0 and exact candidate cryptography/terminal dependencies, checks module checksums and direct versions, tests real storage, Argon2id, concurrency, rollback, CLI PTY and runs race/vet. Module checksums are reported, not yet committed in the product module. Module verification is not a vulnerability scan. The graph, toolchain/security review, CPU/memory benchmark, product dependency lock, service provisioning, authenticated API, recovery, upgrade and final acceptance remain release gates. Never deploy this development command to the unauthenticated Phase 0 release.
+
+References: https://pkg.go.dev/golang.org/x/crypto/argon2 ; https://www.rfc-editor.org/rfc/rfc9106 ; https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html

@@ -58,15 +58,22 @@ Architecture: React/TypeScript/Vite/Tailwind/Lucide UI, unprivileged Go HTTPS AP
 
 - Phase 1.1.1 development verification: reconstructed checkout (not a verified remote checkout), Go 1.23.2 `go test -race ./...` and `go vet ./...` passed. The tagged integration tests compile with `CGO_ENABLED=0` when selected without executing them. Python SQLite 3.46.1 independently exercised the actual SQL migration, uniqueness/role/login constraints, token length, foreign keys, deletion behavior, transactional DDL rollback, reopen and integrity check successfully. Bash syntax passed. The modernc driver and Go 1.27.5 cannot be downloaded in this development environment (DNS/network unavailable); the Go SQLite integration suite, dependency graph/security review and runtime deployment are not yet verified.
 
+### Phase 1.1.1 — VM integration evidence (owner-reported)
+
+- [x] Source commit `55fc62f2b9248e2f46d39ec2c53b828a381c1be0`: initial download failed because Go attempted an unreachable HTTP proxy. The owner explicitly set both uppercase/lowercase proxy variables to the existing SOCKS5 tunnel and confirmed the toolchain metadata endpoint. The repeated independent storage test returned `STORAGE TEST EXIT CODE: 0`.
+- [x] Go 1.27.5, modernc.org/sqlite v1.64.0, module verification, real SQLite fresh/repeat/reopen, constraints, ledger refusal, rollback, concurrent migration, path/file protection, race and vet passed. The test module used `go 1.26.0`; its `go.sum` SHA-256 was `24bf32b0b94b1fd084238b2df1c77a788bc0f503e647e2f6b534ac549d26af8a`. No live files changed. This does not certify dependency security or production storage integration.
+
 ### Immediate next step
 
-The owner has authorized Phase 1.1 development while outstanding Foundation acceptance items remain open. Record the security patch commit and CI, and finish the separate clean-install/checkpoint gates before release. Do not rerun the Phase 0 hotfix updater merely to test source changes; the deployed Foundation manifest still refers to the previous npm lockfile. Do not overwrite it manually.
+The owner has authorized Phase 1.1 development while outstanding Foundation acceptance items remain open. Finish the separate clean-install/checkpoint and security/CI gates before release. Do not rerun the Phase 0 hotfix updater merely to test source changes; the deployed Foundation manifest still refers to the previous npm lockfile. Do not overwrite it manually.
 
-**Active increment: Phase 1.1.1 — SQLite storage and migrations.** The new Linux storage package under `panel-api/internal/storage/` defines an embedded, checksummed initial identity migration, transactional ledger, private state path validation and an SQLite connection policy. The first independent test runner, `tests/test-storage.sh`, resolves a pinned Go toolchain and driver in a temporary module and exercises the storage package with the real driver. The existing root module, executable, service units, installer and UI are unchanged. There is deliberately no runtime registration of the new driver or production database initialization in this increment. See ADR 0004 for the candidate dependency and integration gate.
+**Active increment: Phase 1.1.2 — Argon2id and local administrator bootstrap.** Add strict login/password policy, a fixed and bounded Argon2id profile, atomic first-admin creation and its success audit, and a development-only hidden-input terminal command. The existing identity migration, root module, executable, service units, installer and UI are unchanged. See ADR 0005 for costs, staging, limitations and the independent test gate. `tests/test-identity.sh` builds and exercises the candidate dependencies and command only in an isolated temporary module/state directory. The command must not be installed or invoked on live state at this stage.
 
-Next: run the independent storage suite as the regular VM user, record the resolved module versions and checksums, and review dependency security. Then integrate the pinned driver into the root module and build/install/CI workflows, provision the private systemd state directory, and implement Argon2id and admin bootstrap. Do not activate v0.3.0 until the authenticated API and migration-aware deployment/rollback are implemented and tested.
+Development verification: on the reconstructed checkout (not a live Git checkout), Go 1.23.2 `go test -race ./...` and `go vet ./...` passed, including untagged password policy/PHC parser tests and existing storage tests. `go test -tags sqlite_integration -run '^$' ./panel-api/internal/storage` compiled the tagged storage tests without executing them. Python SQLite independently tested the actual bootstrap SQL for audit rollback, concurrent independent connections and persistence. The Argon2id known-answer fixture was generated independently with argon2-cffi. Bash and embedded Python syntax passed. The network cannot resolve proxy.golang.org in the development container; actual Go Argon2id, modernc integration for this increment, CLI build/PTY test and security review are pending on the VM.
 
-Suggested commit: `feat: add SQLite identity schema and transactional migration layer`.
+Next: run the independent identity suite on the VM as the regular user through the verified proxy when needed. Record the actual hash timing, direct/transitive dependency versions and checksums, and review vulnerabilities. Then implement session storage, revocation and expiry, bounded global/account login throttling, and security audit policy. Integrate the production dependency lock, service state directory, HTTP and CLI authorization, CSRF, UI and migration-aware deployment before activating an authenticated release. Local administrative recovery and password resets remain planned; no web bootstrap is allowed.
+
+Suggested commit: `feat: add Argon2id credentials and atomic administrator bootstrap`.
 
 ## 3. Roadmap and phase gates
 
@@ -93,8 +100,8 @@ Target series: v0.3.x, subject to acceptance.
 
 ### 1.1 — Authentication and persistent state
 
-- [ ] SQLite database, migrations, data directory and permissions; future MariaDB compatibility considered. Initial migration/connection layer added; isolated driver integration tests, root dependency lock, service provisioning and runtime integration remain pending.
-- [ ] Secure first-admin bootstrap (no default password or password in source); login, logout and session lifecycle, Argon2id hashing, rate limits, secure cookies and CSRF.
+- [ ] SQLite database, migrations, data directory and permissions; future MariaDB compatibility considered. Initial migration/connection layer added and isolated real-driver integration passed at `55fc62f`; root dependency lock, service provisioning and runtime integration remain pending.
+- [ ] Secure first-admin bootstrap and Argon2id implemented in isolated development scope; real dependency/CLI test gate pending. Login, logout, session lifecycle, rate limits, secure cookies and CSRF remain planned.
 - [ ] Authentication UI matching existing design, i18n and access controls; unauthenticated API requests denied except explicitly public endpoints.
 - [ ] Test persistence across restart, login failure, session fixation/rotation, expiry, logout, CSRF, origin checks, bootstrap reuse and concurrent requests.
 - [ ] Deployment/rollback plan preserves existing settings and data. A general updater with atomic release switching and safe migration compatibility is needed before routine upgrades.
