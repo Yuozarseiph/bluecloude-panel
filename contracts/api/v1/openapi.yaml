@@ -1089,6 +1089,41 @@ paths:
         "403": {description: Administrator access and CSRF required}
         "404": {description: Enabled hosting account not found}
         "409": {description: Assigned domain conflicts with the management namespace}
+  /admin/hosting/layout:
+    get:
+      summary: Read the confirmed layout for an enabled hosting account
+      description: Administrator-only. The response describes desired paths for a future migration.
+      parameters:
+        - in: query
+          name: user_id
+          required: true
+          schema: {type: integer, format: int64, minimum: 1}
+      responses:
+        "200":
+          $ref: '#/paths/~1admin~1hosting~1plan/post/responses/200'
+        "400": {description: Invalid account ID}
+        "401": {description: Authentication required}
+        "403": {description: Administrator access required}
+        "404": {description: No saved layout for this enabled account}
+        "409": {description: Saved layout conflicts with the management namespace}
+    post:
+      summary: Confirm and store the desired account layout
+      description: Administrator-only. The serving configuration changes when a separate migration applies this layout.
+      parameters:
+        - in: header
+          name: X-CSRF-Token
+          required: true
+          schema: {type: string}
+      requestBody:
+        $ref: '#/paths/~1admin~1hosting~1plan/post/requestBody'
+      responses:
+        "200":
+          $ref: '#/paths/~1admin~1hosting~1plan/post/responses/200'
+        "400": {description: Invalid primary domain or document root}
+        "401": {description: Authentication required}
+        "403": {description: Administrator access and CSRF required}
+        "404": {description: Enabled hosting account not found}
+        "409": {description: Assigned domains changed or conflict with the management namespace}
   /admin/hosting/account:
     post:
       operationId: configureHostingAccount

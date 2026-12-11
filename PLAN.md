@@ -365,10 +365,16 @@ Baseline: v0.5.13, deployed build `6adf219`, acceptance recorded in `67fe07c`. R
 
 | Step | State | Acceptance evidence required |
 | --- | --- | --- |
-| 1. Inventory and isolation review | In progress | Identify every path consumer, the existing owner and snapshot model, the shared hosting lock, and the VM build revision. |
-| 2. Confirm and persist account layouts | Pending | Add a forward-only SQLite migration. Verify preservation of v3 data, administrator authorization, explicit primary domain, conflict handling and restart persistence. |
+| 1. Inventory and isolation review | Reviewed for persistence; physical mount design pending | Identify every path consumer, the existing owner and snapshot model, the shared hosting lock, and the VM build revision. |
+| 2. Confirm and persist account layouts | Implemented; installed acceptance queued | Add a forward-only SQLite migration. Verify preservation of v3 data, administrator authorization, explicit primary domain, conflict handling and restart persistence. |
 | 3. Provision Linux identities and homes | Pending | Verify stable identity, UID and home collisions, idempotency, restrictive permissions and separation of two synthetic accounts. |
 | 4. Stage and switch existing site roots | Pending | Journal changes under the shared lock. Preserve source files, snapshots, TLS and owner identity. Switch HTTP, HTTPS, PHP and File Manager together. Verify rollback and crash recovery on synthetic sites first. |
 | 5. Expose active roots and complete VM acceptance | Pending | Verify two-account isolation, transfers, cross-account snapshot denial, restart, backup and rollback, full authentication and Chromium. Record exact commands and revisions, then synchronize Git. |
 
 Initial inventory: the static worker and API currently derive paths from the legacy preview directory. Nginx, the static worker, and PHP-FPM currently have systemd home-directory isolation. A path change therefore requires an explicit service visibility design and a consistent journaled switch across all consumers. The per-site PHP diagnostic uses a dedicated identity and separate runtime files. Keep this boundary during any document-root change. Review unassigned/operator-managed sites separately from SQLite-owned domains and never infer their owner.
+
+#### v0.5.14 — Persist desired account layouts
+
+- New SQLite migration 0004 and administrator-only confirmation/read API. Save rechecks the full assigned-domain set in the write transaction and records an audit event. Assignment changes invalidate a saved desired layout. Stored configurations have no effect on existing paths.
+- Isolated Ubuntu VM: `bash tests/test-local.sh` and `bash tests/test-sessions.sh` passed (exit 0) after adjusting the corrupted-ledger fixture for migration v4. The integration suite verifies save/reopen, tenant and stale-ownership denial, and invalidation on transfer. Bash syntax and release consistency passed. Installed persistence and Chromium acceptance pending.
+- Upgrade from schema v3 takes a checked cold backup. Automatic startup of the old API is permitted only while the live schema is v3. If v4 is already committed and activation fails, the new release and database remain intact for operator recovery.

@@ -7,6 +7,7 @@ import (
 	"hosting-panel/panel-api/internal/auth"
 	"hosting-panel/panel-api/internal/storage"
 	"net/http"
+	"strconv"
 	"syscall"
 	"time"
 )
@@ -16,7 +17,7 @@ var runtimeStatsSlots = make(chan struct{}, 2)
 func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage.Session, token string) bool {
 	path := r.URL.Path
 	switch path {
-	case "/api/v1/admin/hosting/plan", "/api/v1/admin/hosting", "/api/v1/admin/hosting/account", "/api/v1/admin/hosting/assign", "/api/v1/admin/hosting/package", "/api/v1/admin/hosting/package/delete", "/api/v1/account/sites", "/api/v1/admin/hosting/statistics", "/api/v1/account/statistics":
+	case "/api/v1/admin/hosting/layout", "/api/v1/admin/hosting/plan", "/api/v1/admin/hosting", "/api/v1/admin/hosting/account", "/api/v1/admin/hosting/assign", "/api/v1/admin/hosting/package", "/api/v1/admin/hosting/package/delete", "/api/v1/account/sites", "/api/v1/admin/hosting/statistics", "/api/v1/account/statistics":
 	default:
 		return false
 	}
@@ -122,7 +123,31 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 		}
 		send(w, 200, map[string]any{"accounts": v.Accounts, "owners": v.Owners, "sites": visible, "packages": v.Packages})
 		return true
-	case "/api/v1/admin/hosting/plan":
+	case "/api/v1/admin/hosting/plan", "/api/v1/admin/hosting/layout":
+		save := path == "/api/v1/admin/hosting/layout"
+		if save && r.Method == http.MethodGet {
+			userID, err := strconv.ParseInt(r.URL.Query().Get("user_id"), 10, 64)
+			if err != nil || userID < 1 {
+				return fail(storage.ErrHostingInput)
+			}
+			layout, err := m.store.LoadHostingLayout(ctx, d, userID, time.Now())
+			if err != nil {
+				return fail(err)
+			}
+			domains := make([]string, 0, len(layout.Roots))
+			for domain := range layout.Roots {
+				if ReservedPanelDomain(domain, m.panelDomain) {
+					return fail(storage.ErrAccountConflict)
+				}
+				domains = append(domains, domain)
+			}
+			plan, err := planHostingRoots(userID, domains, layout.PrimaryDomain, layout.Roots)
+			if err != nil {
+				return fail(storage.ErrAccountConflict)
+			}
+			send(w, 200, plan)
+			return true
+		}
 		if !mutation(w, r, s) {
 			return true
 		}
@@ -150,6 +175,12 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 		plan, e := planHostingRoots(input.UserID, domains, input.PrimaryDomain, input.RelativeRoots)
 		if e != nil {
 			return fail(storage.ErrHostingInput)
+		}
+		if save {
+			layout := storage.HostingLayout{UserID: plan.UserID, PrimaryDomain: plan.PrimaryDomain, Roots: plan.Roots}
+			if e := m.store.SaveHostingLayout(ctx, d, layout, time.Now()); e != nil {
+				return fail(e)
+			}
 		}
 		send(w, 200, plan)
 		return true

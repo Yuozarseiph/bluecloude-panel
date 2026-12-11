@@ -5,7 +5,7 @@ set -Eeuo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd "$ROOT"
 [[ $# == 0 ]] || { echo 'Usage: bash tests/test-auth-live.sh' >&2; exit 1; }
-[[ $(cat /etc/hosting-panel/phase0-installed) == 0.5.13 ]]
+[[ $(cat /etc/hosting-panel/phase0-installed) == 0.5.14 ]]
 if [[ -f /opt/hosting-panel/current/build-manifest/git-commit ]]; then
     deployed=$(cat /opt/hosting-panel/current/build-manifest/git-commit)
     [[ $deployed =~ ^[0-9a-f]{40}$ ]] || { echo 'Invalid deployed Git revision.' >&2; exit 1; }
@@ -251,6 +251,13 @@ try:
         assert proposed['user_id']==uid and proposed['primary_domain']==qa_domain
         assert proposed['home']==f'/home/bcacct-{uid}' and proposed['relative_roots']=={qa_domain:'public_html'}
         expect(call('POST',plan_path,dict(plan_request,relative_roots={qa_domain:'../outside'}),cookie=cookie,csrf=csrf),400,'reject unsafe document root')
+        layout_path='admin/hosting/layout'
+        layout_query=f'{layout_path}?user_id={uid}'
+        expect(call('GET',layout_query,cookie=cookie),404,'layout absent before confirmation')
+        expect(call('POST',layout_path,plan_request,cookie=cookie),403,'layout save requires CSRF')
+        expect(call('POST',layout_path,plan_request,cookie=uc,csrf=us['csrf_token']),403,'tenant cannot save an account layout')
+        saved=expect(call('POST',layout_path,plan_request,cookie=cookie,csrf=csrf),200,'persist hosting layout')[1]
+        assert saved == expect(call('GET',layout_query,cookie=cookie),200,'read saved hosting layout')[1]
         tenant_files='account/files?domain='+qa_domain
         tenant_edit='account/files/edit?domain='+qa_domain
         tenant_read='account/files/read?domain='+qa_domain
@@ -305,6 +312,7 @@ try:
         expect(call('POST','admin/hosting/assign',{'domain':assigned_domain,'user_id':0},cookie=uc,csrf=us['csrf_token']),403,'user cannot reassign website')
         expect(call('POST','admin/hosting/assign',{'domain':assigned_domain,'user_id':0},cookie=cookie,csrf=csrf),200,'return QA site to administrator pool')
         assigned_domain=None
+        expect(call('GET',layout_query,cookie=cookie),404,'ownership change invalidates saved layout')
         expect(call('GET',tenant_files,cookie=uc),403,'former owner cannot list transferred website')
         expect(call('POST',tenant_read,{'action':'read','path':'index.html','revision':tm['revision']},cookie=uc,csrf=us['csrf_token']),403,'former owner cannot read transferred website')
         expect(call('POST',tenant_edit,{'action':'mkdir','path':'denied','revision':tm['revision']},cookie=uc,csrf=us['csrf_token']),403,'former owner cannot edit transferred website')

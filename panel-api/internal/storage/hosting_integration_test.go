@@ -77,7 +77,22 @@ func TestHostingOwnershipAndQuota(t *testing.T) {
 	checkPlanDomains(d, b, "two.test", nil)
 	checkPlanDomains(ad, b, "", ErrForbidden)
 	checkPlanDomains(d, 99999, "", ErrAccountNotFound)
+	layout := HostingLayout{UserID: a, PrimaryDomain: "one.test", Roots: map[string]string{"one.test": "public_html"}}
+	check(s.SaveHostingLayout(ctx, ad, layout, now), ErrForbidden)
+	check(s.SaveHostingLayout(ctx, d, HostingLayout{UserID: a, PrimaryDomain: "two.test", Roots: map[string]string{"two.test": "public_html"}}, now), ErrAccountConflict)
+	check(s.SaveHostingLayout(ctx, d, layout, now), nil)
+	check(s.Close(), nil)
+	s = testOpen(t, dir)
+	stored, e := s.LoadHostingLayout(ctx, d, a, now)
+	check(e, nil)
+	if stored.PrimaryDomain != layout.PrimaryDomain || stored.Roots["one.test"] != "public_html" {
+		t.Fatal(stored)
+	}
+	_, e = s.LoadHostingLayout(ctx, ad, a, now)
+	check(e, ErrForbidden)
 	check(s.AssignHostingSite(ctx, d, "one.test", b, now), nil)
+	_, e = s.LoadHostingLayout(ctx, d, a, now)
+	check(e, ErrAccountNotFound)
 	_, e = s.AuthorizeStaticBundle(ctx, ad, "edit", "one.test", false, now)
 	check(e, ErrForbidden)
 	_, e = s.AuthorizeStaticBundle(ctx, bd, "read", "one.test", false, now)
@@ -115,14 +130,14 @@ func TestHostingMigrationRetainsRoleAndSession(t *testing.T) {
 	if e := s.PutRole(ctx, d, Role{Name: "support", Permissions: Permissions{Domains: true}}, false, now); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := s.db.ExecContext(ctx, `DROP TABLE hosting_site_owners; DROP TABLE hosting_accounts; DROP TABLE hosting_packages; DELETE FROM schema_migrations WHERE version=3`); e != nil {
+	if _, e := s.db.ExecContext(ctx, `DROP TRIGGER hosting_layout_domain_added; DROP TRIGGER hosting_layout_domain_removed; DROP TRIGGER hosting_layout_domain_transferred; DROP TABLE hosting_layouts; DROP TABLE hosting_site_owners; DROP TABLE hosting_accounts; DROP TABLE hosting_packages; DELETE FROM schema_migrations WHERE version>=3`); e != nil {
 		t.Fatal(e)
 	}
 	if e := s.Close(); e != nil {
 		t.Fatal(e)
 	}
 	s = testOpen(t, dir)
-	if v, e := s.SchemaVersion(ctx); e != nil || v != 3 {
+	if v, e := s.SchemaVersion(ctx); e != nil || v != 4 {
 		t.Fatal(v, e)
 	}
 	if v, e := s.ResolveSession(ctx, d, now); e != nil || v.UserID != c.ID {

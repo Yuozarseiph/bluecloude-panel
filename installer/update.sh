@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Supported: 0.5.7/0.5.8/0.5.9/0.5.10/0.5.11/0.5.12 -> 0.5.13; 0.5.13 hosting-only reconciliation.
+# Supported: 0.5.7/0.5.8/0.5.9/0.5.10/0.5.11/0.5.12/0.5.13 -> 0.5.14; 0.5.14 hosting-only reconciliation.
 set -Eeuo pipefail
 [[ $EUID != 0 ]] || { echo 'Run as your regular SSH user, without sudo.' >&2; exit 1; }
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -8,9 +8,9 @@ cd "$ROOT"
 commit=$(git rev-parse HEAD)
 installed=$(cat /etc/hosting-panel/phase0-installed)
 case $installed in
-    0.5.7|0.5.8|0.5.9|0.5.10|0.5.11|0.5.12) upgrade=1 ;;
-    0.5.13) upgrade=0 ;;
-    *) echo 'This updater supports 0.5.7, 0.5.8, 0.5.9 0.5.10 0.5.11 or 0.5.12 -> 0.5.13, or 0.5.13 hosting reconciliation only.' >&2; exit 1 ;;
+    0.5.7|0.5.8|0.5.9|0.5.10|0.5.11|0.5.12|0.5.13) upgrade=1 ;;
+    0.5.14) upgrade=0 ;;
+    *) echo 'This updater supports 0.5.7, 0.5.8, 0.5.9, 0.5.10, 0.5.11, 0.5.12 or 0.5.13 -> 0.5.14, or 0.5.14 hosting reconciliation only.' >&2; exit 1 ;;
 esac
 [[ $(cat /etc/hosting-panel/port) != 8080 && $(cat /etc/hosting-panel/port) != 8444 ]] || { echo "Panel port conflicts with reserved preview ports 8080/8444." >&2; exit 1; }
 work=$(mktemp -d)
@@ -22,7 +22,7 @@ if (( upgrade )); then
     printf '[update] Building committed source %s\n' "$commit"
     bash installer/build.sh
     # Do not stop hosting workers until both built artifacts match the deployment target.
-    [[ $(build/panel-api --version) == 0.5.13 && $(build/panel-cli version) == 0.5.13 ]] || { echo 'Build release does not match v0.5.13; existing services left untouched.' >&2; exit 1; }
+    [[ $(build/panel-api --version) == 0.5.14 && $(build/panel-cli version) == 0.5.14 ]] || { echo 'Build release does not match v0.5.14; existing services left untouched.' >&2; exit 1; }
 fi
 # Quiesce the socket before switching the release or reserving a domain.
 for socket in bluecloude-site-create.socket bluecloude-static-publish.socket; do
@@ -45,7 +45,7 @@ if (( upgrade )); then
     fi
 else
     sudo systemctl start hosting-panel-api.service
-    echo '[update] v0.5.13 already active; hosting-only setup, no panel rebuild.'
+    echo '[update] v0.5.14 already active; hosting-only setup, no panel rebuild.'
     [[ -f /opt/hosting-panel/current/build-manifest/git-commit && $commit == "$(cat /opt/hosting-panel/current/build-manifest/git-commit)" ]] || echo '[update] Checkout differs from binary build; only hosting scripts are reconciled. Use a new release version for API/UI changes.'
 fi
 sudo bash installer/provision-panel-domain.sh
@@ -53,7 +53,7 @@ if ! sudo bash installer/provision-nginx.sh; then
     echo '[update] Panel release retained. Nginx provisioning failed; retry update after resolving the reported issue.' >&2
     exit 1
 fi
-sudo bash installer/install-site-worker.sh /opt/hosting-panel/releases/0.5.13
+sudo bash installer/install-site-worker.sh /opt/hosting-panel/releases/0.5.14
 if ! sudo bash installer/provision-php-preview.sh setup; then
     sudo systemctl enable --now bluecloude-site-create.socket
     echo '[update] Panel and static hosting retained; PHP preview provisioning failed. Retry update after resolving the reported issue.' >&2
@@ -62,4 +62,4 @@ fi
 sudo systemctl enable --now bluecloude-site-create.socket bluecloude-static-publish.socket
 # Record infrastructure reconciliation independently of the binary build revision.
 printf '%s\n' "$commit" | sudo tee /etc/hosting-panel/hosting-provision-commit >/dev/null
-printf '\n[update] v0.5.13 active. Existing accounts retained. Open the existing SSH-forwarded HTTPS URL; run tests/test-auth-live.sh separately.\n'
+printf '\n[update] v0.5.14 active. Existing accounts retained. Open the existing SSH-forwarded HTTPS URL; run tests/test-auth-live.sh separately.\n'
