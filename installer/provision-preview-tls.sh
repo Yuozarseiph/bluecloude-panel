@@ -86,4 +86,7 @@ for f in "${entries[@]}"; do
     (( ok )) || fail "HTTPS verification failed: $domain"
     printf '[hosting] Verified HTTPS for %s (local self-signed certificate)\n' "$domain"
 done
-[[ $(ss -H -ltn 'sport = :8444' | awk '{print $4}') == 127.0.0.1:8444 ]] || fail 'Unexpected HTTPS listener.'
+if ! preview_wait_loopback_listener 8444 15; then
+    preview_service_diagnostics "$service"
+    fail 'Unexpected HTTPS preview listener.'
+fi

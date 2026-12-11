@@ -33,7 +33,10 @@ for d in demo.test other.test; do
 done
 nginx -t -c "$work/nginx.conf" -p "$work/"
 nginx -c "$work/nginx.conf" -p "$work/" -g 'daemon off;' > "$work/log" 2>&1 & pid=$!
-for i in {1..20}; do if curl --noproxy '*' -fsS --max-time 1 -H 'Host: demo.test' "http://127.0.0.1:$port/" > "$work/out" 2>/dev/null; then break; fi; sleep .1; done
+preview_wait_loopback_listener "$port" 15
+preview_wait_loopback_listener "$tlsport" 15
+preview_wait_default_http "$port" 15
+curl --noproxy '*' -fsS --max-time 3 -H 'Host: demo.test' "http://127.0.0.1:$port/" > "$work/out"
 cmp "$work/out" "$work/docs/demo.test/index.html"
 curl --noproxy '*' -fsS --max-time 3 -H 'Host: other.test' "http://127.0.0.1:$port/" > "$work/out"; cmp "$work/out" "$work/docs/other.test/index.html"
 status(){ curl --noproxy '*' -sS --max-time 3 -o /dev/null -w '%{http_code}' -H "Host: $1" -X "$2" "http://127.0.0.1:$port$3"; }

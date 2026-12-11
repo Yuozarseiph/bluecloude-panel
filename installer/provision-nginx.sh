@@ -98,6 +98,10 @@ if [[ -z $(find "$configs" -mindepth 1 -maxdepth 1 -print -quit) && -z $(find "$
 fi
 systemctl is-enabled --quiet "$service" || fail 'Preview service is not enabled for reboot.'
 systemctl is-active --quiet "$service" || fail 'Preview service is not active.'
-[[ $(ss -H -ltn 'sport = :8080' | awk '{print $4}') == 127.0.0.1:8080 ]] || fail 'Unexpected preview listener.'
+source "$ROOT/panel-agent/drivers/nginx/preview-config.sh"
+if ! preview_wait_loopback_listener 8080 15; then
+    preview_service_diagnostics "$service"
+    fail 'Unexpected HTTP preview listener.'
+fi
 bash "$ROOT/installer/provision-preview-tls.sh"
 printf '[hosting] Nginx ready on loopback HTTP 8080 and HTTPS 8444. Certificates are local self-signed certificates, not publicly trusted.\n'

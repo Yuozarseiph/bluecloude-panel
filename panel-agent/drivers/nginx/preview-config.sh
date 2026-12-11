@@ -81,3 +81,54 @@ preview_tls_site_config() {
     preview_domain_valid "$domain" || return 1
     preview_site_config "$domain" "$root" "$port" | sed "s|listen 127.0.0.1:$port;|listen 127.0.0.1:$port ssl;\\n    ssl_certificate $cert_dir/$domain/cert.pem;\\n    ssl_certificate_key $cert_dir/$domain/key.pem;\\n    ssl_protocols TLSv1.2 TLSv1.3;|"
 }
+
+# Type=simple and asynchronous reload do not guarantee readiness.
+# Never accept a wildcard or foreign address while waiting for a local listener.
+preview_wait_loopback_listener() {
+    local port=$1 timeout=${2:-15} rows addresses address start=$SECONDS
+    [[ $port =~ ^[0-9]{1,5}$ && $timeout =~ ^[0-9]{1,3}$ ]] || return 1
+    while :; do
+        if ! rows=$(ss -H -ltn "sport = :$port"); then
+            printf 'ERROR: Cannot inspect TCP listener on port %s.\n' "$port" >&2
+            return 1
+        fi
+        addresses=$(printf '%s\n' "$rows" | awk 'NF {print $4}')
+        if [[ -n $addresses ]]; then
+            while IFS= read -r address; do
+                if [[ $address != "127.0.0.1:$port" ]]; then
+                    printf 'ERROR: Unexpected listener on port %s: %s\n' "$port" "$address" >&2
+                    return 1
+                fi
+            done <<< "$addresses"
+            return 0
+        fi
+        if (( SECONDS - start >= timeout )); then
+            printf 'ERROR: No loopback listener on port %s after %s seconds.\n' "$port" "$timeout" >&2
+            return 1
+        fi
+        sleep 0.25
+    done
+}
+
+preview_wait_default_http() {
+    local port=$1 timeout=${2:-15} code start=$SECONDS
+    while :; do
+        if code=$(curl --noproxy '*' -sS --max-time 2 -o /dev/null -w '%{http_code}' -H 'Host: unconfigured.invalid' "http://127.0.0.1:$port/" 2>/dev/null); then
+            if [[ $code == 404 ]]; then return 0; fi
+            printf 'ERROR: Unexpected default HTTP host response: %s\n' "$code" >&2
+            return 1
+        fi
+        if (( SECONDS - start >= timeout )); then
+            printf 'ERROR: Default HTTP host did not become ready on port %s.\n' "$port" >&2
+            return 1
+        fi
+        sleep 0.25
+    done
+}
+
+preview_service_diagnostics() {
+    local service=$1
+    systemctl status "$service" --no-pager -l >&2 || true
+    journalctl -u "$service" -n 35 --no-pager >&2 || true
+    ss -ltnp 'sport = :8080 or sport = :8444' >&2 || true
+}

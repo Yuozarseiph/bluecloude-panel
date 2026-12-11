@@ -3,12 +3,14 @@
 set -Eeuo pipefail
 fail(){ printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 [[ $EUID == 0 ]] || fail 'Run with sudo to read the private certificate directories.'
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+source "$ROOT/panel-agent/drivers/nginx/preview-config.sh"
 service=bluecloude-preview-nginx.service
 systemctl is-active --quiet "$service" || fail 'Preview service inactive.'
 systemctl is-enabled --quiet "$service" || fail 'Preview service not enabled.'
 [[ $(systemctl show -p User --value "$service") == www-data ]] || fail 'Unexpected service user.'
 for port in 8080 8444; do
- [[ $(ss -H -ltn "sport = :$port" | awk '{print $4}') == "127.0.0.1:$port" ]] || fail "Unexpected listener: $port"
+ preview_wait_loopback_listener "$port" 0 || fail "Unexpected listener: $port"
 done
 url=http://127.0.0.1:8080
 status(){ curl --noproxy '*' -sS --max-time 5 -o /dev/null -w '%{http_code}' -H "Host: $1" -X "$2" "$url$3"; }

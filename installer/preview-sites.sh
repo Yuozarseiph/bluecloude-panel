@@ -33,10 +33,13 @@ case ${1:-} in
     fi
     install_identical "$ROOT/installer/systemd/$service" "$unit"
     systemctl daemon-reload
-    systemctl enable --now "$service"
-    systemctl is-active --quiet "$service" || fail 'Preview service did not start.'
-    [[ $(ss -H -ltn "sport = :$port" | awk '{print $4}') == "127.0.0.1:$port" ]] || fail 'Unexpected preview listener.'
-    [[ $(curl --noproxy '*' -sS --max-time 5 -o /dev/null -w '%{http_code}' -H 'Host: unconfigured.invalid' "http://127.0.0.1:$port/") == 404 ]] || fail 'Unexpected default host response.'
+    if ! systemctl enable --now "$service" ||
+       ! preview_wait_loopback_listener "$port" 15 ||
+       ! preview_wait_default_http "$port" 15 ||
+       ! systemctl is-active --quiet "$service"; then
+        preview_service_diagnostics "$service"
+        fail 'Preview service did not become ready; see diagnostics above.'
+    fi
     echo 'Local static preview active on 127.0.0.1:8080.'
     ;;
  create)
