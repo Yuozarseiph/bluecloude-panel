@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Hosting Panel API
-  version: 0.5.4
+  version: 0.5.26
 servers:
   - url: /api/v1
 paths:
@@ -1232,6 +1232,152 @@ paths:
         '404': {description: Site or account not found}
         '409': {description: Reserved domain, disabled account or quota exceeded}
         '503': {description: Unavailable}
+  /admin/hosting/php/enable:
+    post:
+      operationId: adminEnableAccountPHP
+      description: Enable isolated dynamic PHP-FPM for an owned domain inside /home/bcacct-<id>/<relative_root>.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [domain]
+              properties:
+                domain: {type: string, maxLength: 253}
+                relative_root: {type: string, default: public_html}
+      responses:
+        '200': {description: Isolated dynamic PHP-FPM enabled}
+        '400': {description: Invalid domain or relative document root}
+        '403': {description: Administrator or CSRF required}
+        '409': {description: Reserved domain}
+        '503': {description: Account worker unavailable}
+  /account/php/enable:
+    post:
+      operationId: accountEnableOwnPHP
+      description: Self-service isolated dynamic PHP-FPM enablement for a domain owned by the authenticated user.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [domain]
+              properties:
+                domain: {type: string, maxLength: 253}
+                relative_root: {type: string, default: public_html}
+      responses:
+        '200': {description: Isolated dynamic PHP-FPM enabled}
+        '400': {description: Invalid domain or relative document root}
+        '403': {description: Domain not owned by account or CSRF missing}
+        '503': {description: Account worker unavailable}
+  /account/home-files/list:
+    get:
+      operationId: listAccountHomeFiles
+      description: List immediate entries in the authenticated user's physical Linux Home (/home/bcacct-<id>).
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: path, in: query, schema: {type: string, default: ''}}
+        - {name: hidden, in: query, schema: {type: string, enum: ['0', '1']}}
+      responses:
+        '200': {description: Directory listing and Trash count}
+        '400': {description: Invalid path or symlink denied}
+        '403': {description: Hosting account disabled or missing}
+        '404': {description: Path or account home not found}
+  /account/home-files/read:
+    get:
+      operationId: readAccountHomeFile
+      description: Read UTF-8 text file (up to 2 MiB) from the authenticated user's physical Linux Home.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: path, in: query, required: true, schema: {type: string}}
+      responses:
+        '200': {description: File content}
+        '400': {description: Invalid path, symlink denied or binary file}
+        '404': {description: Not found}
+        '413': {description: File exceeds editor limit}
+  /account/home-files/download:
+    get:
+      operationId: downloadAccountHomeFile
+      description: Stream binary download (up to 128 MiB) from the authenticated user's physical Linux Home.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: path, in: query, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Raw binary stream}
+        '400': {description: Invalid path or symlink denied}
+        '404': {description: Not found}
+  /account/home-files/upload:
+    post:
+      operationId: uploadAccountHomeFile
+      description: Stream binary upload (up to 64 MiB) directly into the authenticated user's physical Linux Home, enforcing account disk/inode quotas.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+        - {name: path, in: query, required: true, schema: {type: string}}
+      responses:
+        '200': {description: File uploaded}
+        '400': {description: Invalid path or incomplete upload}
+        '409': {description: Account storage or inode quota exceeded}
+        '413': {description: File exceeds 64 MiB upload limit}
+  /account/home-files/op:
+    post:
+      operationId: accountHomeFileOperation
+      description: Execute a native file operation (mkdir, create, write, chmod, rename, move, copy, trash, list_trash, restore_trash, delete, compress, extract) inside /home/bcacct-<id>.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      responses:
+        '200': {description: Operation completed}
+        '400': {description: Invalid path, action, mode or symlink denied}
+        '409': {description: Target exists or account storage/inode quota exceeded}
+        '413': {description: Payload or archive exceeds safety limit}
+  /admin/hosting/home-files/list:
+    get:
+      operationId: adminListAccountHomeFiles
+      description: Administrator listing of a target account's /home/bcacct-<account_id>.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: account_id, in: query, required: true, schema: {type: integer, format: int64, minimum: 1}}
+        - {name: path, in: query, schema: {type: string, default: ''}}
+        - {name: hidden, in: query, schema: {type: string, enum: ['0', '1']}}
+      responses:
+        '200': {description: Directory listing and Trash count}
+        '403': {description: Administrator required}
+  /admin/hosting/databases:
+    get:
+      operationId: adminListDatabases
+      security: [{sessionCookie: []}]
+      responses:
+        '200': {description: All tracked MariaDB databases and states}
+  /account/databases:
+    get:
+      operationId: accountListDatabases
+      security: [{sessionCookie: []}]
+      responses:
+        '200': {description: Account-owned MariaDB databases and states}
+  /account/databases/create:
+    post:
+      operationId: accountCreateDatabase
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      responses:
+        '201': {description: MariaDB database and least-privilege user created; password returned once}
+  /account/databases/delete:
+    post:
+      operationId: accountDeleteDatabase
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      responses:
+        '200': {description: MariaDB database and user dropped}
 
 components:
   schemas:

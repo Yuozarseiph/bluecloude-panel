@@ -169,15 +169,12 @@ def main() -> int:
 
         # 2. User uploads WordPress ZIP via Native Account File Manager & extracts into public_html!
         print("Uploading WordPress ZIP via File Manager streaming upload...")
-        st, r, _ = api_req(port, ctx, "POST", "/api/v1/account/home-files/upload?path=wordpress.zip", user_cookie, user_csrf, body=wp_zip, content_type="application/octet-stream")
+        st, r, _ = api_req(port, ctx, "POST", "/api/v1/account/home-files/upload?path=public_html/wordpress.zip", user_cookie, user_csrf, body=wp_zip, content_type="application/octet-stream")
         assert st == 200, r
         print("Extracting WordPress ZIP via File Manager...")
-        st, r, _ = api_req(port, ctx, "POST", "/api/v1/account/home-files/op", user_cookie, user_csrf, {"action": "extract", "path": "wordpress.zip", "destination": ""})
+        st, r, _ = api_req(port, ctx, "POST", "/api/v1/account/home-files/op", user_cookie, user_csrf, {"action": "extract", "path": "public_html/wordpress.zip", "destination": "public_html", "strip_top_dir": True})
         assert st == 200, r
-        # Replace default empty public_html with extracted wordpress/ directory
-        st, r, _ = api_req(port, ctx, "POST", "/api/v1/account/home-files/op", user_cookie, user_csrf, {"action": "delete", "paths": ["public_html", "wordpress.zip"]})
-        assert st == 200, r
-        st, r, _ = api_req(port, ctx, "POST", "/api/v1/account/home-files/op", user_cookie, user_csrf, {"action": "rename", "path": "wordpress", "destination": "public_html"})
+        st, r, _ = api_req(port, ctx, "POST", "/api/v1/account/home-files/op", user_cookie, user_csrf, {"action": "delete", "paths": ["public_html/wordpress.zip"]})
         assert st == 200, r
 
         # 3. User enables isolated dynamic PHP-FPM via Panel API (ZERO SSH)

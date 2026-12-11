@@ -506,6 +506,7 @@ def op_compress(home: pathlib.Path, req: dict, disk_mb: int, inode_q: int) -> No
 def op_extract(home: pathlib.Path, req: dict, disk_mb: int, inode_q: int) -> None:
     src = resolve_inside(home, req.get("path", ""))
     dst_rel = req.get("destination", "")
+    strip_top = bool(req.get("strip_top_dir", False))
     dst = resolve_inside(home, dst_rel, allow_root=True)
     if not src.is_file() or not src.name.lower().endswith(".zip"):
         fail("not_found")
@@ -536,6 +537,11 @@ def op_extract(home: pathlib.Path, req: dict, disk_mb: int, inode_q: int) -> Non
                 clean = info.filename.replace("\\", "/").strip("/")
                 if not clean:
                     continue
+                if strip_top:
+                    parts = clean.split("/", 1)
+                    if len(parts) < 2 or not parts[1]:
+                        continue
+                    clean = parts[1]
                 target_rel = f"{dst_rel.strip('/')}/{clean}".lstrip("/")
                 target = resolve_inside(home, target_rel)
                 if info.is_dir():
@@ -584,8 +590,16 @@ def main() -> None:
     if not home.is_dir() or home.is_symlink():
         fail("account_not_provisioned")
     st = home.stat()
-    if st.st_uid != pw.pw_uid or st.st_gid != pw.pw_gid:
+    if st.st_uid not in (0, pw.pw_uid) or st.st_gid != pw.pw_gid:
         fail("unsafe_home_ownership")
+
+    # Ensure default tenant-writable subdirectories exist before dropping privileges.
+    for sub_name, sub_mode in (("public_html", 0o750), (TRASH_DIR, 0o700)):
+        sub = home / sub_name
+        if not sub.exists() and not sub.is_symlink():
+            sub.mkdir(mode=sub_mode)
+            os.chown(sub, pw.pw_uid, pw.pw_gid)
+            os.chmod(sub, sub_mode)
 
     # Drop privileges to the tenant's dedicated Linux UID/GID before any file I/O.
     os.setgroups([])
