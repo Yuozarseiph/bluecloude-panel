@@ -25,7 +25,7 @@ import (
 	"time"
 )
 
-const version = "0.5.25"
+const version = "0.5.26"
 
 func main() {
 	port := flag.Int("port", 8443, "loopback HTTPS port")

@@ -68,6 +68,9 @@ func cursor(w http.ResponseWriter, r *http.Request, key string) (int64, bool) {
 	return n, true
 }
 func (m *Manager) ServeManagement(w http.ResponseWriter, r *http.Request, s storage.Session, token string) bool {
+	if m.serveHomeFiles(w, r, s, token) {
+		return true
+	}
 	if m.serveStaticBundle(w, r, s, token) {
 		return true
 	}

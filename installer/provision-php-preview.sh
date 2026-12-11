@@ -13,7 +13,7 @@ source "$ROOT/panel-agent/drivers/php/preview-config.sh"
 base=/etc/hosting-panel; configs=$base/preview-sites; docs=/var/lib/bluecloude-preview-sites
 registry=$base/preview-php-enabled; initialized=$base/preview-php-initialized; phpconf=/etc/bluecloude-php-preview; phpdocs=/var/lib/bluecloude-php-preview
 nginx=bluecloude-preview-nginx.service; template=bluecloude-php-preview@.service
-[[ $(cat "$base/phase0-installed") == 0.5.25 && $(readlink -f /opt/hosting-panel/current) == /opt/hosting-panel/releases/0.5.25 ]] || fail 'Active v0.5.25 required.'
+[[ $(cat "$base/phase0-installed") == 0.5.26 && $(readlink -f /opt/hosting-panel/current) == /opt/hosting-panel/releases/0.5.26 ]] || fail 'Active v0.5.26 required.'
 root_dir(){ [[ -d $1 && ! -L $1 && $(stat -c '%u:%g:%a' -- "$1") == 0:0:755 ]]; }
 root_file(){ [[ -f $1 && ! -L $1 && $(stat -c '%u:%g:%a:%h' -- "$1") == 0:0:644:1 ]]; }
 ensure_dir(){ if [[ ! -e $1 && ! -L $1 ]]; then mkdir -m 0755 -- "$1"; fi; root_dir "$1" || fail "Unsafe directory: $1"; }

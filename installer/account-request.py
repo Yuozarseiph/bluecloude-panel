@@ -42,7 +42,7 @@ def main() -> None:
     action = req.get("action")
     account_id = req.get("account_id")
     if (
-        action not in ("provision", "limits", "remove_limits")
+        action not in ("provision", "limits", "remove_limits", "enable_php")
         or not isinstance(account_id, int)
         or isinstance(account_id, bool)
         or account_id < 1
@@ -52,6 +52,19 @@ def main() -> None:
         return
 
     aid = str(account_id)
+    if action == "enable_php":
+        domain = req.get("domain")
+        rel_root = req.get("relative_root", "public_html")
+        if not isinstance(domain, str) or not isinstance(rel_root, str) or not domain or not rel_root:
+            respond({"status": "error", "error": "invalid_request"})
+            return
+        php_res = run_tool("enable-account-php.py", [aid, domain, rel_root])
+        if php_res.returncode != 0:
+            print(php_res.stderr, file=sys.stderr)
+            respond({"status": "error", "error": "php_enable_failed"})
+            return
+        respond({"status": "ok", "action": "enable_php", "account_id": account_id, "domain": domain, "relative_root": rel_root})
+        return
     if action == "provision":
         home_res = run_tool("provision-hosting-home.py", [aid])
         if home_res.returncode != 0:

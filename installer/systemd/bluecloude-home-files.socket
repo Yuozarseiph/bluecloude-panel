@@ -1,0 +1,16 @@
+[Unit]
+Description=BlueCloude native account home File Manager socket
+
+[Socket]
+ListenStream=/run/hosting-panel/home-files.sock
+SocketUser=root
+SocketGroup=hosting-panel-api
+SocketMode=0660
+DirectoryMode=0750
+Accept=yes
+MaxConnections=16
+Backlog=16
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

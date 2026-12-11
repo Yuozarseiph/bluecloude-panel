@@ -19,17 +19,30 @@ type accountWorkerResult struct {
 }
 
 func callAccountWorker(ctx context.Context, action string, accountID int64) error {
+	return callAccountWorkerPayload(ctx, map[string]any{
+		"action":     action,
+		"account_id": accountID,
+	})
+}
+
+func callAccountEnablePHP(ctx context.Context, accountID int64, domain, relativeRoot string) error {
+	return callAccountWorkerPayload(ctx, map[string]any{
+		"action":        "enable_php",
+		"account_id":    accountID,
+		"domain":        domain,
+		"relative_root": relativeRoot,
+	})
+}
+
+func callAccountWorkerPayload(ctx context.Context, payload map[string]any) error {
 	d := net.Dialer{Timeout: 5 * time.Second}
 	conn, err := d.DialContext(ctx, "unix", accountWorkerSocket)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(40 * time.Second))
-	req, err := json.Marshal(map[string]any{
-		"action":     action,
-		"account_id": accountID,
-	})
+	_ = conn.SetDeadline(time.Now().Add(55 * time.Second))
+	req, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}

@@ -48,6 +48,7 @@ CORE_UNITS=(
     bluecloude-static-publish.socket
     bluecloude-mariadb.socket
     bluecloude-account.socket
+    bluecloude-home-files.socket
     bluecloude-root-recovery.timer
     bluecloude-root-recovery.service
     bluecloude-preview-nginx.service
@@ -57,6 +58,7 @@ TEMPLATE_UNITS=(
     bluecloude-static-publish@.service
     bluecloude-mariadb@.service
     bluecloude-account@.service
+    bluecloude-home-files@.service
     bluecloude-php-account@.service
     bluecloude-php-preview@.service
 )

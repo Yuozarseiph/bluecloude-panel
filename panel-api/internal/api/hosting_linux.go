@@ -38,11 +38,11 @@ func beginHostingMutation(w http.ResponseWriter) *os.File {
 func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage.Session, token string) bool {
 	path := r.URL.Path
 	switch path {
-	case "/api/v1/admin/hosting/layout", "/api/v1/admin/hosting/plan", "/api/v1/admin/hosting", "/api/v1/admin/hosting/account", "/api/v1/admin/hosting/assign", "/api/v1/admin/hosting/package", "/api/v1/admin/hosting/package/delete", "/api/v1/account/sites", "/api/v1/admin/hosting/statistics", "/api/v1/account/statistics", "/api/v1/admin/hosting/databases", "/api/v1/account/databases", "/api/v1/admin/hosting/databases/create", "/api/v1/admin/hosting/databases/delete", "/api/v1/account/databases/create", "/api/v1/account/databases/delete":
+	case "/api/v1/admin/hosting/layout", "/api/v1/admin/hosting/plan", "/api/v1/admin/hosting", "/api/v1/admin/hosting/account", "/api/v1/admin/hosting/assign", "/api/v1/admin/hosting/package", "/api/v1/admin/hosting/package/delete", "/api/v1/account/sites", "/api/v1/admin/hosting/statistics", "/api/v1/account/statistics", "/api/v1/admin/hosting/databases", "/api/v1/account/databases", "/api/v1/admin/hosting/databases/create", "/api/v1/admin/hosting/databases/delete", "/api/v1/account/databases/create", "/api/v1/account/databases/delete", "/api/v1/admin/hosting/php/enable", "/api/v1/account/php/enable":
 	default:
 		return false
 	}
-	admin := path != "/api/v1/account/sites" && path != "/api/v1/account/statistics" && path != "/api/v1/account/databases" && path != "/api/v1/account/databases/create" && path != "/api/v1/account/databases/delete"
+	admin := path != "/api/v1/account/sites" && path != "/api/v1/account/statistics" && path != "/api/v1/account/databases" && path != "/api/v1/account/databases/create" && path != "/api/v1/account/databases/delete" && path != "/api/v1/account/php/enable"
 	statistics := path == "/api/v1/admin/hosting/statistics" || path == "/api/v1/account/statistics"
 	if admin && s.Role != "admin" {
 		authStatus(w, 403, "forbidden")
@@ -482,6 +482,54 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 		if e = m.store.AssignHostingSite(ctx, d, x.Domain, *x.UserID, time.Now()); e != nil {
 			return fail(e)
 		}
+	case "/api/v1/admin/hosting/php/enable", "/api/v1/account/php/enable":
+		if !mutation(w, r, s) {
+			return true
+		}
+		var x *struct {
+			Domain       string `json:"domain"`
+			RelativeRoot string `json:"relative_root"`
+		}
+		if !readJSON(w, r, &x) {
+			return true
+		}
+		if x == nil || !validPreviewDomain(x.Domain) {
+			authStatus(w, 400, "invalid_request")
+			return true
+		}
+		if ReservedPanelDomain(x.Domain, m.panelDomain) {
+			authStatus(w, 409, "domain_reserved")
+			return true
+		}
+		relRoot := strings.TrimSpace(x.RelativeRoot)
+		if relRoot == "" {
+			relRoot = "public_html"
+		}
+		if !validHostingRoot(relRoot) {
+			authStatus(w, 400, "invalid_document_root")
+			return true
+		}
+		inv, e := m.store.HostingInventory(ctx, d, admin, time.Now())
+		if e != nil {
+			return fail(e)
+		}
+		var ownerID int64
+		for _, o := range inv.Owners {
+			if o.Domain == x.Domain {
+				ownerID = o.UserID
+				break
+			}
+		}
+		if ownerID == 0 || (!admin && ownerID != s.UserID) {
+			authStatus(w, 403, "forbidden")
+			return true
+		}
+		if err := callAccountEnablePHP(ctx, ownerID, x.Domain, relRoot); err != nil {
+			authStatus(w, 503, "php_enable_failed")
+			return true
+		}
+		send(w, 200, map[string]any{"status": "ok", "domain": x.Domain, "account_id": ownerID, "relative_root": relRoot})
+		return true
 	}
 	authStatus(w, 200, "ok")
 	return true
