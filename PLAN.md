@@ -408,9 +408,9 @@ Initial inventory: the static worker and API currently derive paths from the leg
 
 | Step | State | Acceptance |
 | --- | --- | --- |
-| Review saved ownership, staging journal and deployed configuration | In progress | Confirm staged and active revisions match. Inventory every listener and file consumer. |
-| Integrate the active path and recovery | Pending | Nginx HTTP/TLS, File Manager path and inventory must agree. Keep the existing PHP service isolated and guard ownership transfer. |
-| Apply to the VM and drill rollback | Pending | Exercise the live site over HTTP/TLS, fixed PHP runtime and a reversible File Manager edit. Verify a return to the old route and then the intended final route. |
+| Review saved ownership, staging journal and deployed configuration | Passed | Confirm staged and active revisions match. Inventory every listener and file consumer. |
+| Integrate the active path and recovery | Installed in v0.5.15 | Nginx HTTP/TLS, File Manager path and inventory must agree. Keep the existing PHP service isolated and guard ownership transfer. |
+| Apply to the VM and drill rollback | Completed targeted drill; full regression in progress | Exercise the live site over HTTP/TLS, fixed PHP runtime and a reversible File Manager edit. Verify a return to the old route and then the intended final route. |
 
 The tested disposable design mounts the account directory, so an atomic exchange of a child document root remains visible. The installed service must use the same boundary. Mounting the document-root inode itself would break File Manager atomic edits.
 
@@ -419,3 +419,6 @@ The tested disposable design mounts the account directory, so an atomic exchange
 - Bash syntax and v0.5.15 release consistency passed. Installed cutover, rollback and File Manager verification pending.
 
 - VM production build and v0.5.14 to v0.5.15 update from `5b39c10` passed. The installed smoke suite passed while the site was still on the legacy route. The operator then activated the new root and the switch command verified HTTP, certificate-verified HTTPS and the isolated PHP-FPM diagnostic. The File Manager write and rollback drill are next.
+
+- Installed target drill for the live preview site passed. The administrator API reported `/home/bcacct-1/public_html`. A reversible File Manager probe was created there, remained readable over HTTP and through File Manager after rollback to the legacy path, and was removed after reactivating the account root. The test confirmed the removed probe returned 404 on the active site.
+- The full installed Nginx suite and the independent installed PHP-FPM suite passed, as did `bash tests/test-local.sh` (all exit 0). The PHP diagnostic remains the fixed isolated pilot. The live Linux mount identifies `/home/bcacct-1` as its source; API, Nginx and the static socket are active.

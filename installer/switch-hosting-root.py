@@ -104,6 +104,18 @@ def mount_account(home, identity):
     FILES["require_path"](aliases, True, 0o755)
     mount = aliases / identity
     mount.mkdir(mode=0o755, exist_ok=True)
+    initial = mount.lstat()
+    original = home.stat()
+    if not stat.S_ISDIR(initial.st_mode) or initial.st_uid != 0:
+        raise ValueError("unsafe account mount target")
+    already_mounted = subprocess.run(
+        ["/usr/bin/mountpoint", "-q", str(mount)], check=False
+    ).returncode == 0
+    if already_mounted:
+        if (initial.st_ino, initial.st_dev) != (original.st_ino, original.st_dev):
+            raise ValueError("mount target belongs to another filesystem object")
+    elif (stat.S_IMODE(initial.st_mode) != 0o755 or initial.st_gid != 0 or any(mount.iterdir())):
+        raise ValueError("account mount target contains unmanaged data")
     name = command("/usr/bin/systemd-escape", "--path", "--suffix=mount", str(mount))
     units = Path("/etc/systemd/system")
     spec = f"[Unit]\nDescription=BlueCloude managed home {identity}\n\n[Mount]\nWhat={home}\nWhere={mount}\nType=none\nOptions=bind\n\n[Install]\nWantedBy=local-fs.target\n"
@@ -156,10 +168,13 @@ def switch(action, user_id):
         if destination.parent != home:
             raise ValueError("this cutover supports direct children of the account home")
         expected_marker = f"{identity['linux_name']} {roots[domain]}\n".encode("ascii")
+        last_rollback = None
         if os.path.lexists(state):
             FILES["require_path"](state, False, 0o600)
-            if json.loads(state.read_bytes())["state"] not in ("active", "rolled_back"):
+            previous_state = json.loads(state.read_bytes())
+            if previous_state["state"] not in ("active", "rolled_back"):
                 raise ValueError("interrupted route change requires journal review")
+            last_rollback = previous_state.get("rollback_copy")
         if action == "activate" and os.path.lexists(marker):
             raise ValueError("site already has an active account root")
         if action == "rollback":
@@ -197,7 +212,7 @@ def switch(action, user_id):
             STAGE["sync_tree"](candidate)
 
         atomic(state, json.dumps({"state": action + "_pending", "domain": domain,
-                                  "rollback_copy": str(prepared) if prepared else None}).encode(), 0o600)
+                                  "rollback_copy": str(prepared) if prepared else last_rollback}).encode(), 0o600)
         exchanged = False
         try:
             if action == "activate":
@@ -222,10 +237,10 @@ def switch(action, user_id):
             command("/usr/bin/systemctl", "restart", NGINX)
             verify(domain, original if action == "activate" else destination)
             atomic(state, json.dumps({"state": "rolled_back" if action == "activate" else "active",
-                                      "domain": domain}).encode(), 0o600)
+                                      "domain": domain, "rollback_copy": last_rollback}).encode(), 0o600)
             raise
         atomic(state, json.dumps({"state": "active" if action == "activate" else "rolled_back",
-                                  "domain": domain, "rollback_copy": str(prepared) if prepared else None}).encode(), 0o600)
+                                  "domain": domain, "rollback_copy": str(prepared) if prepared else last_rollback}).encode(), 0o600)
         print(f"{action} verified for {domain}")
 
 

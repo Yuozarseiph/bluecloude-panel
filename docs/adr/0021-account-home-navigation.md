@@ -34,3 +34,9 @@ Rollback must preserve edits that arrived after a cutover. Under the shared host
 ### Operator checkpoints
 
 Use `sudo python3 -I installer/provision-hosting-home.py ACCOUNT_ID` for an enabled hosting account. After confirming the layout through the administrator API, `sudo python3 -I installer/stage-hosting-layout.py ACCOUNT_ID` creates a root-only staged copy and returns the journal directory. An existing journal requires inspection before staging again. The stage does not represent an active hosting configuration. Run the independent disposable home and staging check with `sudo python3 -I -B tests/test-hosting-homes-live.py` on the Ubuntu development VM.
+
+### Installed single-domain cutover
+
+For a confirmed direct-child document root and a valid single-domain staging journal, run `sudo python3 -I installer/switch-hosting-root.py activate ACCOUNT_ID` from the reviewed checkout. Use `sudo python3 -I installer/switch-hosting-root.py rollback ACCOUNT_ID` to return the same site to the legacy route while copying the latest active content back. The previous legacy tree remains in private storage. A failed web or PHP check attempts to restore the previous route, and an interrupted journal that cannot be verified requires operator review before retrying.
+
+The active mapping publishes the physical home path through the API. Nginx and File Manager reach it through a bind mount of the entire account directory. Ownership transfers are blocked while an active home root exists. The fixed PHP-FPM service remains isolated from hosted files. This operator procedure covers one primary domain with a direct-child root.
