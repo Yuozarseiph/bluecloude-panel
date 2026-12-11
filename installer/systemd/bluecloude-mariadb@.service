@@ -1,0 +1,24 @@
+[Unit]
+Description=BlueCloude restricted MariaDB management request
+
+[Service]
+Type=simple
+User=root
+Group=root
+ExecStart=/usr/bin/python3 -I /opt/hosting-panel/current/hosting-tools/installer/mariadb-request.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=30s
+TimeoutStopSec=10s
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+ProtectSystem=strict
+ReadWritePaths=/run/mysqld /var/lib/mysql
+RestrictAddressFamilies=AF_UNIX AF_INET
+UMask=0022

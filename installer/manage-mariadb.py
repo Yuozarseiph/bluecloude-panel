@@ -60,6 +60,7 @@ def main() -> int:
     parser.add_argument("account_id", type=int)
     parser.add_argument("suffix")
     parser.add_argument("--db", type=pathlib.Path, default=DEFAULT_DB)
+    parser.add_argument("--skip-quota", action="store_true")
     args = parser.parse_args()
 
     if args.account_id < 1 or args.account_id > 999999999:
@@ -72,7 +73,8 @@ def main() -> int:
         die(f"Derived identifier exceeds 32 characters or is invalid: {ident}")
 
     if args.action == "create":
-        check_account_quota(args.db, args.account_id)
+        if not args.skip_quota:
+            check_account_quota(args.db, args.account_id)
         # Alphanumeric-only token avoids SQL quoting edge cases completely.
         alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
         password = "".join(secrets.choice(alphabet) for _ in range(32))

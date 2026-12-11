@@ -37,11 +37,11 @@ func beginHostingMutation(w http.ResponseWriter) *os.File {
 func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage.Session, token string) bool {
 	path := r.URL.Path
 	switch path {
-	case "/api/v1/admin/hosting/layout", "/api/v1/admin/hosting/plan", "/api/v1/admin/hosting", "/api/v1/admin/hosting/account", "/api/v1/admin/hosting/assign", "/api/v1/admin/hosting/package", "/api/v1/admin/hosting/package/delete", "/api/v1/account/sites", "/api/v1/admin/hosting/statistics", "/api/v1/account/statistics", "/api/v1/admin/hosting/databases", "/api/v1/account/databases":
+	case "/api/v1/admin/hosting/layout", "/api/v1/admin/hosting/plan", "/api/v1/admin/hosting", "/api/v1/admin/hosting/account", "/api/v1/admin/hosting/assign", "/api/v1/admin/hosting/package", "/api/v1/admin/hosting/package/delete", "/api/v1/account/sites", "/api/v1/admin/hosting/statistics", "/api/v1/account/statistics", "/api/v1/admin/hosting/databases", "/api/v1/account/databases", "/api/v1/admin/hosting/databases/create", "/api/v1/admin/hosting/databases/delete", "/api/v1/account/databases/create", "/api/v1/account/databases/delete":
 	default:
 		return false
 	}
-	admin := path != "/api/v1/account/sites" && path != "/api/v1/account/statistics" && path != "/api/v1/account/databases"
+	admin := path != "/api/v1/account/sites" && path != "/api/v1/account/statistics" && path != "/api/v1/account/databases" && path != "/api/v1/account/databases/create" && path != "/api/v1/account/databases/delete"
 	statistics := path == "/api/v1/admin/hosting/statistics" || path == "/api/v1/account/statistics"
 	if admin && s.Role != "admin" {
 		authStatus(w, 403, "forbidden")
@@ -221,6 +221,94 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 			return fail(e)
 		}
 		send(w, 200, map[string]any{"databases": dbs})
+		return true
+	case "/api/v1/admin/hosting/databases/create", "/api/v1/account/databases/create":
+		if !mutation(w, r, s) {
+			return true
+		}
+		var x *struct {
+			UserID int64  `json:"user_id"`
+			Suffix string `json:"suffix"`
+		}
+		if !readJSON(w, r, &x) {
+			return true
+		}
+		if x == nil {
+			authStatus(w, 400, "invalid_request")
+			return true
+		}
+		targetUID := s.UserID
+		if admin {
+			if x.UserID < 1 {
+				authStatus(w, 400, "invalid_request")
+				return true
+			}
+			targetUID = x.UserID
+		}
+		ident, ok := validDBSuffix(targetUID, x.Suffix)
+		if !ok {
+			return fail(storage.ErrHostingInput)
+		}
+		lock := beginHostingMutation(w)
+		if lock == nil {
+			return true
+		}
+		defer lock.Close()
+		if e = m.store.CreateHostingDatabase(ctx, d, admin, targetUID, ident, ident, time.Now()); e != nil {
+			return fail(e)
+		}
+		res, werr := callMariaDBWorker(ctx, "create", targetUID, x.Suffix)
+		if werr != nil {
+			_, _ = m.store.DeleteHostingDatabase(ctx, d, true, ident, time.Now())
+			authStatus(w, 503, "mariadb_unavailable")
+			return true
+		}
+		send(w, 201, map[string]any{
+			"db_name":  res.DBName,
+			"db_user":  res.DBUser,
+			"host":     res.Host,
+			"password": res.Password,
+		})
+		return true
+	case "/api/v1/admin/hosting/databases/delete", "/api/v1/account/databases/delete":
+		if !mutation(w, r, s) {
+			return true
+		}
+		var x *struct {
+			DBName string `json:"db_name"`
+		}
+		if !readJSON(w, r, &x) {
+			return true
+		}
+		if x == nil || !strings.HasPrefix(x.DBName, "bc_") {
+			authStatus(w, 400, "invalid_request")
+			return true
+		}
+		parts := strings.SplitN(x.DBName, "_", 3)
+		if len(parts) != 3 {
+			return fail(storage.ErrHostingInput)
+		}
+		uid, err := strconv.ParseInt(parts[1], 10, 64)
+		if err != nil || uid < 1 {
+			return fail(storage.ErrHostingInput)
+		}
+		if _, ok := validDBSuffix(uid, parts[2]); !ok {
+			return fail(storage.ErrHostingInput)
+		}
+		lock := beginHostingMutation(w)
+		if lock == nil {
+			return true
+		}
+		defer lock.Close()
+		ownerID, e := m.store.DeleteHostingDatabase(ctx, d, admin, x.DBName, time.Now())
+		if e != nil {
+			return fail(e)
+		}
+		if _, werr := callMariaDBWorker(ctx, "drop", ownerID, parts[2]); werr != nil {
+			authStatus(w, 503, "mariadb_unavailable")
+			return true
+		}
+		authStatus(w, 200, "ok")
 		return true
 	case "/api/v1/admin/hosting/account":
 		if !mutation(w, r, s) {

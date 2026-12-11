@@ -208,4 +208,22 @@ func TestHostingPackages(t *testing.T) {
 	if len(dbs) != 0 {
 		t.Fatalf("expected empty databases list: %+v", dbs)
 	}
+	// Database create, duplicate conflict, quota enforcement, and delete
+	dbName := "bc_2_app"
+	check(s.CreateHostingDatabase(ctx, ud, false, a, dbName, dbName, now), nil)
+	check(s.CreateHostingDatabase(ctx, ud, false, a, dbName, dbName, now), ErrAccountConflict)
+	dbs, e = s.ListHostingDatabases(ctx, ud, false, now)
+	check(e, nil)
+	if len(dbs) != 1 || dbs[0].DBName != dbName {
+		t.Fatalf("expected 1 database: %+v", dbs)
+	}
+	ownerID, e := s.DeleteHostingDatabase(ctx, ud, false, dbName, now)
+	check(e, nil)
+	if ownerID != a {
+		t.Fatalf("unexpected ownerID %d want %d", ownerID, a)
+	}
+	// Zero database quota blocks creation
+	zeroDB := HostingResourceLimits{CPUQuotaPercent: 50, MemoryMaxMB: 128, TasksMax: 32, DiskQuotaMB: 1024, InodeQuota: 25000, MaxDatabases: 0}
+	check(s.PutHostingPackageLimits(ctx, d, "pro", 5, zeroDB, false, now), nil)
+	check(s.CreateHostingDatabase(ctx, ud, false, a, dbName, dbName, now), ErrHostingQuota)
 }

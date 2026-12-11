@@ -16,6 +16,7 @@ var ErrHostingInput = errors.New("invalid hosting account or domain")
 var ErrHostingPackageInUse = errors.New("hosting package is assigned")
 var hostingPackageName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$`)
 var hostingLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+var hostingDBIdent = regexp.MustCompile(`^bc_[0-9]+_[a-z0-9_]{1,20}$`)
 
 type HostingResourceLimits struct {
 	CPUQuotaPercent int `json:"cpu_quota_percent"`
@@ -406,4 +407,86 @@ func (s *Store) ListHostingDatabases(ctx context.Context, d [32]byte, admin bool
 		out = append(out, v)
 	}
 	return out, rows.Err()
+}
+
+// CreateHostingDatabase reserves a managed database name under the account's
+// max_databases quota. Ordinary users may only create for themselves.
+func (s *Store) CreateHostingDatabase(ctx context.Context, d [32]byte, admin bool, targetUserID int64, dbName, dbUser string, now time.Time) error {
+	if len(dbName) > 32 || len(dbUser) > 32 || !hostingDBIdent.MatchString(dbName) || !hostingDBIdent.MatchString(dbUser) {
+		return ErrHostingInput
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	a, _, e := actor(ctx, tx, d, admin, now.Unix())
+	if e != nil {
+		return e
+	}
+	uid := a.ID
+	if admin && targetUserID > 0 {
+		uid = targetUserID
+	} else if !admin && targetUserID != 0 && targetUserID != a.ID {
+		return ErrForbidden
+	}
+	var enabled bool
+	var maxDBs, usedDBs, exists int
+	e = tx.QueryRowContext(ctx, `SELECT u.enabled,h.max_databases,(SELECT count(*) FROM hosting_databases WHERE user_id=h.user_id),(SELECT count(*) FROM hosting_databases WHERE db_name=? OR db_user=?) FROM hosting_accounts h JOIN users u ON u.id=h.user_id WHERE h.user_id=?`, dbName, dbUser, uid).Scan(&enabled, &maxDBs, &usedDBs, &exists)
+	if errors.Is(e, sql.ErrNoRows) {
+		return ErrAccountNotFound
+	}
+	if e != nil {
+		return e
+	}
+	if !enabled {
+		return ErrAccountConflict
+	}
+	if exists > 0 {
+		return ErrAccountConflict
+	}
+	if usedDBs >= maxDBs {
+		return ErrHostingQuota
+	}
+	if _, e = tx.ExecContext(ctx, `INSERT INTO hosting_databases(db_name,user_id,db_user,created_at) VALUES (?,?,?,?)`, dbName, uid, dbUser, now.Unix()); e != nil {
+		return e
+	}
+	if e = audit(ctx, tx, a.ID, uid, "hosting.database.create", now.Unix()); e != nil {
+		return e
+	}
+	return tx.Commit()
+}
+
+// DeleteHostingDatabase removes a managed database record after verifying ownership.
+func (s *Store) DeleteHostingDatabase(ctx context.Context, d [32]byte, admin bool, dbName string, now time.Time) (int64, error) {
+	if len(dbName) > 32 || !hostingDBIdent.MatchString(dbName) {
+		return 0, ErrHostingInput
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return 0, e
+	}
+	defer tx.Rollback()
+	a, _, e := actor(ctx, tx, d, admin, now.Unix())
+	if e != nil {
+		return 0, e
+	}
+	var ownerID int64
+	e = tx.QueryRowContext(ctx, `SELECT user_id FROM hosting_databases WHERE db_name=?`, dbName).Scan(&ownerID)
+	if errors.Is(e, sql.ErrNoRows) {
+		return 0, ErrAccountNotFound
+	}
+	if e != nil {
+		return 0, e
+	}
+	if !admin && ownerID != a.ID {
+		return 0, ErrForbidden
+	}
+	if _, e = tx.ExecContext(ctx, `DELETE FROM hosting_databases WHERE db_name=?`, dbName); e != nil {
+		return 0, e
+	}
+	if e = audit(ctx, tx, a.ID, ownerID, "hosting.database.delete", now.Unix()); e != nil {
+		return 0, e
+	}
+	return ownerID, tx.Commit()
 }

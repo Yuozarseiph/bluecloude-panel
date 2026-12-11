@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 [[ $EUID == 0 ]] || { echo 'Run with sudo on the test VM'; exit 1; }
-[[ $(cat /etc/hosting-panel/phase0-installed) == 0.5.21 ]] || { echo 'FAIL: installed release marker' >&2; exit 1; }
-[[ $(readlink -f /opt/hosting-panel/current) == /opt/hosting-panel/releases/0.5.21 ]] || { echo 'FAIL: installed release path' >&2; exit 1; }
-echo 'Release metadata: 0.5.21 (OK)'
+[[ $(cat /etc/hosting-panel/phase0-installed) == 0.5.22 ]] || { echo 'FAIL: installed release marker' >&2; exit 1; }
+[[ $(readlink -f /opt/hosting-panel/current) == /opt/hosting-panel/releases/0.5.22 ]] || { echo 'FAIL: installed release path' >&2; exit 1; }
+echo 'Release metadata: 0.5.22 (OK)'
 port=$(cat /etc/hosting-panel/port)
 [[ $port =~ ^[0-9]{4,5}$ ]] || exit 1
 url=https://127.0.0.1:$port
@@ -30,6 +30,8 @@ runuser -u nobody -- python3 -c 'import socket,sys; s=socket.socket(socket.AF_UN
 [[ $(status /api/v1/admin/preview-sites/create) == 401 ]]
 [[ $(status /api/v1/admin/preview-sites/files?domain=demo.test) == 401 ]]
 [[ $(stat -c '%U:%G:%a' /run/hosting-panel/static-publish.sock) == root:hosting-panel-api:660 ]]
+[[ $(stat -c '%U:%G:%a' /run/hosting-panel/mariadb.sock) == root:hosting-panel-api:660 ]]
+runuser -u nobody -- python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); r=s.connect_ex("/run/hosting-panel/mariadb.sock"); sys.exit(0 if r==13 else 1)'
 [[ $(stat -c '%U:%G:%a' /var/lib/bluecloude-preview-sites/.bluecloude-backups) == root:root:700 ]]
 runuser -u nobody -- python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); r=s.connect_ex("/run/hosting-panel/static-publish.sock"); sys.exit(0 if r==13 else 1)'
 echo 'PASS: restricted static publication socket and private rollback directory.'
@@ -60,4 +62,4 @@ panel_domain=$(cat /etc/hosting-panel/panel-domain)
 [[ $(curl --noproxy '*' --cacert "$cert" --resolve "$panel_domain:$port:127.0.0.1" -sS --max-time 8 -o /dev/null -w '%{http_code}' "https://$panel_domain:$port/api/v1/auth/session") == 401 ]]
 [[ $(curl --noproxy '*' --cacert "$cert" -H 'Host: unconfigured.invalid' -sS --max-time 8 -o /dev/null -w '%{http_code}' "$url/") == 403 ]]
 echo 'PASS: reserved named panel TLS and Host policy; loopback recovery retained.'
-echo 'v0.5.21 VM smoke checks passed. Run tests/test-auth-live.sh for authenticated checks.'
+echo 'v0.5.22 VM smoke checks passed. Run tests/test-auth-live.sh for authenticated checks.'
