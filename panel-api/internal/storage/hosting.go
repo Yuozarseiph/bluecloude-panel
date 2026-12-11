@@ -1,0 +1,294 @@
+//go:build linux
+
+package storage
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"regexp"
+	"strings"
+	"time"
+)
+
+var ErrHostingQuota = errors.New("hosting site limit reached")
+var ErrHostingInput = errors.New("invalid hosting account or domain")
+var ErrHostingPackageInUse = errors.New("hosting package is assigned")
+var hostingPackageName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$`)
+var hostingLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+
+type HostingAccount struct {
+	UserID      int64  `json:"user_id"`
+	Login       string `json:"login"`
+	Enabled     bool   `json:"enabled"`
+	MaxSites    int    `json:"max_sites"`
+	UsedSites   int    `json:"used_sites"`
+	PackageName string `json:"package_name"`
+}
+type SiteOwner struct {
+	Domain string `json:"domain"`
+	UserID int64  `json:"user_id"`
+	Login  string `json:"login"`
+}
+type HostingPackage struct {
+	Name     string `json:"name"`
+	MaxSites int    `json:"max_sites"`
+}
+type HostingInventory struct {
+	Packages []HostingPackage `json:"packages"`
+	Accounts []HostingAccount `json:"accounts"`
+	Owners   []SiteOwner      `json:"owners"`
+}
+
+func validHostingDomain(domain string) bool {
+	if len(domain) > 253 || !strings.HasSuffix(domain, ".test") {
+		return false
+	}
+	for _, label := range strings.Split(domain, ".") {
+		if !hostingLabel.MatchString(label) {
+			return false
+		}
+	}
+	return true
+}
+
+// Admin manages all hosting metadata. All other users receive only their own
+// account and ownership rows, regardless of a separately delegated read role.
+func (s *Store) HostingInventory(ctx context.Context, d [32]byte, admin bool, now time.Time) (HostingInventory, error) {
+	out := HostingInventory{Packages: []HostingPackage{}, Accounts: []HostingAccount{}, Owners: []SiteOwner{}}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return out, e
+	}
+	defer tx.Rollback()
+	a, _, e := actor(ctx, tx, d, admin, now.Unix())
+	if e != nil {
+		return out, e
+	}
+	rows, e := tx.QueryContext(ctx, `SELECT u.id,u.login_name,u.enabled,h.max_sites,COALESCE(h.package_name,''),(SELECT count(*) FROM hosting_site_owners o WHERE o.user_id=u.id) FROM hosting_accounts h JOIN users u ON u.id=h.user_id WHERE (? OR u.id=?) ORDER BY u.login_name LIMIT 101`, admin, a.ID)
+	if e != nil {
+		return out, e
+	}
+	for rows.Next() {
+		var v HostingAccount
+		if e = rows.Scan(&v.UserID, &v.Login, &v.Enabled, &v.MaxSites, &v.PackageName, &v.UsedSites); e != nil {
+			rows.Close()
+			return out, e
+		}
+		out.Accounts = append(out.Accounts, v)
+	}
+	if e = rows.Err(); e != nil {
+		rows.Close()
+		return out, e
+	}
+	if e = rows.Close(); e != nil {
+		return out, e
+	}
+	rows, e = tx.QueryContext(ctx, `SELECT o.domain,u.id,u.login_name FROM hosting_site_owners o JOIN users u ON u.id=o.user_id WHERE (? OR u.id=?) ORDER BY o.domain LIMIT 101`, admin, a.ID)
+	if e != nil {
+		return out, e
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var v SiteOwner
+		if e = rows.Scan(&v.Domain, &v.UserID, &v.Login); e != nil {
+			return out, e
+		}
+		out.Owners = append(out.Owners, v)
+	}
+	if e = rows.Err(); e != nil {
+		return out, e
+	}
+	if e = rows.Close(); e != nil {
+		return out, e
+	}
+	if admin {
+		rows, e = tx.QueryContext(ctx, `SELECT name,max_sites FROM hosting_packages ORDER BY name LIMIT 101`)
+		if e != nil {
+			return out, e
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var p HostingPackage
+			if e = rows.Scan(&p.Name, &p.MaxSites); e != nil {
+				return out, e
+			}
+			out.Packages = append(out.Packages, p)
+		}
+		if e = rows.Err(); e != nil {
+			return out, e
+		}
+		if e = rows.Close(); e != nil {
+			return out, e
+		}
+	}
+	if len(out.Accounts) > 100 || len(out.Owners) > 100 || len(out.Packages) > 100 {
+		return out, ErrHostingQuota
+	}
+	return out, tx.Commit()
+}
+
+// Upsert a quota for an existing, enabled panel user. Zero removes the
+// hosting account only when no domains are assigned.
+func (s *Store) PutHostingAccount(ctx context.Context, d [32]byte, login string, max int, now time.Time) error {
+	return s.PutHostingAccountPackage(ctx, d, login, max, "", now)
+}
+
+// A named package supplies the effective quota. Manual quotas detach the package.
+func (s *Store) PutHostingAccountPackage(ctx context.Context, d [32]byte, login string, max int, packageName string, now time.Time) error {
+	if max < 0 || max > 100 || login == "" || (packageName != "" && (max != 0 || !hostingPackageName.MatchString(packageName))) {
+		return ErrHostingInput
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	a, _, e := actor(ctx, tx, d, true, now.Unix())
+	if e != nil {
+		return e
+	}
+	var id int64
+	var enabled bool
+	e = tx.QueryRowContext(ctx, `SELECT id,enabled FROM users WHERE login_name=?`, login).Scan(&id, &enabled)
+	if errors.Is(e, sql.ErrNoRows) {
+		return ErrAccountNotFound
+	}
+	if e != nil {
+		return e
+	}
+	var selected any
+	if packageName != "" {
+		e = tx.QueryRowContext(ctx, `SELECT max_sites FROM hosting_packages WHERE name=?`, packageName).Scan(&max)
+		if errors.Is(e, sql.ErrNoRows) {
+			return ErrAccountNotFound
+		}
+		if e != nil {
+			return e
+		}
+		selected = packageName
+	}
+	if !enabled && max != 0 {
+		return ErrAccountConflict
+	}
+	var used, count, exists int
+	if e = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM hosting_site_owners WHERE user_id=?),(SELECT count(*) FROM hosting_accounts),(SELECT count(*) FROM hosting_accounts WHERE user_id=?)`, id, id).Scan(&used, &count, &exists); e != nil {
+		return e
+	}
+	if used > max || max > 0 && count >= 100 && exists == 0 {
+		return ErrHostingQuota
+	}
+	if max == 0 {
+		if _, e = tx.ExecContext(ctx, `DELETE FROM hosting_accounts WHERE user_id=?`, id); e != nil {
+			return e
+		}
+		if e = audit(ctx, tx, a.ID, id, "hosting.account.remove", now.Unix()); e != nil {
+			return e
+		}
+		return tx.Commit()
+	}
+	if _, e = tx.ExecContext(ctx, `INSERT INTO hosting_accounts(user_id,max_sites,package_name,updated_at) VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET max_sites=excluded.max_sites,package_name=excluded.package_name,updated_at=MAX(hosting_accounts.updated_at,excluded.updated_at)`, id, max, selected, now.Unix()); e != nil {
+		return e
+	}
+	if e = audit(ctx, tx, a.ID, id, "hosting.account.update", now.Unix()); e != nil {
+		return e
+	}
+	return tx.Commit()
+}
+
+// Only the administrator may assign/reassign an existing verified inventory
+// entry. Zero returns the site to the administrator-managed unassigned pool.
+// This grants metadata visibility only, never OS-level file access.
+func (s *Store) AssignHostingSite(ctx context.Context, d [32]byte, domain string, userID int64, now time.Time) error {
+	if !validHostingDomain(domain) || userID < 0 {
+		return ErrHostingInput
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	a, _, e := actor(ctx, tx, d, true, now.Unix())
+	if e != nil {
+		return e
+	}
+	if userID == 0 {
+		if _, e = tx.ExecContext(ctx, `DELETE FROM hosting_site_owners WHERE domain=?`, domain); e != nil {
+			return e
+		}
+		if e = audit(ctx, tx, a.ID, a.ID, "hosting.site.unassign", now.Unix()); e != nil {
+			return e
+		}
+		return tx.Commit()
+	}
+	var max, used, total int
+	var enabled bool
+	e = tx.QueryRowContext(ctx, `SELECT h.max_sites,u.enabled,(SELECT count(*) FROM hosting_site_owners WHERE user_id=h.user_id AND domain<>?),(SELECT count(*) FROM hosting_site_owners WHERE domain<>?) FROM hosting_accounts h JOIN users u ON u.id=h.user_id WHERE u.id=?`, domain, domain, userID).Scan(&max, &enabled, &used, &total)
+	if errors.Is(e, sql.ErrNoRows) {
+		return ErrAccountNotFound
+	}
+	if e != nil {
+		return e
+	}
+	if !enabled {
+		return ErrAccountConflict
+	}
+	if used >= max || total >= 100 {
+		return ErrHostingQuota
+	}
+	if _, e = tx.ExecContext(ctx, `INSERT INTO hosting_site_owners(domain,user_id,updated_at) VALUES (?,?,?) ON CONFLICT(domain) DO UPDATE SET user_id=excluded.user_id,updated_at=MAX(hosting_site_owners.updated_at,excluded.updated_at)`, domain, userID, now.Unix()); e != nil {
+		return e
+	}
+	if e = audit(ctx, tx, a.ID, userID, "hosting.site.assign", now.Unix()); e != nil {
+		return e
+	}
+	return tx.Commit()
+}
+
+// PutHostingPackage updates the package and all attached effective quotas in
+// one transaction. Refuse lowering a quota beneath any attached account's use.
+func (s *Store) PutHostingPackage(ctx context.Context, d [32]byte, name string, max int, remove bool, now time.Time) error {
+	if !hostingPackageName.MatchString(name) || (!remove && (max < 1 || max > 100)) || (remove && max != 0) {
+		return ErrHostingInput
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	a, _, e := actor(ctx, tx, d, true, now.Unix())
+	if e != nil {
+		return e
+	}
+	var count, exists, linked, over int
+	if e = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM hosting_packages),(SELECT count(*) FROM hosting_packages WHERE name=?),(SELECT count(*) FROM hosting_accounts WHERE package_name=?),(SELECT count(*) FROM hosting_accounts h WHERE h.package_name=? AND (SELECT count(*) FROM hosting_site_owners o WHERE o.user_id=h.user_id)>?)`, name, name, name, max).Scan(&count, &exists, &linked, &over); e != nil {
+		return e
+	}
+	code := "hosting.package.update"
+	if remove {
+		if exists == 0 {
+			return ErrAccountNotFound
+		}
+		if linked > 0 {
+			return ErrHostingPackageInUse
+		}
+		if _, e = tx.ExecContext(ctx, `DELETE FROM hosting_packages WHERE name=?`, name); e != nil {
+			return e
+		}
+		code = "hosting.package.delete"
+	} else {
+		if over > 0 || count >= 100 && exists == 0 {
+			return ErrHostingQuota
+		}
+		if _, e = tx.ExecContext(ctx, `INSERT INTO hosting_packages(name,max_sites,updated_at) VALUES (?,?,?) ON CONFLICT(name) DO UPDATE SET max_sites=excluded.max_sites,updated_at=MAX(hosting_packages.updated_at,excluded.updated_at)`, name, max, now.Unix()); e != nil {
+			return e
+		}
+		if _, e = tx.ExecContext(ctx, `UPDATE hosting_accounts SET max_sites=?,updated_at=MAX(updated_at,?) WHERE package_name=?`, max, now.Unix(), name); e != nil {
+			return e
+		}
+	}
+	if e = audit(ctx, tx, a.ID, a.ID, code, now.Unix()); e != nil {
+		return e
+	}
+	return tx.Commit()
+}

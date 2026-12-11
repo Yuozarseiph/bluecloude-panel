@@ -14,7 +14,7 @@ root_dir(){ [[ -d $1 && ! -L $1 && $(stat -c '%u:%a' -- "$1") == 0:755 ]]; }
 root_file(){ [[ -f $1 && ! -L $1 && $(stat -c '%u:%a:%h' -- "$1") == 0:644:1 ]]; }
 for d in "$base" "$configs" "$docs"; do root_dir "$d" || fail "Unsafe directory: $d"; done
 root_file "$main" || fail 'Unsafe Nginx configuration.'
-[[ $(cat "$base/phase0-installed") == 0.5.1 && $(cat "$base/port") != 8444 ]] || fail 'Expected v0.5.1 and free HTTPS preview port.'
+[[ $(cat "$base/phase0-installed") == 0.5.2 && $(cat "$base/port") != 8444 ]] || fail 'Expected v0.5.2 and free HTTPS preview port.'
 systemctl is-active --quiet "$service" || fail 'HTTP preview must be active.'
 if cmp -s <(preview_main_config "$configs" "$runtime" 8080) "$main"; then
     [[ -z $(ss -H -ltn 'sport = :8444') ]] || fail 'Port 8444 already occupied; no existing listener will be changed.'

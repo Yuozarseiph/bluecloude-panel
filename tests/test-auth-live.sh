@@ -5,7 +5,7 @@ set -Eeuo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd "$ROOT"
 [[ $# == 0 ]] || { echo 'Usage: bash tests/test-auth-live.sh' >&2; exit 1; }
-[[ $(cat /etc/hosting-panel/phase0-installed) == 0.5.1 ]]
+[[ $(cat /etc/hosting-panel/phase0-installed) == 0.5.2 ]]
 if [[ -f /opt/hosting-panel/current/build-manifest/git-commit ]]; then
     deployed=$(cat /opt/hosting-panel/current/build-manifest/git-commit)
     [[ $deployed =~ ^[0-9a-f]{40}$ ]] || { echo 'Invalid deployed Git revision.' >&2; exit 1; }
@@ -46,7 +46,7 @@ port = int(port)
 origin = f'https://127.0.0.1:{port}'
 ctx = ssl.create_default_context(cafile=cert)
 def call(method, path, body=None, cookie=None, csrf=None, origin_header=None):
-    conn = http.client.HTTPSConnection('127.0.0.1', port, context=ctx, timeout=10)
+    conn = http.client.HTTPSConnection('127.0.0.1', port, context=ctx, timeout=115 if path=='admin/preview-sites/create' else 10)
     headers = {'Accept':'application/json'}
     if body is not None:
         body = json.dumps(body).encode()
@@ -93,6 +93,10 @@ try:
     data={'login':fixture,'role':'user','password':fixture_password}
     expect(call('POST','admin/users/create',data,cookie=cookie),403,'missing CSRF denied')
     uid=expect(call('POST','admin/users/create',data,cookie=cookie,csrf=csrf),201,'create real test user')[1]['id']
+    assigned_domain=None
+    hosting_account=False
+    package_name='qa-package-'+secrets.token_hex(4)
+    package_created=False
     try:
         u=expect(call('POST','auth/login',{'login':fixture,'password':fixture_password}),200,'real normal-user login')
         uc=u[2].split(';',1)[0]
@@ -101,6 +105,51 @@ try:
         for path in ('admin/users','admin/audit','admin/metrics','admin/preview-sites','agent/ping'):
             expect(call('GET',path,cookie=uc),403,'normal user denied '+path)
         expect(call('POST','admin/users/update',{'id':uid,'role':'admin','enabled':True},cookie=uc,csrf=us['csrf_token']),403,'role escalation denied')
+        expect(call('GET','account/sites'),401,'anonymous personal hosting denied')
+        expect(call('GET','admin/hosting',cookie=uc),403,'normal user denied global hosting management')
+        empty=expect(call('GET','account/sites',cookie=uc),200,'new user has own hosting view')[1]
+        assert empty['sites']==[] and empty['owners']==[] and empty['accounts']==[]
+        expect(call('POST','admin/hosting/account',{'login':fixture,'max_sites':1},cookie=uc,csrf=us['csrf_token']),403,'user cannot grant hosting quota')
+        expect(call('POST','admin/hosting/account',{'login':fixture,'max_sites':1},cookie=cookie),403,'hosting quota requires CSRF')
+        expect(call('POST','admin/hosting/account',{'login':fixture,'max_sites':1},cookie=cookie,csrf=csrf),200,'configure hosting account')
+        hosting_account=True
+        expect(call('POST','admin/hosting/package',{'name':package_name,'max_sites':1},cookie=uc,csrf=us['csrf_token']),403,'user cannot manage hosting packages')
+        expect(call('POST','admin/hosting/package',{'name':package_name,'max_sites':1},cookie=cookie),403,'package requires CSRF')
+        expect(call('POST','admin/hosting/package',{'name':package_name,'max_sites':1},cookie=cookie,csrf=csrf),200,'create reusable hosting package')
+        package_created=True
+        expect(call('POST','admin/hosting/account',{'login':fixture,'package_name':package_name},cookie=cookie,csrf=csrf),200,'attach hosting package')
+        expect(call('POST','admin/hosting/package/delete',{'name':package_name},cookie=cookie,csrf=csrf),409,'attached package cannot be deleted')
+        all_hosts=expect(call('GET','admin/hosting',cookie=cookie),200,'admin hosting inventory')[1]
+        owned={x['domain'] for x in all_hosts['owners']}
+        # Reuse an unassigned QA fixture, not an actual customer or administrator site.
+        qa_sites=[x['domain'] for x in all_hosts['sites'] if x['domain'].startswith('qa-') and x['domain'] not in owned]
+        if not qa_sites:
+            qa_domain='qa-'+secrets.token_hex(4)+'.test'
+            expect(call('POST','admin/preview-sites/create',{'domain':qa_domain},cookie=cookie,csrf=csrf),201,'create hosting QA site')
+            qa_sites=[qa_domain]
+        assigned_domain=qa_sites[0]
+        expect(call('POST','admin/hosting/assign',{'domain':assigned_domain,'user_id':uid},cookie=cookie),403,'ownership change requires CSRF')
+        expect(call('POST','admin/hosting/assign',{'domain':assigned_domain,'user_id':uid},cookie=cookie,csrf=csrf),200,'assign existing website')
+        own=expect(call('GET','account/sites',cookie=uc),200,'read own assigned website')[1]
+        assert [x['domain'] for x in own['sites']]==[assigned_domain]
+        assert [x['domain'] for x in own['owners']]==[assigned_domain]
+        assert len(own['accounts'])==1 and own['accounts'][0]['used_sites']==1 and own['accounts'][0]['max_sites']==1
+        assert own['accounts'][0]['package_name']==package_name and own['packages']==[]
+        expect(call('POST','admin/hosting/account',{'login':fixture,'max_sites':0},cookie=cookie,csrf=csrf),409,'cannot remove account with assigned site')
+        if len(qa_sites)>1:
+            expect(call('POST','admin/hosting/assign',{'domain':qa_sites[1],'user_id':uid},cookie=cookie,csrf=csrf),409,'site quota enforced')
+        expect(call('POST','admin/hosting/package',{'name':package_name,'max_sites':2},cookie=cookie,csrf=csrf),200,'update linked hosting package')
+        own=expect(call('GET','account/sites',cookie=uc),200,'read propagated package quota')[1]
+        assert own['accounts'][0]['max_sites']==2
+        expect(call('POST','admin/hosting/assign',{'domain':assigned_domain,'user_id':0},cookie=uc,csrf=us['csrf_token']),403,'user cannot reassign website')
+        expect(call('POST','admin/hosting/assign',{'domain':assigned_domain,'user_id':0},cookie=cookie,csrf=csrf),200,'return QA site to administrator pool')
+        assigned_domain=None
+        own=expect(call('GET','account/sites',cookie=uc),200,'reassigned website no longer visible')[1]
+        assert own['sites']==[] and own['owners']==[]
+        expect(call('POST','admin/hosting/account',{'login':fixture,'max_sites':0},cookie=cookie,csrf=csrf),200,'remove unused hosting account')
+        hosting_account=False
+        expect(call('POST','admin/hosting/package/delete',{'name':package_name},cookie=cookie,csrf=csrf),200,'delete unused package')
+        package_created=False
         new_password=secrets.token_urlsafe(32)
         expect(call('POST','account/password',{'current_password':fixture_password,'password':new_password},cookie=uc,csrf=us['csrf_token']),200,'change own password')
         expect(call('GET','auth/session',cookie=uc),401,'password change revoked old session')
@@ -120,6 +169,12 @@ try:
         expect(call('GET','admin/users',cookie=cookie),200,'list accounts')
         expect(call('GET','admin/audit',cookie=cookie),200,'read actual audit events')
     finally:
+        if assigned_domain is not None:
+            expect(call('POST','admin/hosting/assign',{'domain':assigned_domain,'user_id':0},cookie=cookie,csrf=csrf),200,'cleanup QA ownership')
+        if hosting_account:
+            expect(call('POST','admin/hosting/account',{'login':fixture,'max_sites':0},cookie=cookie,csrf=csrf),200,'cleanup QA hosting account')
+        if package_created:
+            expect(call('POST','admin/hosting/package/delete',{'name':package_name},cookie=cookie,csrf=csrf),200,'cleanup QA package')
         # Keep a disabled synthetic account as an auditable test record.
         expect(call('POST','admin/users/update',{'id':uid,'role':'user','enabled':False},cookie=cookie,csrf=csrf),200,'fixture cleanup (disabled)')
         print('Disabled synthetic account retained for audit:',fixture,flush=True)
@@ -189,4 +244,4 @@ env -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY -u http_proxy -u https_proxy -u al
 rm -f -- "$credential_dir/credentials.json"
 cd ..
 sudo bash tests/test-preview-live.sh
-echo 'Live authentication, custom roles, site creation, monitoring and Chromium checks passed.'
+echo 'Live authentication, custom roles, hosting ownership, site creation, monitoring and Chromium checks passed.'

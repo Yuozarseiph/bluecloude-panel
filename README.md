@@ -2,13 +2,13 @@
 
 A lightweight, self-hosted web hosting control panel built with Go and React.
 
-**Current development target:** v0.5.1 — independent management hostname, reserved domain namespace and reliable local site provisioning. v0.4.2 passed live acceptance; v0.5.0 deployed and its custom-role API tests passed, but browser site creation failed in the restricted worker. The v0.5.1 build and installed-worker/browser acceptance remain pending. This is a development preview, not production-ready.
+**Current development target:** v0.5.2 — hosting account quotas, domain ownership metadata and private personal site inventory. v0.5.1 passed actual installed-service, named management TLS, custom roles, browser site creation and Nginx HTTP/HTTPS checks at commit `bfef2ce69a64b1280a29e84a4b3adece19c6f4fa`. v0.5.2 is a local development preview; installed acceptance is pending.
 
 The unprivileged Go HTTPS API embeds a React interface and communicates with a separate privileged Go agent using a Unix socket. SQLite stores identity state outside the release directory. No PHP, Laravel, Composer, Nginx or Apache is required for the panel itself.
 
 ## Status and scope
 
-The preview implements first-administrator setup, Argon2id passwords, login/logout, persistent sessions, role enforcement for agent access, CSRF, login throttling, audit events, real account management, role/status changes, password reset/change, bulk session revocation and on-demand host metrics. The header remains visible while scrolling and all workspace pages use the full available width. Custom roles add server-side read grants for monitoring, domain inventory and global audit logs. Administrators can create static `.test` domains and subdomains from Domains. Physical account deletion, individual session listing, general service management, PHP-FPM, per-site Linux users and tenant ownership, forgotten-admin recovery, TOTP and further hardening remain planned. See `PLAN.md` for verified evidence and outstanding acceptance gates. **Keep the panel bound to loopback and access via SSH.**
+The preview implements first-administrator setup, Argon2id passwords, login/logout, persistent sessions, role enforcement for agent access, CSRF, login throttling, audit events, real account management, role/status changes, password reset/change, bulk session revocation and on-demand host metrics. The header remains visible while scrolling and all workspace pages use the full available width. Custom roles add server-side read grants for monitoring, domain inventory and global audit logs. Administrators can create static `.test` domains and subdomains from Domains. Hosting accounts provide an administrator-configured maximum number of assigned domains; the Hosting accounts page assigns existing sites, and My websites displays only sites assigned to the signed-in user. Existing sites remain administrator-managed until explicitly assigned. This grants no file access or execution rights. Physical account deletion, individual session listing, general service management, PHP-FPM, per-site Linux users and runtime tenant isolation, forgotten-admin recovery, TOTP and further hardening remain planned. See `PLAN.md` for verified evidence and outstanding acceptance gates. **Keep the panel bound to loopback and access via SSH.**
 
 ## Requirements
 
@@ -27,7 +27,7 @@ sudo bash installer/install.sh
 
 The installer builds unprivileged, uses Node v22.24.0 and Go 1.27.5, checks the frontend lock and verified Go checksum manifest, creates a private SQLite directory and asks for the first administrator username (default `admin`), password and confirmation. Choose a password at least 15 characters long and no more than 256 UTF-8 bytes. Input is hidden, never passed as a command argument or saved to Git. The default HTTPS port is 8443; `sudo PANEL_PORT=9443 bash installer/install.sh` selects another port for initial installation. Installation failure attempts to remove newly created panel files and accounts; APT packages can remain.
 
-## Upgrade from v0.5.0 or reconcile v0.5.1
+## Upgrade from v0.5.1 or reconcile v0.5.2
 
 From the regular SSH user, on the development VM only:
 
@@ -36,7 +36,7 @@ git pull --ff-only origin main
 bash installer/update.sh
 ```
 
-The updater builds the committed revision in a temporary directory, stops the hosting request socket, retains the existing ping agent and its schemas, and snapshots SQLite while the API is stopped. Both releases use schema v2; a caught failed binary activation restores the prior release without replacing the live database. The first management-host setup prompts for a separate lowercase `.test` name (default `panel.bluecloude.test`), verifies it does not collide with existing site files or descendants, and issues a new panel-only self-signed certificate with localhost and 127.0.0.1 SANs. The previous panel TLS pair is retained in a root-only directory. Hosted website certificates, administrator accounts and site contents are preserved. Re-run update to reconcile an incomplete hosting/management-domain setup. Active v0.5.1 reconciliation does not rebuild binaries. Take a checkpoint before updating. Successful-release automatic downgrade remains disabled. The hosting-provision commit is tracked separately from the deployed build commit.
+The updater builds the committed revision in a temporary directory, stops the hosting request socket, retains the existing ping agent and its schemas, and snapshots SQLite while the API is stopped. Schema v3 is additive. Failed activation restores the previous release only if schema v2 remains; otherwise the new release and current database are retained and the API is stopped for reviewed recovery. The first management-host setup prompts for a separate lowercase `.test` name (default `panel.bluecloude.test`), verifies it does not collide with existing site files or descendants, and issues a new panel-only self-signed certificate with localhost and 127.0.0.1 SANs. The previous panel TLS pair is retained in a root-only directory. Hosted website certificates, administrator accounts and site contents are preserved. Re-run update to reconcile an incomplete hosting/management-domain setup. Active v0.5.2 reconciliation does not rebuild binaries. Take a checkpoint before updating. Successful-release automatic downgrade remains disabled. The hosting-provision commit is tracked separately from the deployed build commit.
 
 ## Access
 
@@ -80,7 +80,7 @@ For an existing upgraded development VM:
 sudo bash installer/rollback.sh
 ```
 
-**This intentionally refuses an unreviewed downgrade.** v0.5.0 and v0.5.1 retain private cold snapshots in their release build manifests. A failed v0.5.1 binary activation attempts to restore the previous release without replacing schema-v2 state. A failed management-domain setup attempts to restore the previous TLS pair and removes the new domain setting. After successful activation, preserve current state and use a reviewed recovery procedure; never silently restore an older database. A VM checkpoint alone is not a production backup.
+**This intentionally refuses an unreviewed downgrade.** The release build manifests retain private cold snapshots. A failed v0.5.2 binary activation restores the previous release only if schema v2 remains; a committed or uncertain migration is preserved for reviewed recovery. A failed management-domain setup attempts to restore the previous TLS pair and removes the new domain setting. After successful activation, preserve current state and use a reviewed recovery procedure; never silently restore an older database. A VM checkpoint alone is not a production backup.
 
 ## Repository and installed paths
 
@@ -136,4 +136,16 @@ Run `bash tests/test-auth-live.sh` separately after update. The live test exerci
 
 ## Production milestone
 
-See `docs/production-roadmap.md` for the first production acceptance scope and later cPanel/WHM-class feature inventory. This version remains loopback-only. Public DNS, trusted ACME, account/site ownership, per-tenant PHP-FPM pools, file/database services, backups and production security are not yet implemented.
+See `docs/production-roadmap.md` for the first production acceptance scope and later cPanel/WHM-class feature inventory. This version remains loopback-only. Public DNS, trusted ACME, OS-level account/site ownership, per-tenant PHP-FPM pools, file/database services, backups and production security are not yet implemented.
+
+## Hosting accounts (v0.5.2)
+
+Upgrade from v0.5.1 using `installer/update.sh` from a committed checkout. Take a VM checkpoint first. The installer preserves a cold root-only SQLite backup before schema v3. Failed activation is rolled back only if schema v2 remains; if v3 may have committed the new API is stopped and state retained for reviewed recovery. A successful migration cannot be automatically downgraded.
+
+1. Create a panel user using Users.
+2. In Hosting accounts, optionally create a named package with a maximum website count (1–100). Configure the existing username with a package or a custom limit. Package updates propagate to all linked accounts; deleting an assigned package is blocked.
+3. Create a static website in Domains, then assign it using the custom website and owner dropdowns.
+4. Sign in as the user and open My websites. The user sees only their assigned domains, not administrative hosting metadata. Explicit global domain-inventory read grants from custom roles remain separate.
+5. Unassign sites to return them to the administrator pool. Set the unused account's maximum to zero to remove hosting metadata without deleting the user.
+
+Domain quotas constrain assignment, not storage or bandwidth; no filesystem writes, PHP or tenant self-service creation are provided. Do not expose this preview publicly. Test separately with `bash tests/test-sessions.sh` and `bash tests/test-auth-live.sh`.

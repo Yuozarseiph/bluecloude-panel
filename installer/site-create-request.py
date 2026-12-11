@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 ROOT = '/opt/hosting-panel/current/hosting-tools'
+RELEASE = '0.5.2'
 LABEL = re.compile(rb'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?')
 
 
@@ -26,7 +27,7 @@ def main():
         return 'invalid'
     domain = line[:-1].decode('ascii')
     with open('/etc/hosting-panel/phase0-installed', encoding='ascii') as version:
-        if version.read(32).strip() != '0.5.1':
+        if version.read(32).strip() != RELEASE:
             return 'failed'
     with open('/etc/hosting-panel/panel-domain', encoding='ascii') as reserved:
         panel = reserved.read(256).strip()

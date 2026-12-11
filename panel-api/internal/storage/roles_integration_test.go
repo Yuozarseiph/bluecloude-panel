@@ -94,7 +94,7 @@ func TestRoleMigrationRetainsIdentity(t *testing.T) {
 	if e := s.IssueSession(ctx, c, d, csrf, now); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := s.db.ExecContext(ctx, `DROP TABLE role_assignments; DROP TABLE custom_roles; DELETE FROM schema_migrations WHERE version=2`); e != nil {
+	if _, e := s.db.ExecContext(ctx, `DROP TABLE hosting_site_owners; DROP TABLE hosting_accounts; DROP TABLE hosting_packages; DROP TABLE role_assignments; DROP TABLE custom_roles; DELETE FROM schema_migrations WHERE version>=2`); e != nil {
 		t.Fatal(e)
 	}
 	if e := s.Close(); e != nil {
@@ -109,7 +109,7 @@ func TestRoleMigrationRetainsIdentity(t *testing.T) {
 	if e != nil || v.UserID != c.ID || v.Role != "admin" || !v.Permissions.Metrics {
 		t.Fatal(v, e)
 	}
-	if n, e := reopened.SchemaVersion(ctx); e != nil || n != 2 {
+	if n, e := reopened.SchemaVersion(ctx); e != nil || n != 3 {
 		t.Fatal(n, e)
 	}
 }

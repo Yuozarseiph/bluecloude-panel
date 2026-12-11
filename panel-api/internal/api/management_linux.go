@@ -68,6 +68,9 @@ func cursor(w http.ResponseWriter, r *http.Request, key string) (int64, bool) {
 	return n, true
 }
 func (m *Manager) ServeManagement(w http.ResponseWriter, r *http.Request, s storage.Session, token string) bool {
+	if m.serveHosting(w, r, s, token) {
+		return true
+	}
 	path := r.URL.Path
 	if path == "/api/v1/admin/preview-sites/create" {
 		m.createSite(w, r, s, token)

@@ -223,6 +223,17 @@ Target series: v0.3.x, subject to acceptance.
 | Mail | Postfix + Dovecot + Rspamd proposed; finalize in phase 7 |
 | Licensing / signed release channel | Decide commercial licensing before phase 8; signed releases and production security before publication |
 
+### v0.5.1 installed acceptance and v0.5.2 development
+
+- Verified from operator logs: commit `bfef2ce69a64b1280a29e84a4b3adece19c6f4fa`, update exit 0, live exit 0. Management domain TLS/Host, reserved namespace, authentication, custom roles, browser creation and HTTP/HTTPS for all three configured sites passed.
+- v0.5.2 adds migration 0003 (named hosting package, hosting account quota and domain owner metadata), admin-only assignment/reassignment, personal site inventory, existing-site preservation, custom dropdowns, inline validation and audit. New sites are administrator-managed until assigned. Explicit custom-role global inventory grants are unchanged.
+- Local evidence: Go 1.23.2 `go test -race ./...` and `go vet ./...` passed (default build tags); storage integration tests compiled with `-tags sqlite_integration -run ^$` but were not executed with the external driver. SQLite 3.46.1 independently executed the original and new migrations, preserved identity/roles/sessions, and verified scoped SQL, package foreign-key restrictions, detection of quota reductions below assigned use, and linked quota update queries. Real independent unprivileged Nginx HTTP/HTTPS suite and worker version consistency check passed. Node tests 3/3, TypeScript syntax/transpilation (not a full typecheck), Bash syntax, embedded Python and OpenAPI YAML passed. External module build, tagged integration execution and browser acceptance remain pending.
+- Corrected the site worker release gate to 0.5.2 and added a regression check comparing its release to the API binary source version.
+- [ ] v0.5.2 committed production build and VM update.
+- [ ] Live authorization/ownership/package propagation/assignment quota and browser acceptance; backup/restore review.
+- [ ] Linux per-site identities, PHP-FPM pools, filesystem/runtime isolation and user-owned provisioning (next production gate). No public exposure, file writes, PHP or self-service creation before isolation.
+- Reusable hosting packages with enforced website count are included; disk/bandwidth quotas, domain lifecycle, public DNS/ACME, backup/restore and other production features remain open.
+
 ## 7. Progress record template
 
 Append/update after each verified change. Do not replace historical failures with unverified success.

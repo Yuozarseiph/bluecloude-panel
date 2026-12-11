@@ -1,0 +1,178 @@
+//go:build linux && phase1_auth
+
+package api
+
+import (
+	"errors"
+	"hosting-panel/panel-api/internal/auth"
+	"hosting-panel/panel-api/internal/storage"
+	"net/http"
+	"time"
+)
+
+func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage.Session, token string) bool {
+	path := r.URL.Path
+	switch path {
+	case "/api/v1/admin/hosting", "/api/v1/admin/hosting/account", "/api/v1/admin/hosting/assign", "/api/v1/admin/hosting/package", "/api/v1/admin/hosting/package/delete", "/api/v1/account/sites":
+	default:
+		return false
+	}
+	admin := path != "/api/v1/account/sites"
+	if admin && s.Role != "admin" {
+		authStatus(w, 403, "forbidden")
+		return true
+	}
+	d, e := auth.SessionDigest(token)
+	if e != nil {
+		identityError(w, e)
+		return true
+	}
+	fail := func(e error) bool {
+		switch {
+		case errors.Is(e, storage.ErrHostingQuota):
+			authStatus(w, 409, "hosting_quota")
+		case errors.Is(e, storage.ErrHostingPackageInUse):
+			authStatus(w, 409, "hosting_package_in_use")
+		case errors.Is(e, storage.ErrHostingInput):
+			authStatus(w, 400, "invalid_request")
+		default:
+			managementError(w, e)
+		}
+		return true
+	}
+	ctx := r.Context()
+	switch path {
+	case "/api/v1/admin/hosting", "/api/v1/account/sites":
+		if !requireMethod(w, r, http.MethodGet) {
+			return true
+		}
+		v, e := m.store.HostingInventory(ctx, d, admin, time.Now())
+		if e != nil {
+			return fail(e)
+		}
+		sites, e := listPreviewSites(previewConfigDir, 0)
+		if e != nil {
+			authStatus(w, 503, "preview_inventory_unavailable")
+			return true
+		}
+		visible := []PreviewSite{}
+		live := map[string]bool{}
+		owned := map[string]bool{}
+		for _, o := range v.Owners {
+			owned[o.Domain] = true
+		}
+		for _, site := range sites {
+			if ReservedPanelDomain(site.Domain, m.panelDomain) {
+				continue
+			}
+			live[site.Domain] = true
+			if admin || owned[site.Domain] {
+				visible = append(visible, site)
+			}
+		}
+		// Preserve stale ownership in admin output for reconciliation; never list
+		// a missing or reserved site's path to an ordinary user.
+		if !admin {
+			owners := []storage.SiteOwner{}
+			for _, o := range v.Owners {
+				if live[o.Domain] {
+					owners = append(owners, o)
+				}
+			}
+			v.Owners = owners
+		}
+		send(w, 200, map[string]any{"accounts": v.Accounts, "owners": v.Owners, "sites": visible, "packages": v.Packages})
+		return true
+	case "/api/v1/admin/hosting/account":
+		if !mutation(w, r, s) {
+			return true
+		}
+		var x *struct {
+			Login       string `json:"login"`
+			MaxSites    *int   `json:"max_sites"`
+			PackageName string `json:"package_name"`
+		}
+		if !readJSON(w, r, &x) {
+			return true
+		}
+		if x == nil || (x.MaxSites == nil) == (x.PackageName == "") {
+			authStatus(w, 400, "invalid_request")
+			return true
+		}
+		login, e := auth.NormalizeLogin(x.Login)
+		if e != nil {
+			return fail(storage.ErrHostingInput)
+		}
+		max := 0
+		if x.MaxSites != nil {
+			max = *x.MaxSites
+		}
+		if e = m.store.PutHostingAccountPackage(ctx, d, login, max, x.PackageName, time.Now()); e != nil {
+			return fail(e)
+		}
+	case "/api/v1/admin/hosting/package", "/api/v1/admin/hosting/package/delete":
+		if !mutation(w, r, s) {
+			return true
+		}
+		var x *struct {
+			Name     string `json:"name"`
+			MaxSites *int   `json:"max_sites"`
+		}
+		if !readJSON(w, r, &x) {
+			return true
+		}
+		remove := path == "/api/v1/admin/hosting/package/delete"
+		if x == nil || (x.MaxSites == nil) != remove {
+			return fail(storage.ErrHostingInput)
+		}
+		max := 0
+		if x.MaxSites != nil {
+			max = *x.MaxSites
+		}
+		if e = m.store.PutHostingPackage(ctx, d, x.Name, max, remove, time.Now()); e != nil {
+			return fail(e)
+		}
+	case "/api/v1/admin/hosting/assign":
+		if !mutation(w, r, s) {
+			return true
+		}
+		var x *struct {
+			Domain string `json:"domain"`
+			UserID *int64 `json:"user_id"`
+		}
+		if !readJSON(w, r, &x) {
+			return true
+		}
+		if x == nil || x.UserID == nil || !validPreviewDomain(x.Domain) {
+			authStatus(w, 400, "invalid_request")
+			return true
+		}
+		if ReservedPanelDomain(x.Domain, m.panelDomain) {
+			authStatus(w, 409, "domain_reserved")
+			return true
+		}
+		if *x.UserID != 0 {
+			sites, e := listPreviewSites(previewConfigDir, 0)
+			if e != nil {
+				authStatus(w, 503, "preview_inventory_unavailable")
+				return true
+			}
+			found := false
+			for _, site := range sites {
+				if site.Domain == x.Domain {
+					found = true
+					break
+				}
+			}
+			if !found {
+				authStatus(w, 404, "not_found")
+				return true
+			}
+		}
+		if e = m.store.AssignHostingSite(ctx, d, x.Domain, *x.UserID, time.Now()); e != nil {
+			return fail(e)
+		}
+	}
+	authStatus(w, 200, "ok")
+	return true
+}

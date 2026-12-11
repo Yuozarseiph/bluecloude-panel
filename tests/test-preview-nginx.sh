@@ -76,6 +76,12 @@ python3 -B - "$ROOT/installer/site-create-request.py" <<'WORKER'
 import importlib.util,sys
 spec=importlib.util.spec_from_file_location('site_worker',sys.argv[1])
 worker=importlib.util.module_from_spec(spec);spec.loader.exec_module(worker)
+from pathlib import Path
+import re
+root=Path(sys.argv[1]).resolve().parent.parent
+api_source=(root/'panel-api/cmd/panel-api/main.go').read_text()
+assert worker.RELEASE==re.search(r'const version = "([^"]+)"',api_source).group(1), 'worker release mismatch'
+print('PASS: site worker release matches API release.')
 for name in (b'demo.test',b'app.demo.test',b'a-1.test'):
     assert worker.valid(name),name
 for name in (b'../a.test',b'a;id.test',b'a.test\n',b'a.com',b'A.test',b'.test',b'a'*64+b'.test',b'a.test\x00'):

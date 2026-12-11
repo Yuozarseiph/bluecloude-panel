@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: Hosting Panel API
-  version: 0.5.1
+  version: 0.5.2
 servers:
   - url: /api/v1
 paths:
@@ -751,8 +751,187 @@ paths:
         '429': {description: Hosting operation already in progress}
         '503': {description: Unavailable or incomplete operation; refresh inventory before retrying}
 
+  /admin/hosting:
+    get:
+      operationId: listHostingAccounts
+      description: Administrator-only account quotas, ownership metadata and current static inventory. Unassigned sites remain administrator-managed.
+      security: [{sessionCookie: []}]
+      responses:
+        '200':
+          description: Hosting inventory
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HostingInventory'}
+        '401': {description: Authentication required}
+        '403': {description: Administrator required}
+        '503': {description: Inventory unavailable}
+  /account/sites:
+    get:
+      operationId: ownHostingSites
+      description: Only the authenticated account and its assigned existing domains; no global inventory or implicit filesystem access.
+      security: [{sessionCookie: []}]
+      responses:
+        '200':
+          description: Personal hosting inventory
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HostingInventory'}
+        '401': {description: Authentication required}
+        '503': {description: Inventory unavailable}
+  /admin/hosting/account:
+    post:
+      operationId: configureHostingAccount
+      description: Set a custom site limit or attach a named hosting package. Zero removes an unused hosting account, not the user.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [login]
+              additionalProperties: false
+              oneOf:
+                - required: [max_sites]
+                  not: {required: [package_name]}
+                - required: [package_name]
+                  not: {required: [max_sites]}
+              properties:
+                login: {type: string, minLength: 3, maxLength: 64}
+                max_sites: {type: integer, minimum: 0, maximum: 100}
+                package_name: {type: string, pattern: '^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$'}
+      responses:
+        '200': {description: Saved or removed}
+        '400': {description: Invalid request}
+        '401': {description: Authentication required}
+        '403': {description: Administrator or CSRF required}
+        '404': {description: Account not found}
+        '409': {description: Account disabled, quota exceeded or assignments remain}
+        '503': {description: Unavailable}
+  /admin/hosting/package:
+    post:
+      operationId: putHostingPackage
+      description: Administrator creates or updates a reusable site quota and propagates it to attached accounts atomically.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, max_sites]
+              additionalProperties: false
+              properties:
+                name: {type: string, pattern: '^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$'}
+                max_sites: {type: integer, minimum: 1, maximum: 100}
+      responses:
+        '200': {description: Saved}
+        '400': {description: Invalid request}
+        '401': {description: Authentication required}
+        '403': {description: Administrator or CSRF required}
+        '409': {description: Quota below current use or package limit reached}
+        '503': {description: Unavailable}
+  /admin/hosting/package/delete:
+    post:
+      operationId: deleteHostingPackage
+      description: Delete only an unused package.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              additionalProperties: false
+              properties:
+                name: {type: string, pattern: '^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$'}
+      responses:
+        '200': {description: Deleted}
+        '400': {description: Invalid request}
+        '401': {description: Authentication required}
+        '403': {description: Administrator or CSRF required}
+        '404': {description: Package not found}
+        '409': {description: Package in use}
+        '503': {description: Unavailable}
+  /admin/hosting/assign:
+    post:
+      operationId: assignHostingSite
+      description: Assign an existing non-reserved static domain to a configured enabled account. Zero unassigns metadata only. Site content and Linux ownership are unchanged.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [domain, user_id]
+              additionalProperties: false
+              properties:
+                domain: {type: string, maxLength: 253}
+                user_id: {type: integer, format: int64, minimum: 0}
+      responses:
+        '200': {description: Ownership updated}
+        '400': {description: Invalid request}
+        '401': {description: Authentication required}
+        '403': {description: Administrator or CSRF required}
+        '404': {description: Site or account not found}
+        '409': {description: Reserved domain, disabled account or quota exceeded}
+        '503': {description: Unavailable}
+
 components:
   schemas:
+    HostingInventory:
+      type: object
+      required: [accounts, owners, sites, packages]
+      additionalProperties: false
+      properties:
+        accounts:
+          type: array
+          items:
+            type: object
+            required: [user_id, login, enabled, max_sites, used_sites, package_name]
+            properties:
+              user_id: {type: integer, format: int64}
+              login: {type: string}
+              enabled: {type: boolean}
+              max_sites: {type: integer, minimum: 0, maximum: 100}
+              used_sites: {type: integer, minimum: 0, maximum: 100}
+              package_name: {type: string, description: Empty for custom quotas}
+        packages:
+          type: array
+          description: Administrator only; personal inventory returns an empty list
+          items:
+            type: object
+            required: [name, max_sites]
+            properties:
+              name: {type: string}
+              max_sites: {type: integer, minimum: 1, maximum: 100}
+        owners:
+          type: array
+          items:
+            type: object
+            required: [domain, user_id, login]
+            properties:
+              domain: {type: string}
+              user_id: {type: integer, format: int64}
+              login: {type: string}
+        sites:
+          type: array
+          items:
+            type: object
+            required: [domain, document_root]
+            properties:
+              domain: {type: string}
+              document_root: {type: string}
     CustomRole:
       type: object
       required: [name, metrics, domains, audit]

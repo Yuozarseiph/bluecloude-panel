@@ -70,3 +70,9 @@ For privileged operations use fixed allowlisted requests, root-owned code/config
 Separate the system management hostname and certificate from administrator-owned and tenant-owned hosted websites. Reserve the management hostname and descendants in backend, privileged worker and installer. Never list or provision it as a website. Do not derive trusted origins from forwarded headers. Keep direct loopback recovery; changing a local development certificate requires a private backup, explicit verified SANs and a verified restart. Public certificate lifecycle and administrator-driven hostname changes require their own accepted implementation. Administrator-owned websites are not root-owned execution contexts.
 
 Treat cPanel/WHM capability parity as a staged product backlog, not permission to expose unfinished services. See `docs/production-roadmap.md`. Tenant ownership, isolation, quotas, recoverability, TLS/DNS, security gates and real negative tests are release requirements. Keep automatic installation/configuration and shared UI controls; no placeholder features advertised as operational.
+
+### Hosting ownership boundary
+
+- Separate system management hostname, administrator-managed hosted sites, and explicit user-owned hosted sites. A hosted domain is not a management endpoint. Never silently assign existing sites to arbitrary users.
+- Reauthorize administrative hosting mutations in the SQLite transaction. Scope personal inventory by authenticated user ID, not user-supplied identity. Global inventory read grants are explicit and separate from ownership.
+- Metadata ownership does not confer Linux permissions, filesystem access, PHP execution or privileged commands. Enforce per-site runtime isolation before exposing uploads or tenant-controlled code.

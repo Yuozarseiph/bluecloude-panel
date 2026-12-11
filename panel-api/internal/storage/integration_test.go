@@ -34,7 +34,7 @@ func TestSQLiteFreshRepeatAndPersistence(t *testing.T) {
 	ctx := testContext(t)
 	dir := privateTempDir(t)
 	s := testOpen(t, dir)
-	if n, err := s.SchemaVersion(ctx); n != 2 || err != nil {
+	if n, err := s.SchemaVersion(ctx); n != 3 || err != nil {
 		t.Fatalf("version %d: %v", n, err)
 	}
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO users(login_name,password_hash,role,created_at,updated_at) VALUES ('admin','test-fixture-not-a-password','admin',1,1)`); err != nil {
@@ -114,7 +114,7 @@ func TestSQLiteConstraints(t *testing.T) {
 
 func TestSQLiteUnknownOrChangedLedger(t *testing.T) {
 	for _, tc := range []struct{ name, mutation, want string }{
-		{"future", `INSERT INTO schema_migrations VALUES (3, printf('%064d',0), 1)`, "unknown or non-contiguous"},
+		{"future", `INSERT INTO schema_migrations VALUES (4, printf('%064d',0), 1)`, "unknown or non-contiguous"},
 		{"checksum", `UPDATE schema_migrations SET checksum=printf('%064d',0) WHERE version=1`, "checksum mismatch"},
 		{"gap", `UPDATE schema_migrations SET version=4 WHERE version=1`, "unknown or non-contiguous"},
 	} {
@@ -142,7 +142,7 @@ func TestSQLiteUnknownOrChangedLedger(t *testing.T) {
 func TestSQLiteMigrationRollback(t *testing.T) {
 	ctx := testContext(t)
 	s := testOpen(t, privateTempDir(t))
-	bad := append(embeddedMigrations(), migration{3, `CREATE TABLE should_rollback(id INTEGER); INSERT INTO missing_table VALUES(1);`})
+	bad := append(embeddedMigrations(), migration{4, `CREATE TABLE should_rollback(id INTEGER); INSERT INTO missing_table VALUES(1);`})
 	if err := migrate(ctx, s.db, bad); err == nil {
 		t.Fatal("invalid migration succeeded")
 	}
@@ -150,14 +150,14 @@ func TestSQLiteMigrationRollback(t *testing.T) {
 	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_schema WHERE name='should_rollback'`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("partial DDL survived: %d %v", n, err)
 	}
-	if v, err := s.SchemaVersion(ctx); err != nil || v != 2 {
+	if v, err := s.SchemaVersion(ctx); err != nil || v != 3 {
 		t.Fatalf("ledger changed: %d %v", v, err)
 	}
-	good := append(embeddedMigrations(), migration{3, `CREATE TABLE second_migration(id INTEGER PRIMARY KEY);`})
+	good := append(embeddedMigrations(), migration{4, `CREATE TABLE second_migration(id INTEGER PRIMARY KEY);`})
 	if err := migrate(ctx, s.db, good); err != nil {
 		t.Fatal(err)
 	}
-	if v, err := s.SchemaVersion(ctx); err != nil || v != 3 {
+	if v, err := s.SchemaVersion(ctx); err != nil || v != 4 {
 		t.Fatalf("migration retry failed: %d %v", v, err)
 	}
 }
@@ -219,7 +219,7 @@ func TestSQLiteConcurrentMigration(t *testing.T) {
 	}
 	s := testOpen(t, dir)
 	var n int
-	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&n); err != nil || n != 2 {
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&n); err != nil || n != 3 {
 		t.Fatalf("ledger duplicates: %d %v", n, err)
 	}
 }
