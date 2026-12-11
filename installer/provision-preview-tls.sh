@@ -14,7 +14,7 @@ root_dir(){ [[ -d $1 && ! -L $1 && $(stat -c '%u:%a' -- "$1") == 0:755 ]]; }
 root_file(){ [[ -f $1 && ! -L $1 && $(stat -c '%u:%a:%h' -- "$1") == 0:644:1 ]]; }
 for d in "$base" "$configs" "$docs"; do root_dir "$d" || fail "Unsafe directory: $d"; done
 root_file "$main" || fail 'Unsafe Nginx configuration.'
-[[ $(cat "$base/phase0-installed") == 0.5.4 && $(cat "$base/port") != 8444 ]] || fail 'Expected v0.5.4 and free HTTPS preview port.'
+[[ $(cat "$base/phase0-installed") == 0.5.5 && $(cat "$base/port") != 8444 ]] || fail 'Expected v0.5.5 and free HTTPS preview port.'
 systemctl is-active --quiet "$service" || fail 'HTTP preview must be active.'
 if cmp -s <(preview_main_config "$configs" "$runtime" 8080) "$main"; then
     [[ -z $(ss -H -ltn 'sport = :8444') ]] || fail 'Port 8444 already occupied; no existing listener will be changed.'
@@ -24,11 +24,15 @@ fi
 for d in "$tlsconf" "$certs"; do if [[ ! -e $d && ! -L $d ]]; then mkdir -m 0755 "$d"; fi; root_dir "$d" || fail "Unsafe directory: $d"; done
 stage=$(mktemp -d "$base/.preview-tls.XXXXXXXX"); chmod 0700 "$stage"
 cp -p "$main" "$stage/original.conf"
-created=(); changed=0
+created=(); migrated=(); changed=0
 cleanup(){
     rc=$?; trap - EXIT; set +e
     if (( rc != 0 )); then
         for f in "${created[@]}"; do rm -f -- "$f"; done
+        for f in "${migrated[@]}"; do
+            if [[ $f == "$configs/"* ]]; then prefix=http; else prefix=tls; fi
+            install -m 0644 "$stage/$prefix-${f##*/}" "$f" || echo "Config restore failed: $f" >&2
+        done
         if (( changed )); then
             install -m 0644 "$stage/original.conf" "$stage/restore.conf" && mv -Tf "$stage/restore.conf" "$main" && systemctl reload "$service" || echo 'TLS rollback reload failed; inspect preview service.' >&2
         fi
@@ -37,6 +41,16 @@ cleanup(){
     rm -rf -- "$stage"; exit "$rc"
 }
 trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
+migrate_config(){
+    local src=$1 target=$2 old=$3 prefix=$4
+    root_file "$target" || fail "Unsafe config: $target"
+    if cmp -s "$src" "$target"; then return; fi
+    cmp -s "$old" "$target" || fail "Unknown config: $target"
+    cp -p "$target" "$stage/$prefix-${target##*/}"
+    migrated+=("$target"); changed=1
+    install -m 0644 "$src" "$stage/replacement.conf"
+    mv -Tf "$stage/replacement.conf" "$target"
+}
 publish_config(){
     local src=$1 target=$2
     if [[ -e $target || -L $target ]]; then root_file "$target" && cmp -s "$src" "$target" || fail "Unexpected TLS configuration: $target"; else install -m 0644 "$src" "$target"; created+=("$target"); fi
@@ -47,8 +61,16 @@ entries=("$configs"/*.conf); (( ${#entries[@]} > 0 && ${#entries[@]} <= 100 )) |
 for f in "${entries[@]}"; do
     domain=${f##*/}; domain=${domain%.conf}; preview_domain_valid "$domain" || fail 'Invalid inventory domain.'
     php_id=$(preview_php_registered "$domain" "$base/preview-php-enabled") || fail "Unsafe PHP runtime marker: $domain"
-    root_file "$f" && cmp -s <(preview_site_config "$domain" "$docs" 8080 "$php_id") "$f" || fail "Unknown site configuration: $f"
+    root_file "$f" || fail "Unsafe site configuration: $f"
+    preview_site_config "$domain" "$docs" 8080 "$php_id" > "$stage/http-new"
+    preview_site_config "$domain" "$docs" 8080 "$php_id" legacy > "$stage/http-old"
     root_dir "$docs/$domain" && root_file "$docs/$domain/index.html" || fail "Unsafe preview content: $domain"
+    # Old vhosts served only index.html. Do not silently expose files an
+    # operator may have placed in that root outside the managed pilot.
+    if ! cmp -s "$stage/http-new" "$f"; then
+        [[ -z $(find "$docs/$domain" -mindepth 1 -maxdepth 1 ! -name index.html -print -quit) ]] || fail "Legacy site has unmanaged files; review before enabling asset routes: $domain"
+    fi
+    migrate_config "$stage/http-new" "$f" "$stage/http-old" http
 done
 for f in "$tlsconf"/*.conf; do
     name=${f##*/}; [[ $name == 00-default.conf || -f $configs/$name ]] || fail "Unexpected TLS config: $f"
@@ -71,7 +93,12 @@ for f in "${entries[@]}"; do
     cmp -s <(openssl x509 -in "$dest/cert.pem" -pubkey -noout) <(openssl pkey -in "$dest/key.pem" -pubout) || fail 'Certificate and key mismatch.'
     php_id=$(preview_php_registered "$domain" "$base/preview-php-enabled") || fail "Unsafe PHP runtime marker: $domain"
     preview_tls_site_config "$domain" "$docs" 8444 "$certs" "$php_id" > "$stage/site.conf"
-    publish_config "$stage/site.conf" "$tlsconf/$domain.conf"
+    if [[ -e $tlsconf/$domain.conf || -L $tlsconf/$domain.conf ]]; then
+        preview_tls_site_config "$domain" "$docs" 8444 "$certs" "$php_id" legacy > "$stage/tls-old"
+        migrate_config "$stage/site.conf" "$tlsconf/$domain.conf" "$stage/tls-old" tls
+    else
+        publish_config "$stage/site.conf" "$tlsconf/$domain.conf"
+    fi
 done
 preview_main_config "$configs" "$runtime" 8080 "$tlsconf" > "$stage/new.conf"
 if ! cmp -s "$stage/new.conf" "$main"; then changed=1; mv -Tf "$stage/new.conf" "$main"; fi

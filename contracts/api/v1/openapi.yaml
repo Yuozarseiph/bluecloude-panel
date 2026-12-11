@@ -754,6 +754,76 @@ paths:
         '429': {description: Hosting operation already in progress}
         '503': {description: Unavailable or incomplete operation; refresh inventory before retrying}
 
+  /admin/preview-sites/files:
+    get:
+      operationId: listStaticBundle
+      description: Administrator only. List bounded root-owned static files for an existing local website; no arbitrary filesystem path is accepted.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: domain, in: query, required: true, schema: {type: string, maxLength: 253}}
+      responses:
+        '200':
+          description: Static file manifest
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/StaticBundleManifest'}
+        '400': {description: Invalid domain or unsafe manifest}
+        '401': {description: Authentication required}
+        '403': {description: Administrator required}
+        '404': {description: Website not found}
+        '409': {description: Reserved domain, busy or review required}
+        '429': {description: Another hosting request is running}
+        '503': {description: Unavailable or unknown result}
+  /admin/preview-sites/publish:
+    post:
+      operationId: publishStaticBundle
+      description: Administrator only. Atomically replace static document root using an allowlisted ZIP with root index.html. Maximum 8 MiB compressed, 32 MiB expanded and 256 archive entries; no PHP, links, special files, or hidden paths. Retain one prior version and verify HTTP and local HTTPS index.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: domain, in: query, required: true, schema: {type: string, maxLength: 253}}
+        - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/zip:
+            schema: {type: string, format: binary, maxLength: 8388608}
+      responses:
+        '200':
+          description: Published and verified
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/StaticBundleManifest'}
+        '400': {description: Invalid domain or archive}
+        '401': {description: Authentication required}
+        '403': {description: Administrator, Origin or CSRF required}
+        '404': {description: Website not found}
+        '409': {description: Reserved domain, busy or review required}
+        '413': {description: Upload too large}
+        '415': {description: Expected application/zip}
+        '429': {description: Another hosting request is running}
+        '503': {description: Unknown result; refresh before retrying}
+  /admin/preview-sites/restore:
+    post:
+      operationId: restoreStaticBundle
+      description: Administrator only. Atomically exchange live static files with the previous version and verify the restored index. Empty request body.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: domain, in: query, required: true, schema: {type: string, maxLength: 253}}
+        - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      responses:
+        '200':
+          description: Restored and verified
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/StaticBundleManifest'}
+        '400': {description: Invalid request}
+        '401': {description: Authentication required}
+        '403': {description: Administrator, Origin or CSRF required}
+        '404': {description: Website not found}
+        '409': {description: No usable previous version, reserved domain, busy or review required}
+        '429': {description: Another hosting request is running}
+        '503': {description: Unknown result; refresh before retrying}
+
   /admin/hosting:
     get:
       operationId: listHostingAccounts
@@ -923,6 +993,24 @@ paths:
 
 components:
   schemas:
+    StaticBundleManifest:
+      type: object
+      required: [status, files, total_bytes, backup_available]
+      additionalProperties: false
+      properties:
+        status: {type: string, enum: [ok]}
+        files:
+          type: array
+          maxItems: 256
+          items:
+            type: object
+            required: [path, size]
+            additionalProperties: false
+            properties:
+              path: {type: string, maxLength: 240}
+              size: {type: integer, minimum: 0, maximum: 8388608}
+        total_bytes: {type: integer, minimum: 0, maximum: 33554432}
+        backup_available: {type: boolean}
     RuntimeStatistics:
       type: object
       required: [scope, sampled_at, sites]

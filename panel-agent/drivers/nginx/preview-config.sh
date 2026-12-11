@@ -40,11 +40,23 @@ ${tls_include:+$tls_include
 NGINX
 }
 preview_site_config() {
-    local domain=$1 root=$2 port=$3 php_id=${4:-} php_location=""
+    local domain=$1 root=$2 port=$3 php_id=${4:-} php_location="" legacy=${5:-} static_location="" csp
     preview_domain_valid "$domain" || return 1
     if [[ -n $php_id ]]; then
         [[ $php_id == "$(preview_php_id "$domain")" ]] || return 1
         php_location=$(preview_php_location "$php_id") || return 1
+    fi
+    csp="default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"
+    if [[ $legacy != legacy ]]; then
+        csp="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+        static_location=$(cat <<'STATIC'
+    location ~ "^/(?:[A-Za-z0-9][A-Za-z0-9._-]*/)*[A-Za-z0-9][A-Za-z0-9._-]*[.](?:html|css|js|png|jpg|jpeg|gif|webp|ico|svg|woff|woff2|txt)$" {
+        limit_except GET { deny all; }
+        types { text/html html; text/css css; application/javascript js; image/png png; image/jpeg jpg jpeg; image/gif gif; image/webp webp; image/x-icon ico; image/svg+xml svg; font/woff woff; font/woff2 woff2; text/plain txt; }
+        try_files $uri =404;
+    }
+STATIC
+)
     fi
     cat <<NGINX
 server {
@@ -53,10 +65,11 @@ server {
     root $root/$domain;
     disable_symlinks on;
     add_header X-Content-Type-Options nosniff always;
-    add_header Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'" always;
+    add_header Content-Security-Policy "$csp" always;
     location = / { limit_except GET { deny all; } try_files /index.html =404; }
     location = /index.html { limit_except GET { deny all; } try_files \$uri =404; }
 ${php_location:+$php_location
+}${static_location:+$static_location
 }    location / { return 404; }
 }
 NGINX
@@ -82,9 +95,9 @@ server {
 NGINX
 }
 preview_tls_site_config() {
-    local domain=$1 root=$2 port=$3 cert_dir=$4 php_id=${5:-}
+    local domain=$1 root=$2 port=$3 cert_dir=$4 php_id=${5:-} legacy=${6:-}
     preview_domain_valid "$domain" || return 1
-    preview_site_config "$domain" "$root" "$port" "$php_id" | sed "s|listen 127.0.0.1:$port;|listen 127.0.0.1:$port ssl;\\n    ssl_certificate $cert_dir/$domain/cert.pem;\\n    ssl_certificate_key $cert_dir/$domain/key.pem;\\n    ssl_protocols TLSv1.2 TLSv1.3;|"
+    preview_site_config "$domain" "$root" "$port" "$php_id" "$legacy" | sed "s|listen 127.0.0.1:$port;|listen 127.0.0.1:$port ssl;\\n    ssl_certificate $cert_dir/$domain/cert.pem;\\n    ssl_certificate_key $cert_dir/$domain/key.pem;\\n    ssl_protocols TLSv1.2 TLSv1.3;|"
 }
 
 # Type=simple and asynchronous reload do not guarantee readiness.

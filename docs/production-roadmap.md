@@ -40,3 +40,6 @@ No public listener or customer PHP execution is enabled by the development previ
 The full package resource/feature quota and Statistics inventory is maintained in [resource-limits.md](resource-limits.md). Enforce each quota alongside the service it controls; unsupported limits must not appear operational. The v0.5.3 fixed-code local PHP-FPM pilot is a step toward Gate B, not acceptance of arbitrary tenant workloads.
 
 The v0.5.3 single-runtime pilot passed live acceptance. v0.5.4 adds ownership-scoped live runtime statistics and a two-runtime acceptance path; the shared account enforcement and writable tenant workload gate remains open.
+
+
+v0.5.4 passed actual two-runtime and ownership-scoped statistics acceptance. v0.5.5 prioritizes administrator-only static ZIP publication and rollback to enable real local website testing; it deliberately does not open tenant writes, general PHP execution, public listeners, or mark Gate B complete. Account-level resource enforcement and real Linux ownership remain prerequisites for the general File Manager and dynamic customer workloads.

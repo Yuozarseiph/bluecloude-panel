@@ -5,7 +5,7 @@ set -Eeuo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd "$ROOT"
 [[ $# == 0 ]] || { echo 'Usage: bash tests/test-auth-live.sh' >&2; exit 1; }
-[[ $(cat /etc/hosting-panel/phase0-installed) == 0.5.4 ]]
+[[ $(cat /etc/hosting-panel/phase0-installed) == 0.5.5 ]]
 if [[ -f /opt/hosting-panel/current/build-manifest/git-commit ]]; then
     deployed=$(cat /opt/hosting-panel/current/build-manifest/git-commit)
     [[ $deployed =~ ^[0-9a-f]{40}$ ]] || { echo 'Invalid deployed Git revision.' >&2; exit 1; }
@@ -40,24 +40,26 @@ sudo -v
 # The private file contains real credentials only during this interactive test.
 # Neither credentials nor session tokens are printed or passed as CLI arguments.
 python3 - "$port" "$cert" "$credential_dir/credentials.json" <<'PY'
-import getpass, http.client, json, os, ssl, subprocess, sys, time, secrets
+import getpass, http.client, json, os, ssl, subprocess, sys, time, secrets, io, zipfile
 port, cert, credential_file = sys.argv[1:]
 port = int(port)
 origin = f'https://127.0.0.1:{port}'
 ctx = ssl.create_default_context(cafile=cert)
 def call(method, path, body=None, cookie=None, csrf=None, origin_header=None):
-    conn = http.client.HTTPSConnection('127.0.0.1', port, context=ctx, timeout=115 if path=='admin/preview-sites/create' else 10)
+    conn = http.client.HTTPSConnection('127.0.0.1', port, context=ctx, timeout=115 if path.startswith('admin/preview-sites/') else 10)
     headers = {'Accept':'application/json'}
     if body is not None:
-        body = json.dumps(body).encode()
-        headers['Content-Type'] = 'application/json'
+        if isinstance(body, bytes): headers['Content-Type'] = 'application/zip'
+        else:
+            body = json.dumps(body).encode()
+            headers['Content-Type'] = 'application/json'
         headers['Origin'] = origin if origin_header is None else origin_header
     if cookie: headers['Cookie'] = cookie
     if csrf: headers['X-CSRF-Token'] = csrf
     try:
         conn.request(method, '/api/v1/'+path, body=body, headers=headers)
         response = conn.getresponse()
-        raw = response.read(65536)
+        raw = response.read(131072)
         return response.status, json.loads(raw), response.getheader('Set-Cookie')
     finally: conn.close()
 def expect(response, status, label):
@@ -140,6 +142,40 @@ try:
         qa_domain='qa-runtime-'+secrets.token_hex(4)+'.test'
         expect(call('POST','admin/preview-sites/create',{'domain':qa_domain},cookie=cookie,csrf=csrf),201,'create isolated PHP QA site')
         runtime_fixture=qa_domain
+        files_path='admin/preview-sites/files?domain='+qa_domain
+        publish_path='admin/preview-sites/publish?domain='+qa_domain
+        restore_path='admin/preview-sites/restore?domain='+qa_domain
+        def zip_data(entries):
+            b=io.BytesIO()
+            with zipfile.ZipFile(b,'w',compression=zipfile.ZIP_DEFLATED) as z:
+                for name,body in entries: z.writestr(name,body)
+            return b.getvalue()
+        def web(path):
+            return subprocess.check_output(['curl','--noproxy','*','-fsS','--max-time','5','-H','Host: '+qa_domain,'http://127.0.0.1:8080'+path])
+        original=web('/')
+        html=b'<!doctype html><link rel="stylesheet" href="assets/site.css"><h1>BlueCloude ZIP fixture</h1><script src="assets/app.js"></script>'
+        css=b'body{color:red}'
+        js=b'console.log("BlueCloude QA")'
+        archive=zip_data([('index.html',html),('assets/site.css',css),('assets/app.js',js)])
+        expect(call('GET',files_path),401,'anonymous static files denied')
+        expect(call('GET',files_path,cookie=uc),403,'normal user denied static files')
+        expect(call('POST',publish_path,archive,cookie=uc,csrf=us['csrf_token']),403,'normal user denied publishing')
+        expect(call('POST',publish_path,archive,cookie=cookie),403,'static publishing requires CSRF')
+        initial=expect(call('GET',files_path,cookie=cookie),200,'read actual static manifest')[1]
+        assert len(initial['files'])==1 and not initial['backup_available']
+        expect(call('POST',publish_path,zip_data([('index.html',html),('../escape.txt',b'x')]),cookie=cookie,csrf=csrf),400,'reject ZIP traversal')
+        expect(call('POST',publish_path,zip_data([('index.html',html),('index.php',b'<?php echo 1;')]),cookie=cookie,csrf=csrf),400,'reject arbitrary PHP upload')
+        assert web('/')==original
+        published=expect(call('POST',publish_path,archive,cookie=cookie,csrf=csrf),200,'publish real ZIP website')[1]
+        assert published['backup_available'] and len(published['files'])==3 and published['total_bytes']==len(html)+len(css)+len(js)
+        assert web('/')==html and web('/assets/site.css')==css and web('/assets/app.js')==js
+        expect(call('POST',restore_path,b'',cookie=cookie),403,'static restore requires CSRF')
+        expect(call('POST',restore_path,b'',cookie=cookie,csrf=csrf),200,'restore previous static website')
+        assert web('/')==original
+        expect(call('POST',restore_path,b'',cookie=cookie,csrf=csrf),200,'restore uploaded version')
+        assert web('/')==html and web('/assets/site.css')==css
+        expect(call('POST',restore_path,b'',cookie=cookie,csrf=csrf),200,'leave original QA page active')
+        assert web('/')==original
         subprocess.run(['sudo','bash','installer/provision-php-preview.sh','enable',runtime_fixture],check=True)
         runtime_enabled=True
         subprocess.run(['sudo','bash','tests/test-php-live.sh','--require-peer'],check=True)
@@ -228,6 +264,7 @@ try:
         for path in ('admin/users','admin/audit','admin/roles','agent/ping','admin/hosting/statistics'):
             expect(call('GET',path,cookie=uc),403,'custom role denied '+path)
         expect(call('POST','admin/preview-sites/create',{'domain':'denied.test'},cookie=uc,csrf=us['csrf_token']),403,'custom role denied site creation')
+        expect(call('GET','admin/preview-sites/files?domain='+runtime_fixture,cookie=uc),403,'custom role denied static file management')
         expect(call('POST','admin/roles/delete',{'name':role_name},cookie=cookie,csrf=csrf),409,'assigned role cannot be deleted')
         custom.update(metrics=False,domains=False,audit=True)
         expect(call('POST','admin/roles/update',custom,cookie=cookie,csrf=csrf),200,'change permissions')
@@ -244,6 +281,7 @@ try:
     assert panel_domain.endswith('.test') and panel_domain not in [site['domain'] for site in sites['sites']]
     for reserved in (panel_domain, 'child.'+panel_domain):
         expect(call('POST','admin/preview-sites/create',{'domain':reserved},cookie=cookie,csrf=csrf),409,'reject reserved panel namespace')
+        expect(call('GET','admin/preview-sites/files?domain='+reserved,cookie=cookie),409,'reject management namespace for static files')
     expect(call('POST','admin/preview-sites/create',{'domain':'invalid.com'},cookie=cookie,csrf=csrf),400,'reject public domain')
     expect(call('POST','admin/preview-sites/create',{'domain':'denied.test'},cookie=cookie),403,'site create requires CSRF')
     expect(call('POST','auth/logout',{},cookie=cookie),403,'logout without CSRF denied')
@@ -275,4 +313,4 @@ rm -f -- "$credential_dir/credentials.json"
 cd ..
 sudo bash tests/test-preview-live.sh
 sudo bash tests/test-php-live.sh
-echo 'Live authentication, custom roles, hosting ownership, site creation, runtime statistics, multi-runtime isolation, PHP preview and Chromium checks passed.'
+echo 'Live authentication, custom roles, hosting ownership, site creation, static ZIP publication and rollback, runtime statistics, multi-runtime isolation, PHP preview and Chromium checks passed.'

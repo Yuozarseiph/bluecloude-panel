@@ -1,0 +1,152 @@
+//go:build linux && phase1_auth
+
+package api
+
+import (
+	"context"
+	"errors"
+	"hosting-panel/panel-api/internal/auth"
+	"hosting-panel/panel-api/internal/storage"
+	"io"
+	"mime"
+	"net/http"
+	"time"
+)
+
+func (m *Manager) serveStaticBundle(w http.ResponseWriter, r *http.Request, s storage.Session, token string) bool {
+	var op string
+	switch r.URL.Path {
+	case "/api/v1/admin/preview-sites/files":
+		op = "list"
+	case "/api/v1/admin/preview-sites/publish":
+		op = "publish"
+	case "/api/v1/admin/preview-sites/restore":
+		op = "restore"
+	default:
+		return false
+	}
+	if s.Role != "admin" {
+		authStatus(w, 403, "forbidden")
+		return true
+	}
+	if op == "list" {
+		if !requireMethod(w, r, http.MethodGet) {
+			return true
+		}
+	} else if !mutation(w, r, s) {
+		return true
+	}
+	domain := r.URL.Query().Get("domain")
+	if len(r.URL.Query()["domain"]) != 1 || !validPreviewDomain(domain) {
+		authStatus(w, 400, "invalid_domain")
+		return true
+	}
+	if ReservedPanelDomain(domain, m.panelDomain) {
+		authStatus(w, 409, "domain_reserved")
+		return true
+	}
+	d, e := auth.SessionDigest(token)
+	if e != nil {
+		identityError(w, e)
+		return true
+	}
+	select {
+	case m.siteSlots <- struct{}{}:
+		defer func() { <-m.siteSlots }()
+	default:
+		authStatus(w, 429, "hosting_busy")
+		return true
+	}
+	var data []byte
+	if op == "publish" {
+		ct, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if err != nil || ct != "application/zip" || r.Header.Get("Content-Encoding") != "" {
+			authStatus(w, 415, "unsupported_media_type")
+			return true
+		}
+		if r.ContentLength > maxStaticArchive {
+			authStatus(w, 413, "request_too_large")
+			return true
+		}
+		data, e = io.ReadAll(http.MaxBytesReader(w, r.Body, maxStaticArchive))
+		if e != nil {
+			var large *http.MaxBytesError
+			if errors.As(e, &large) {
+				authStatus(w, 413, "request_too_large")
+			} else {
+				authStatus(w, 400, "invalid_archive")
+			}
+			return true
+		}
+		if len(data) == 0 {
+			authStatus(w, 400, "invalid_archive")
+			return true
+		}
+	} else if op == "restore" {
+		b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1))
+		if err != nil || len(b) != 0 {
+			authStatus(w, 400, "invalid_request")
+			return true
+		}
+	}
+	// Reauthorize after the upload, before handing anything to the root helper.
+	if _, e = m.store.HostingInventory(r.Context(), d, true, time.Now()); e != nil {
+		managementError(w, e)
+		return true
+	}
+	sites, e := listPreviewSites(previewConfigDir, 0)
+	if e != nil {
+		authStatus(w, 503, "preview_inventory_unavailable")
+		return true
+	}
+	found := false
+	for _, site := range sites {
+		if site.Domain == domain {
+			found = true
+			break
+		}
+	}
+	if !found {
+		authStatus(w, 404, "not_found")
+		return true
+	}
+	var actor int64
+	if op != "list" {
+		actor, e = m.store.AuthorizeStaticBundle(r.Context(), d, op, time.Now())
+		if e != nil {
+			managementError(w, e)
+			return true
+		}
+	}
+	result, e := staticBundleRequest(r.Context(), staticPublishSocket, op, domain, data)
+	code, status := 503, "hosting_result_unknown"
+	if e == nil {
+		status = result.Status
+		switch status {
+		case "ok":
+			code = 200
+		case "invalid_archive":
+			code = 400
+		case "hosting_conflict":
+			code = 409
+		}
+	}
+	if op != "list" {
+		outcome := "failure"
+		if code == 200 {
+			outcome = "success"
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if e = m.store.AuditStaticBundle(ctx, actor, op, outcome, time.Now()); e != nil {
+			authStatus(w, 503, "hosting_result_unknown")
+			return true
+		}
+	}
+	if code != 200 {
+		authStatus(w, code, status)
+		return true
+	}
+	send(w, 200, result)
+	return true
+}

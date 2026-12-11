@@ -1,6 +1,7 @@
 import {test,expect} from '@playwright/test';
 import {readFileSync} from 'node:fs';
 import {randomBytes} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
 
 test('real administrator signs in, uses dashboard and signs out',async({page})=>{
  test.setTimeout(180000);
@@ -54,6 +55,28 @@ test('real administrator signs in, uses dashboard and signs out',async({page})=>
  await page.getByRole('button',{name:'Create website',exact:true}).click();
  await expect(page.getByText('Website created. HTTP and local HTTPS verified.',{exact:true})).toBeVisible({timeout:115000});
  await expect(page.getByRole('row').filter({has:page.getByRole('cell',{name:qaDomain,exact:true})}).getByText('Static preview',{exact:true})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Static website files',exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'Website to publish Choose a website',exact:true}).click();
+ await page.getByRole('option',{name:qaDomain,exact:true}).click();
+ await expect(page.getByRole('cell',{name:'index.html',exact:true})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Publish ZIP',exact:true})).toBeDisabled();
+ await expect(page.getByRole('button',{name:'Restore previous version',exact:true})).toBeDisabled();
+ const zip=execFileSync('python3',['-c',`import io,sys,zipfile
+out=io.BytesIO()
+with zipfile.ZipFile(out,'w') as z:
+ z.writestr('index.html','<!doctype html><h1>Browser ZIP QA</h1><link rel="stylesheet" href="assets/site.css">')
+ z.writestr('assets/site.css','body{color:navy}')
+sys.stdout.buffer.write(out.getvalue())`]);
+ await page.getByLabel('Choose ZIP archive',{exact:true}).setInputFiles({name:'qa-website.zip',mimeType:'application/zip',buffer:zip});
+ await page.getByRole('button',{name:'Publish ZIP',exact:true}).click();
+ await page.getByRole('dialog').getByRole('button',{name:'Confirm',exact:true}).click();
+ await expect(page.getByText('Static website published. HTTP and local HTTPS index verified.',{exact:true})).toBeVisible({timeout:70000});
+ await expect(page.getByRole('cell',{name:'assets/site.css',exact:true})).toBeVisible();
+ await page.getByRole('button',{name:'Restore previous version',exact:true}).click();
+ await page.getByRole('dialog').getByRole('button',{name:'Confirm',exact:true}).click();
+ await expect(page.getByText('Previous static version restored and verified.',{exact:true})).toBeVisible({timeout:70000});
+ await expect(page.getByRole('cell',{name:'assets/site.css',exact:true})).toHaveCount(0);
+ await expect(page.getByRole('cell',{name:'index.html',exact:true})).toBeVisible();
  console.log('Retained static hosting test fixture:',qaDomain);
  await page.getByRole('navigation').getByRole('button',{name:'Hosting accounts',exact:true}).click();
  await expect(page.getByRole('heading',{name:'Configure hosting account',exact:true})).toBeVisible();

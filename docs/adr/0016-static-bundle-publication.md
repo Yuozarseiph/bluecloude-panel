@@ -1,0 +1,11 @@
+# ADR 0016 — Administrator static bundle publication
+
+Status: Implemented for the local development preview; installed acceptance pending.
+
+## Decision
+
+To allow testing a real static website before opening tenant-controlled PHP, add a restricted list/publish/restore operation in a separate systemd socket. Only the authenticated built-in administrator may call it through the unprivileged HTTPS API. Require the existing Host/Origin/CSRF policy and session reauthorization; audit mutation requests/outcomes. The worker accepts a fixed command, validated local DNS name and bounded archive bytes, never a caller-provided absolute path or command. Root-owned static trees and exact previous vhost templates are prerequisites. Do not trust archive metadata; extract only safe allowlisted files into a private staging tree, atomically exchange directories with Linux renameat2, compare live HTTP/HTTPS index bytes, retain one previous version, and reverse the exchange on verification failure. Unknown pending state requires reviewed recovery. Nginx uses an allowlisted static location with explicit MIME types and local-only CSP, preserving the fixed PHP pilot. Old vhosts are replaced only if exact legacy templates match and the old root contains only index.html. Unknown files/configuration fail closed; restore known vhosts if reconciliation fails. The worker is sandboxed with no capabilities, bounded memory/tasks, and writable paths limited to preview content and the shared hosting lock.
+
+## Consequences
+
+Static ZIP publication is operator-only, not a general File Manager, full backup or tenant execution facility. It changes no SQLite schema, package entitlement, PHP code or Linux account ownership. Current per-runtime resource caps are unchanged. Production tenant filesystem access, arbitrary PHP, shared cgroups, disk quotas, domain lifecycle, public DNS/SSL, and full disaster recovery still require separate implementation and real acceptance. Python is a bounded temporary worker alongside the prior creation shim; consolidation into the privileged Go agent remains a planned architecture task. The first release of this operation accepts 8 MiB compressed and 32 MiB expanded, and one prior version per domain. No power-loss durability guarantee: pending data is retained for operator review.

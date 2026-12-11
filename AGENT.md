@@ -85,3 +85,9 @@ See `docs/resource-limits.md` for the complete package quota and statistics cont
 ### Runtime statistics scope
 
 Read only the managed runtime cgroup for inventory domains authorized by the current session. Never accept caller paths, command arguments, or user IDs as statistics selectors. Revalidate ownership/session after sampling. Distinguish unavailable from actual zero and local cap from enforced account cap; grouped sums are not account-level quotas. No tenant PHP code, network access or file writes until the corresponding isolation and quota gates pass.
+
+
+### Static publication boundary
+
+- The v0.5.5 administrator-only static ZIP pilot is a narrow exception to the no-tenant-writes rule. It is not a general privileged filesystem API. Only a separate, bounded list/publish/restore socket is allowed; validate domains, reject the management namespace, reauthorize administrator mutations, audit and protect snapshots. Accept no caller OS paths, arbitrary commands, hidden files, special files, symlinks, PHP or arbitrary runtime configuration. Bound archive, expanded bytes, depth, entry count and retained versions. Preserve existing content if validation or live verification fails; an interrupted pending directory must be reviewed, never blindly deleted.
+- Keep runtime code and private backup data outside served paths; static publication does not grant tenants Linux file ownership, execution rights or account-level quotas. Never enable arbitrary PHP or customer uploads until the shared account quota, filesystem/runtime isolation and recovery acceptance gates pass. Preserve the existing visual system and separate tests from builds.

@@ -65,6 +65,24 @@ status(){ curl --noproxy '*' -sS --max-time 3 -o /dev/null -w '%{http_code}' -H 
 [[ $(status demo.test POST /) == 403 ]]
 [[ $(status demo.test GET /.env) == 404 ]]
 [[ $(status demo.test GET /secret.php) == 404 ]]
+mkdir "$work/docs/demo.test/assets"
+printf 'body{color:red}' > "$work/docs/demo.test/assets/site.css"
+printf 'console.log(42)' > "$work/docs/demo.test/assets/app.js"
+printf 'not public' > "$work/docs/demo.test/assets/secret.php"
+printf 'not public' > "$work/docs/demo.test/assets/.hidden.txt"
+ln -s /etc/passwd "$work/docs/demo.test/assets/link.txt"
+for f in site.css app.js; do
+ curl --noproxy '*' -fsS --max-time 3 -H 'Host: demo.test' "http://127.0.0.1:$port/assets/$f" | cmp - "$work/docs/demo.test/assets/$f"
+ curl --noproxy '*' -fsS --max-time 3 --cacert "$work/certs/demo.test/cert.pem" --resolve "demo.test:$tlsport:127.0.0.1" "https://demo.test:$tlsport/assets/$f" | cmp - "$work/docs/demo.test/assets/$f"
+ [[ $(status other.test GET "/assets/$f") == 404 ]]
+done
+[[ $(status demo.test POST /assets/site.css) == 403 ]]
+[[ $(status demo.test GET /assets/secret.php) == 404 ]]
+[[ $(status demo.test GET /assets/.hidden.txt) == 404 ]]
+[[ $(status demo.test GET /assets/link.txt) == 404 ]]
+curl --noproxy '*' -fsSI --max-time 3 -H 'Host: demo.test' "http://127.0.0.1:$port/assets/site.css" | grep -qi '^Content-Type: text/css'
+curl --noproxy '*' -fsSI --max-time 3 -H 'Host: demo.test' "http://127.0.0.1:$port/assets/app.js" | grep -qi '^Content-Type: application/javascript'
+echo 'PASS: static assets, MIME types, site separation, rejected symlinks, hidden paths and PHP.'
 for d in demo.test other.test; do
  curl --noproxy '*' -fsS --max-time 3 --cacert "$work/certs/$d/cert.pem" --resolve "$d:$tlsport:127.0.0.1" "https://$d:$tlsport/" > "$work/out"
  cmp "$work/out" "$work/docs/$d/index.html"

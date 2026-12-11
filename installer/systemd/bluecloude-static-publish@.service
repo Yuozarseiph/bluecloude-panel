@@ -1,0 +1,29 @@
+[Unit]
+Description=BlueCloude restricted static bundle publication (%i)
+
+[Service]
+Type=simple
+User=root
+Group=root
+ExecStart=/usr/bin/python3 -I /opt/hosting-panel/current/hosting-tools/installer/static-publish-request.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+RuntimeMaxSec=55s
+TimeoutStopSec=5s
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/bluecloude-preview-sites /run/lock
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+UMask=0022
+MemoryMax=128M
+TasksMax=8

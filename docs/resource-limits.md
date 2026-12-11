@@ -46,3 +46,8 @@ This contract records the complete owner-requested inventory, including cPanel/C
 ## v0.5.4 statistics milestone
 
 Read-only cgroup CPU sampling, memory, tasks, per-site caps, optional accounted block I/O throughput/IOPS and CPU throttled periods/OOM kills/task-limit hits are exposed to the administrator or current site owner. Counters are cumulative over the cgroup lifetime and may reset on restart. A group sum is not a shared account cap. No cap, I/O, disk or bandwidth entitlement is added to packages in this release. The other resource categories remain planned; no synthetic counters are displayed.
+
+
+## v0.5.5 static publication milestone
+
+The static file manifest reports actual file sizes and total bytes for the selected site. The 8 MiB compressed/32 MiB expanded/256-entry import limits and one-version rollback retention are safety bounds for this operator-only upload operation, not a package storage entitlement, inode quota, or account-level resource limit. All required account-level CPU/RAM/process/EP, I/O/IOPS, disk/inode, bandwidth and service counts remain on the roadmap.

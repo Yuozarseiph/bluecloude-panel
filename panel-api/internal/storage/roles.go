@@ -213,3 +213,30 @@ func (s *Store) AuditSiteCreate(ctx context.Context, actorID int64, outcome stri
 	_, e := s.db.ExecContext(ctx, `INSERT INTO audit_events(actor_user_id,event_code,outcome,created_at) VALUES (?,'site.create',?,?)`, actorID, outcome, now.Unix())
 	return e
 }
+
+// Static bundle mutations are audited separately from privileged filesystem changes.
+func (s *Store) AuthorizeStaticBundle(ctx context.Context, d [32]byte, op string, now time.Time) (int64, error) {
+	if op != "publish" && op != "restore" {
+		return 0, ErrForbidden
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return 0, e
+	}
+	defer tx.Rollback()
+	a, _, e := actor(ctx, tx, d, true, now.Unix())
+	if e != nil {
+		return 0, e
+	}
+	if e = audit(ctx, tx, a.ID, a.ID, "site.static."+op+".request", now.Unix()); e != nil {
+		return 0, e
+	}
+	return a.ID, tx.Commit()
+}
+func (s *Store) AuditStaticBundle(ctx context.Context, actorID int64, op, outcome string, now time.Time) error {
+	if (op != "publish" && op != "restore") || (outcome != "success" && outcome != "failure") {
+		return ErrForbidden
+	}
+	_, e := s.db.ExecContext(ctx, `INSERT INTO audit_events(actor_user_id,event_code,outcome,created_at) VALUES (?,?,?,?)`, actorID, "site.static."+op, outcome, now.Unix())
+	return e
+}
