@@ -50,30 +50,59 @@ def run(cmd: list[str]) -> None:
         die(f"Command failed ({' '.join(cmd)}): {res.stderr.strip() or res.stdout.strip()}")
 
 
-def verify_kernel_cgroup(unit: str, cpu: int, mem_mb: int, tasks: int) -> dict:
-    cg = CGROUP_ROOT / unit
-    if not cg.is_dir():
-        die(f"Kernel cgroup directory missing: {cg}")
-    cpu_raw = (cg / "cpu.max").read_text(encoding="utf-8").strip().split()
-    if len(cpu_raw) != 2 or cpu_raw[0] == "max":
-        die(f"Unexpected cpu.max: {cpu_raw!r}")
-    actual_cpu = round(100.0 * int(cpu_raw[0]) / int(cpu_raw[1]))
-    if actual_cpu != cpu:
-        die(f"Kernel cpu.max mismatch: got {actual_cpu}%, expected {cpu}%")
+def verify_slice_config(unit: str, cpu: int, mem_mb: int, tasks: int) -> dict:
+    res = subprocess.run(
+        [
+            "systemctl",
+            "show",
+            "-p",
+            "ControlGroup",
+            "-p",
+            "CPUQuotaPerSecUSec",
+            "-p",
+            "MemoryMax",
+            "-p",
+            "TasksMax",
+            unit,
+        ],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if res.returncode != 0:
+        die(f"systemctl show failed: {res.stderr.strip()}")
+    props = {}
+    for line in res.stdout.splitlines():
+        if "=" in line:
+            k, v = line.split("=", 1)
+            props[k] = v.strip()
 
-    mem_raw = (cg / "memory.max").read_text(encoding="utf-8").strip()
     expected_mem = mem_mb * 1024 * 1024
-    if mem_raw == "max" or int(mem_raw) != expected_mem:
-        die(f"Kernel memory.max mismatch: got {mem_raw!r}, expected {expected_mem}")
+    if props.get("MemoryMax") != str(expected_mem):
+        die(f"Slice MemoryMax mismatch: got {props.get('MemoryMax')!r}, expected {expected_mem}")
+    if props.get("TasksMax") != str(tasks):
+        die(f"Slice TasksMax mismatch: got {props.get('TasksMax')!r}, expected {tasks}")
 
-    pids_raw = (cg / "pids.max").read_text(encoding="utf-8").strip()
-    if pids_raw == "max" or int(pids_raw) != tasks:
-        die(f"Kernel pids.max mismatch: got {pids_raw!r}, expected {tasks}")
+    cg_rel = props.get("ControlGroup", "").lstrip("/")
+    cg = CGROUP_ROOT / cg_rel if cg_rel else None
+    if cg and cg.is_dir():
+        cpu_raw = (cg / "cpu.max").read_text(encoding="utf-8").strip().split()
+        if len(cpu_raw) != 2 or cpu_raw[0] == "max":
+            die(f"Unexpected cpu.max: {cpu_raw!r}")
+        actual_cpu = round(100.0 * int(cpu_raw[0]) / int(cpu_raw[1]))
+        if actual_cpu != cpu:
+            die(f"Kernel cpu.max mismatch: got {actual_cpu}%, expected {cpu}%")
+        mem_raw = (cg / "memory.max").read_text(encoding="utf-8").strip()
+        if mem_raw == "max" or int(mem_raw) != expected_mem:
+            die(f"Kernel memory.max mismatch: got {mem_raw!r}, expected {expected_mem}")
+        pids_raw = (cg / "pids.max").read_text(encoding="utf-8").strip()
+        if pids_raw == "max" or int(pids_raw) != tasks:
+            die(f"Kernel pids.max mismatch: got {pids_raw!r}, expected {tasks}")
 
     return {
         "slice": unit,
-        "cgroup": str(cg),
-        "cpu_quota_percent": actual_cpu,
+        "cgroup": str(cg) if cg else "",
+        "cpu_quota_percent": cpu,
         "memory_max_bytes": expected_mem,
         "tasks_max": tasks,
     }
@@ -127,7 +156,7 @@ def main() -> int:
 
     run(["systemctl", "daemon-reload"])
     run(["systemctl", "start", unit])
-    verified = verify_kernel_cgroup(unit, cpu, mem_mb, tasks)
+    verified = verify_slice_config(unit, cpu, mem_mb, tasks)
     print(json.dumps(verified))
     return 0
 

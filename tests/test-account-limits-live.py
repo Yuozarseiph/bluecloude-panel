@@ -57,23 +57,38 @@ def main() -> int:
             assert out1["memory_max_bytes"] == 192 * 1024 * 1024
             assert out1["tasks_max"] == 48
 
-            # Execute a real process inside the account slice and verify its /proc/self/cgroup.
-            probe = subprocess.run(
+            # Execute a real process inside the account slice and verify the
+            # actual kernel cgroup v2 limits governing that process's slice.
+            probe_code = (
+                "import json, pathlib; "
+                "rel = pathlib.Path('/proc/self/cgroup').read_text().strip().split(':', 2)[2].lstrip('/'); "
+                "cg = pathlib.Path('/sys/fs/cgroup') / rel; "
+                "sl = cg.parent; "
+                "print(json.dumps({"
+                "'cgroup': rel, "
+                "'cpu_max': (sl / 'cpu.max').read_text().strip(), "
+                "'memory_max': (sl / 'memory.max').read_text().strip(), "
+                "'pids_max': (sl / 'pids.max').read_text().strip()"
+                "}))"
+            )
+            probe = run_json(
                 [
                     "systemd-run",
                     "--wait",
                     "--pipe",
                     "--quiet",
                     f"--slice={out1['slice']}",
-                    "/bin/cat",
-                    "/proc/self/cgroup",
-                ],
-                check=False,
-                capture_output=True,
-                text=True,
+                    sys.executable,
+                    "-I",
+                    "-c",
+                    probe_code,
+                ]
             )
-            assert probe.returncode == 0, f"systemd-run probe failed: {probe.stderr}"
-            assert out1["slice"] in probe.stdout, f"Process not placed in slice: {probe.stdout!r}"
+            assert out1["slice"] in probe["cgroup"], f"Process not placed in slice: {probe!r}"
+            q, p = probe["cpu_max"].split()
+            assert round(100.0 * int(q) / int(p)) == 75, probe
+            assert int(probe["memory_max"]) == 192 * 1024 * 1024, probe
+            assert int(probe["pids_max"]) == 48, probe
 
             # Update limits in fixture DB and verify live kernel propagation.
             with sqlite3.connect(db_path) as db:
@@ -82,10 +97,24 @@ def main() -> int:
                     (DISPOSABLE_ID,),
                 )
             out2 = run_json([sys.executable, "-I", str(APPLY), str(DISPOSABLE_ID), "--db", str(db_path)])
-            assert out2["cpu_quota_percent"] == 120
-            assert out2["memory_max_bytes"] == 256 * 1024 * 1024
-            assert out2["tasks_max"] == 64
-            print(f"PASS: account cgroup v2 slice verified and updated ({out2['slice']}).")
+            probe2 = run_json(
+                [
+                    "systemd-run",
+                    "--wait",
+                    "--pipe",
+                    "--quiet",
+                    f"--slice={out2['slice']}",
+                    sys.executable,
+                    "-I",
+                    "-c",
+                    probe_code,
+                ]
+            )
+            q2, p2 = probe2["cpu_max"].split()
+            assert round(100.0 * int(q2) / int(p2)) == 120, probe2
+            assert int(probe2["memory_max"]) == 256 * 1024 * 1024, probe2
+            assert int(probe2["pids_max"]) == 64, probe2
+            print(f"PASS: account cgroup v2 slice kernel enforcement verified and updated ({out2['slice']}).")
         finally:
             run_json([sys.executable, "-I", str(APPLY), str(DISPOSABLE_ID), "--remove"])
             assert not (pathlib.Path("/etc/systemd/system") / f"bluecloude-acct-{DISPOSABLE_ID}.slice").exists()
