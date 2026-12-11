@@ -17,13 +17,32 @@ var ErrHostingPackageInUse = errors.New("hosting package is assigned")
 var hostingPackageName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$`)
 var hostingLabel = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
 
+type HostingResourceLimits struct {
+	CPUQuotaPercent int `json:"cpu_quota_percent"`
+	MemoryMaxMB     int `json:"memory_max_mb"`
+	TasksMax        int `json:"tasks_max"`
+}
+
+func DefaultHostingResourceLimits() HostingResourceLimits {
+	return HostingResourceLimits{CPUQuotaPercent: 50, MemoryMaxMB: 128, TasksMax: 32}
+}
+
+func validResourceLimits(r HostingResourceLimits) bool {
+	return r.CPUQuotaPercent >= 10 && r.CPUQuotaPercent <= 800 &&
+		r.MemoryMaxMB >= 32 && r.MemoryMaxMB <= 65536 &&
+		r.TasksMax >= 8 && r.TasksMax <= 4096
+}
+
 type HostingAccount struct {
-	UserID      int64  `json:"user_id"`
-	Login       string `json:"login"`
-	Enabled     bool   `json:"enabled"`
-	MaxSites    int    `json:"max_sites"`
-	UsedSites   int    `json:"used_sites"`
-	PackageName string `json:"package_name"`
+	UserID          int64  `json:"user_id"`
+	Login           string `json:"login"`
+	Enabled         bool   `json:"enabled"`
+	MaxSites        int    `json:"max_sites"`
+	UsedSites       int    `json:"used_sites"`
+	PackageName     string `json:"package_name"`
+	CPUQuotaPercent int    `json:"cpu_quota_percent"`
+	MemoryMaxMB     int    `json:"memory_max_mb"`
+	TasksMax        int    `json:"tasks_max"`
 }
 type SiteOwner struct {
 	Domain string `json:"domain"`
@@ -31,8 +50,11 @@ type SiteOwner struct {
 	Login  string `json:"login"`
 }
 type HostingPackage struct {
-	Name     string `json:"name"`
-	MaxSites int    `json:"max_sites"`
+	Name            string `json:"name"`
+	MaxSites        int    `json:"max_sites"`
+	CPUQuotaPercent int    `json:"cpu_quota_percent"`
+	MemoryMaxMB     int    `json:"memory_max_mb"`
+	TasksMax        int    `json:"tasks_max"`
 }
 type HostingInventory struct {
 	Packages []HostingPackage `json:"packages"`
@@ -99,13 +121,13 @@ func (s *Store) HostingInventory(ctx context.Context, d [32]byte, admin bool, no
 	if e != nil {
 		return out, e
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT u.id,u.login_name,u.enabled,h.max_sites,COALESCE(h.package_name,''),(SELECT count(*) FROM hosting_site_owners o WHERE o.user_id=u.id) FROM hosting_accounts h JOIN users u ON u.id=h.user_id WHERE (? OR u.id=?) ORDER BY u.login_name LIMIT 101`, admin, a.ID)
+	rows, e := tx.QueryContext(ctx, `SELECT u.id,u.login_name,u.enabled,h.max_sites,COALESCE(h.package_name,''),h.cpu_quota_percent,h.memory_max_mb,h.tasks_max,(SELECT count(*) FROM hosting_site_owners o WHERE o.user_id=u.id) FROM hosting_accounts h JOIN users u ON u.id=h.user_id WHERE (? OR u.id=?) ORDER BY u.login_name LIMIT 101`, admin, a.ID)
 	if e != nil {
 		return out, e
 	}
 	for rows.Next() {
 		var v HostingAccount
-		if e = rows.Scan(&v.UserID, &v.Login, &v.Enabled, &v.MaxSites, &v.PackageName, &v.UsedSites); e != nil {
+		if e = rows.Scan(&v.UserID, &v.Login, &v.Enabled, &v.MaxSites, &v.PackageName, &v.CPUQuotaPercent, &v.MemoryMaxMB, &v.TasksMax, &v.UsedSites); e != nil {
 			rows.Close()
 			return out, e
 		}
@@ -137,14 +159,14 @@ func (s *Store) HostingInventory(ctx context.Context, d [32]byte, admin bool, no
 		return out, e
 	}
 	if admin {
-		rows, e = tx.QueryContext(ctx, `SELECT name,max_sites FROM hosting_packages ORDER BY name LIMIT 101`)
+		rows, e = tx.QueryContext(ctx, `SELECT name,max_sites,cpu_quota_percent,memory_max_mb,tasks_max FROM hosting_packages ORDER BY name LIMIT 101`)
 		if e != nil {
 			return out, e
 		}
 		defer rows.Close()
 		for rows.Next() {
 			var p HostingPackage
-			if e = rows.Scan(&p.Name, &p.MaxSites); e != nil {
+			if e = rows.Scan(&p.Name, &p.MaxSites, &p.CPUQuotaPercent, &p.MemoryMaxMB, &p.TasksMax); e != nil {
 				return out, e
 			}
 			out.Packages = append(out.Packages, p)
@@ -165,12 +187,19 @@ func (s *Store) HostingInventory(ctx context.Context, d [32]byte, admin bool, no
 // Upsert a quota for an existing, enabled panel user. Zero removes the
 // hosting account only when no domains are assigned.
 func (s *Store) PutHostingAccount(ctx context.Context, d [32]byte, login string, max int, now time.Time) error {
-	return s.PutHostingAccountPackage(ctx, d, login, max, "", now)
+	return s.PutHostingAccountPackageLimits(ctx, d, login, max, "", DefaultHostingResourceLimits(), now)
 }
 
 // A named package supplies the effective quota. Manual quotas detach the package.
 func (s *Store) PutHostingAccountPackage(ctx context.Context, d [32]byte, login string, max int, packageName string, now time.Time) error {
+	return s.PutHostingAccountPackageLimits(ctx, d, login, max, packageName, DefaultHostingResourceLimits(), now)
+}
+
+func (s *Store) PutHostingAccountPackageLimits(ctx context.Context, d [32]byte, login string, max int, packageName string, limits HostingResourceLimits, now time.Time) error {
 	if max < 0 || max > 100 || login == "" || (packageName != "" && (max != 0 || !hostingPackageName.MatchString(packageName))) {
+		return ErrHostingInput
+	}
+	if packageName == "" && max > 0 && !validResourceLimits(limits) {
 		return ErrHostingInput
 	}
 	tx, e := s.db.BeginTx(ctx, nil)
@@ -193,7 +222,7 @@ func (s *Store) PutHostingAccountPackage(ctx context.Context, d [32]byte, login 
 	}
 	var selected any
 	if packageName != "" {
-		e = tx.QueryRowContext(ctx, `SELECT max_sites FROM hosting_packages WHERE name=?`, packageName).Scan(&max)
+		e = tx.QueryRowContext(ctx, `SELECT max_sites,cpu_quota_percent,memory_max_mb,tasks_max FROM hosting_packages WHERE name=?`, packageName).Scan(&max, &limits.CPUQuotaPercent, &limits.MemoryMaxMB, &limits.TasksMax)
 		if errors.Is(e, sql.ErrNoRows) {
 			return ErrAccountNotFound
 		}
@@ -221,7 +250,7 @@ func (s *Store) PutHostingAccountPackage(ctx context.Context, d [32]byte, login 
 		}
 		return tx.Commit()
 	}
-	if _, e = tx.ExecContext(ctx, `INSERT INTO hosting_accounts(user_id,max_sites,package_name,updated_at) VALUES (?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET max_sites=excluded.max_sites,package_name=excluded.package_name,updated_at=MAX(hosting_accounts.updated_at,excluded.updated_at)`, id, max, selected, now.Unix()); e != nil {
+	if _, e = tx.ExecContext(ctx, `INSERT INTO hosting_accounts(user_id,max_sites,package_name,cpu_quota_percent,memory_max_mb,tasks_max,updated_at) VALUES (?,?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET max_sites=excluded.max_sites,package_name=excluded.package_name,cpu_quota_percent=excluded.cpu_quota_percent,memory_max_mb=excluded.memory_max_mb,tasks_max=excluded.tasks_max,updated_at=MAX(hosting_accounts.updated_at,excluded.updated_at)`, id, max, selected, limits.CPUQuotaPercent, limits.MemoryMaxMB, limits.TasksMax, now.Unix()); e != nil {
 		return e
 	}
 	if e = audit(ctx, tx, a.ID, id, "hosting.account.update", now.Unix()); e != nil {
@@ -282,7 +311,11 @@ func (s *Store) AssignHostingSite(ctx context.Context, d [32]byte, domain string
 // PutHostingPackage updates the package and all attached effective quotas in
 // one transaction. Refuse lowering a quota beneath any attached account's use.
 func (s *Store) PutHostingPackage(ctx context.Context, d [32]byte, name string, max int, remove bool, now time.Time) error {
-	if !hostingPackageName.MatchString(name) || (!remove && (max < 1 || max > 100)) || (remove && max != 0) {
+	return s.PutHostingPackageLimits(ctx, d, name, max, DefaultHostingResourceLimits(), remove, now)
+}
+
+func (s *Store) PutHostingPackageLimits(ctx context.Context, d [32]byte, name string, max int, limits HostingResourceLimits, remove bool, now time.Time) error {
+	if !hostingPackageName.MatchString(name) || (!remove && (max < 1 || max > 100 || !validResourceLimits(limits))) || (remove && max != 0) {
 		return ErrHostingInput
 	}
 	tx, e := s.db.BeginTx(ctx, nil)
@@ -314,10 +347,10 @@ func (s *Store) PutHostingPackage(ctx context.Context, d [32]byte, name string, 
 		if over > 0 || count >= 100 && exists == 0 {
 			return ErrHostingQuota
 		}
-		if _, e = tx.ExecContext(ctx, `INSERT INTO hosting_packages(name,max_sites,updated_at) VALUES (?,?,?) ON CONFLICT(name) DO UPDATE SET max_sites=excluded.max_sites,updated_at=MAX(hosting_packages.updated_at,excluded.updated_at)`, name, max, now.Unix()); e != nil {
+		if _, e = tx.ExecContext(ctx, `INSERT INTO hosting_packages(name,max_sites,cpu_quota_percent,memory_max_mb,tasks_max,updated_at) VALUES (?,?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET max_sites=excluded.max_sites,cpu_quota_percent=excluded.cpu_quota_percent,memory_max_mb=excluded.memory_max_mb,tasks_max=excluded.tasks_max,updated_at=MAX(hosting_packages.updated_at,excluded.updated_at)`, name, max, limits.CPUQuotaPercent, limits.MemoryMaxMB, limits.TasksMax, now.Unix()); e != nil {
 			return e
 		}
-		if _, e = tx.ExecContext(ctx, `UPDATE hosting_accounts SET max_sites=?,updated_at=MAX(updated_at,?) WHERE package_name=?`, max, now.Unix(), name); e != nil {
+		if _, e = tx.ExecContext(ctx, `UPDATE hosting_accounts SET max_sites=?,cpu_quota_percent=?,memory_max_mb=?,tasks_max=?,updated_at=MAX(updated_at,?) WHERE package_name=?`, max, limits.CPUQuotaPercent, limits.MemoryMaxMB, limits.TasksMax, now.Unix(), name); e != nil {
 			return e
 		}
 	}

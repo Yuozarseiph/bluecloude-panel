@@ -216,9 +216,12 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 			return true
 		}
 		var x *struct {
-			Login       string `json:"login"`
-			MaxSites    *int   `json:"max_sites"`
-			PackageName string `json:"package_name"`
+			Login           string `json:"login"`
+			MaxSites        *int   `json:"max_sites"`
+			PackageName     string `json:"package_name"`
+			CPUQuotaPercent *int   `json:"cpu_quota_percent"`
+			MemoryMaxMB     *int   `json:"memory_max_mb"`
+			TasksMax        *int   `json:"tasks_max"`
 		}
 		if !readJSON(w, r, &x) {
 			return true
@@ -235,7 +238,17 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 		if x.MaxSites != nil {
 			max = *x.MaxSites
 		}
-		if e = m.store.PutHostingAccountPackage(ctx, d, login, max, x.PackageName, time.Now()); e != nil {
+		limits := storage.DefaultHostingResourceLimits()
+		if x.CPUQuotaPercent != nil {
+			limits.CPUQuotaPercent = *x.CPUQuotaPercent
+		}
+		if x.MemoryMaxMB != nil {
+			limits.MemoryMaxMB = *x.MemoryMaxMB
+		}
+		if x.TasksMax != nil {
+			limits.TasksMax = *x.TasksMax
+		}
+		if e = m.store.PutHostingAccountPackageLimits(ctx, d, login, max, x.PackageName, limits, time.Now()); e != nil {
 			return fail(e)
 		}
 	case "/api/v1/admin/hosting/package", "/api/v1/admin/hosting/package/delete":
@@ -243,8 +256,11 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 			return true
 		}
 		var x *struct {
-			Name     string `json:"name"`
-			MaxSites *int   `json:"max_sites"`
+			Name            string `json:"name"`
+			MaxSites        *int   `json:"max_sites"`
+			CPUQuotaPercent *int   `json:"cpu_quota_percent"`
+			MemoryMaxMB     *int   `json:"memory_max_mb"`
+			TasksMax        *int   `json:"tasks_max"`
 		}
 		if !readJSON(w, r, &x) {
 			return true
@@ -257,7 +273,17 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 		if x.MaxSites != nil {
 			max = *x.MaxSites
 		}
-		if e = m.store.PutHostingPackage(ctx, d, x.Name, max, remove, time.Now()); e != nil {
+		limits := storage.DefaultHostingResourceLimits()
+		if x.CPUQuotaPercent != nil {
+			limits.CPUQuotaPercent = *x.CPUQuotaPercent
+		}
+		if x.MemoryMaxMB != nil {
+			limits.MemoryMaxMB = *x.MemoryMaxMB
+		}
+		if x.TasksMax != nil {
+			limits.TasksMax = *x.TasksMax
+		}
+		if e = m.store.PutHostingPackageLimits(ctx, d, x.Name, max, limits, remove, time.Now()); e != nil {
 			return fail(e)
 		}
 	case "/api/v1/admin/hosting/assign":
