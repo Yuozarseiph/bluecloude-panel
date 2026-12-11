@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Switch or restore one confirmed, staged preview document root."""
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
 import re
 import runpy
 import shutil
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -135,7 +137,58 @@ def mount_account(home, identity):
         raise ValueError("mounted home does not match the confirmed account")
 
 
-def switch(action, user_id):
+def staged_site(journal, identity, primary, roots, requested_domain):
+    sites = journal.get("sites", [])
+    if (journal.get("state") != "staged" or journal.get("account") != identity
+            or journal.get("primary_domain") != primary or not 1 <= len(sites) <= 100):
+        raise ValueError("the staging journal does not match the confirmed account layout")
+    if len(roots) != len(sites) or {item["domain"]: item["root"] for item in sites} != roots:
+        raise ValueError("desired layout changed since staging")
+    domain = requested_domain or primary
+    for item in sites:
+        if item["domain"] == domain:
+            return item
+    raise ValueError("domain is absent from the confirmed staging journal")
+
+
+def rollback_site(journal, identity, requested_domain, owned_domains):
+    if journal.get("state") != "staged" or journal.get("account") != identity:
+        raise ValueError("the staging journal does not match the confirmed account")
+    domain = requested_domain or journal["primary_domain"]
+    if domain not in owned_domains:
+        raise ValueError("site no longer belongs to the staged account")
+    for item in journal["sites"]:
+        if item["domain"] == domain:
+            return item
+    raise ValueError("domain is absent from the confirmed staging journal")
+
+
+def owned_domains(user_id):
+    database = HOME["DATABASE"]
+    with sqlite3.connect(database.as_uri() + "?mode=ro", uri=True) as db:
+        return {row[0] for row in db.execute(
+            "SELECT domain FROM hosting_site_owners WHERE user_id=?", (user_id,)
+        )}
+
+
+def home_destination(home, relative, allow_create):
+    parent = home
+    parts = relative.split("/")
+    filesystem = home.lstat().st_dev
+    for component in parts[:-1]:
+        parent /= component
+        if not os.path.lexists(parent) and allow_create:
+            parent.mkdir(mode=0o755)
+            parent.chmod(0o755)
+        info = FILES["require_path"](parent, True, 0o755)
+        if info.st_dev != filesystem or subprocess.run(
+            ["/usr/bin/mountpoint", "-q", str(parent)], check=False
+        ).returncode == 0:
+            raise ValueError("document-root parent crosses a filesystem boundary")
+    return parent / parts[-1]
+
+
+def switch(action, user_id, requested_domain=None):
     identity = HOME["provision"](user_id)
     home = Path(identity["home"])
     stage = home / ".bluecloude-migration"
@@ -146,28 +199,25 @@ def switch(action, user_id):
         raise ValueError("unsafe staging journal mode")
     FILES["require_path"](journal_path, False, journal_mode)
     journal = json.loads((stage / "journal.json").read_text())
-    if journal.get("state") != "staged" or journal.get("account") != identity or len(journal.get("sites", [])) != 1:
-        raise ValueError("a verified single-domain staging journal is required")
-    domain = journal["primary_domain"]
-    original = DOCS / domain
-    markers = DOCS / ".active-roots"
-    markers.mkdir(mode=0o755, exist_ok=True)
-    FILES["require_path"](markers, True, 0o755)
-    marker = markers / domain
-    state = stage / "switch.json"
     with os.fdopen(os.open(HOME["LOCK"], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as lock:
         info = os.fstat(lock.fileno())
         if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1 or info.st_mode & 0o022:
             raise ValueError("unsafe hosting lock")
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        primary, roots = STAGE["load_layout"](user_id)
-        item = journal["sites"][0]
-        if primary != domain or roots != {domain: item["root"]} or item["domain"] != domain:
-            raise ValueError("desired layout changed since staging")
-        destination = home / roots[domain]
-        if destination.parent != home:
-            raise ValueError("this cutover supports direct children of the account home")
-        expected_marker = f"{identity['linux_name']} {roots[domain]}\n".encode("ascii")
+        if action == "activate":
+            primary, roots = STAGE["load_layout"](user_id)
+            item = staged_site(journal, identity, primary, roots, requested_domain)
+        else:
+            item = rollback_site(journal, identity, requested_domain, owned_domains(user_id))
+        domain, relative = item["domain"], item["root"]
+        original = DOCS / domain
+        markers = DOCS / ".active-roots"
+        markers.mkdir(mode=0o755, exist_ok=True)
+        FILES["require_path"](markers, True, 0o755)
+        marker = markers / domain
+        digest = hashlib.sha256(domain.encode("ascii")).hexdigest()
+        state = stage / ("switch.json" if domain == journal["primary_domain"] else f"switch-{digest}.json")
+        expected_marker = f"{identity['linux_name']} {relative}\n".encode("ascii")
         last_rollback = None
         if os.path.lexists(state):
             FILES["require_path"](state, False, 0o600)
@@ -187,10 +237,11 @@ def switch(action, user_id):
             if path.read_bytes() != content:
                 raise ValueError("live config differs from the managed template")
 
+        destination = home_destination(home, relative, allow_create=action == "activate")
         prepared = None
         if action == "activate":
             source_revision = FILES["manifest"](original)["revision"]
-            if not destination.exists():
+            if not os.path.lexists(destination):
                 source = stage / domain
                 if source_revision != item["revision"] or FILES["manifest"](source)["revision"] != source_revision:
                     raise ValueError("restage the site because content has changed")
@@ -245,10 +296,11 @@ def switch(action, user_id):
 
 
 if __name__ == "__main__":
-    if (os.geteuid() != 0 or len(sys.argv) != 3 or sys.argv[1] not in ("activate", "rollback")
-            or not re.fullmatch(r"[1-9][0-9]{0,18}", sys.argv[2])):
-        sys.exit("Usage: sudo python3 -I installer/switch-hosting-root.py activate|rollback ACCOUNT_ID")
+    if (os.geteuid() != 0 or len(sys.argv) not in (3, 4) or sys.argv[1] not in ("activate", "rollback")
+            or not re.fullmatch(r"[1-9][0-9]{0,18}", sys.argv[2])
+            or (len(sys.argv) == 4 and not FILES["valid_domain"](sys.argv[3]))):
+        sys.exit("Usage: sudo python3 -I installer/switch-hosting-root.py activate|rollback ACCOUNT_ID [DOMAIN]")
     try:
-        switch(sys.argv[1], int(sys.argv[2]))
+        switch(sys.argv[1], int(sys.argv[2]), sys.argv[3] if len(sys.argv) == 4 else None)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError, FILES["Conflict"], FILES["Invalid"]) as err:
         sys.exit(f"Document-root switch failed: {err}")

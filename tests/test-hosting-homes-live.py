@@ -23,6 +23,12 @@ STAGE_SPEC.loader.exec_module(STAGE)
 ROUTE_SPEC = importlib.util.spec_from_file_location("route_fixture", Path(__file__).with_name("hosting_route_fixture.py"))
 ROUTE = importlib.util.module_from_spec(ROUTE_SPEC)
 ROUTE_SPEC.loader.exec_module(ROUTE)
+SWITCH_SPEC = importlib.util.spec_from_file_location(
+    "switch_root", Path(__file__).resolve().parents[1] / "installer/switch-hosting-root.py"
+)
+SWITCH = importlib.util.module_from_spec(SWITCH_SPEC)
+SWITCH_SPEC.loader.exec_module(SWITCH)
+
 
 
 
@@ -80,19 +86,43 @@ class HostingHomeTests(unittest.TestCase):
                 (source / "index.html").chmod(0o644)
                 (source / ".env").write_text("KEY=synthetic", encoding="ascii")
                 (source / ".env").chmod(0o600)
+                peer_site = STAGE.DOCS / "second.test"
+                peer_site.mkdir(mode=0o755)
+                (peer_site / "index.html").write_text("<p>other site</p>", encoding="ascii")
+                (peer_site / "index.html").chmod(0o644)
+                roots = {"example.test": "apps/web/public", "second.test": "second.test"}
                 with sqlite3.connect(PROVISION.DATABASE) as db:
-                    db.execute("INSERT INTO hosting_site_owners VALUES ('example.test',?)", (ids[0],))
+                    db.executemany("INSERT INTO hosting_site_owners VALUES (?,?)",
+                                   [(domain, ids[0]) for domain in roots])
                     db.execute("INSERT INTO hosting_layouts VALUES (?,'example.test',?)",
-                               (ids[0], json.dumps({"example.test": "public_html"})))
+                               (ids[0], json.dumps(roots)))
                 stage = STAGE.stage_layout(ids[0])
-                self.assertEqual(len(json.loads((stage / "journal.json").read_text())["sites"]), 1)
+                journal = json.loads((stage / "journal.json").read_text())
+                self.assertEqual(len(journal["sites"]), 2)
+                self.assertEqual(SWITCH.staged_site(journal, a, "example.test", roots, None)["domain"], "example.test")
+                peer = SWITCH.staged_site(journal, a, "example.test", roots, "second.test")
+                self.assertEqual(peer["revision"], STAGE.FILES["manifest"](peer_site)["revision"])
+                self.assertEqual(SWITCH.rollback_site(journal, a, "second.test", set(roots)), peer)
+                with self.assertRaisesRegex(ValueError, "no longer belongs"):
+                    SWITCH.rollback_site(journal, a, "second.test", {"example.test"})
+                with self.assertRaisesRegex(ValueError, "absent from"):
+                    SWITCH.staged_site(journal, a, "example.test", roots, "outside.test")
+                with self.assertRaisesRegex(ValueError, "changed since staging"):
+                    SWITCH.staged_site(journal, a, "example.test", {"example.test": "changed"}, None)
                 self.assertEqual((stage / "example.test/.env").stat().st_mode & 0o777, 0o600)
                 self.assertEqual((stage / "example.test/index.html").read_bytes(),
                                  (source / "index.html").read_bytes())
-                self.assertFalse((Path(a["home"]) / "public_html").exists())
+                self.assertFalse((Path(a["home"]) / roots["example.test"]).exists())
                 with self.assertRaises(FileExistsError):
                     STAGE.stage_layout(ids[0])
-                ROUTE.exercise_route_change(base, a, source, stage, STAGE.FILES)
+                home = Path(a["home"])
+                (home / "linked").symlink_to(base)
+                with self.assertRaises(SWITCH.FILES["Conflict"]):
+                    SWITCH.home_destination(home, "linked/escape", allow_create=True)
+                destination = SWITCH.home_destination(home, roots["example.test"], allow_create=True)
+                ROUTE.exercise_route_change(base, a, source, stage, STAGE.FILES, destination)
+                self.assertEqual(STAGE.FILES["manifest"](stage / "second.test")["revision"], peer["revision"])
+                self.assertEqual(STAGE.FILES["manifest"](peer_site)["revision"], peer["revision"])
                 (PROVISION.HOMES / names[2]).symlink_to(base)
                 with self.assertRaisesRegex(ValueError, "unmanaged Linux identity or home collision"):
                     PROVISION.provision(ids[2])

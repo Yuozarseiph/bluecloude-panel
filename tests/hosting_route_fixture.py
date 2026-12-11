@@ -14,6 +14,7 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 NGINX = "/usr/sbin/nginx"
 HOST = "example.test"
+PEER = "second.test"
 
 
 def loopback_ports():
@@ -23,11 +24,11 @@ def loopback_ports():
         return http.getsockname()[1], https.getsockname()[1]
 
 
-def exercise_route_change(base, identity, legacy, stage, publisher):
+def exercise_route_change(base, identity, legacy, stage, publisher, candidate):
     """Use only the disposable account, site and loopback listeners supplied by the test."""
     account = pwd.getpwnam("www-data")
     home = Path(identity["home"])
-    candidate = home / "public_html"
+    relative = candidate.relative_to(home)
     (stage / HOST).rename(candidate)
     if publisher["manifest"](candidate) != publisher["manifest"](legacy):
         raise AssertionError("candidate differs from legacy before cutover")
@@ -79,6 +80,12 @@ preview_tls_site_config "$2" "$3" "$5" "$6"
             raise AssertionError("unexpected template roots")
         return combined.replace(expected, f"    root {root};")
 
+    peer = legacy.parent / PEER
+    with (sites / f"{PEER}.conf").open("w", encoding="ascii") as output:
+        subprocess.run(["bash", "-c", 'source "$1"; preview_site_config "$2" "$3" "$4"', "bash",
+                        str(ROOT / "panel-agent/drivers/nginx/preview-config.sh"),
+                        PEER, str(legacy.parent), str(port)], stdout=output, check=True)
+
     site_config = sites / f"{HOST}.conf"
 
     def install_route(config):
@@ -89,13 +96,13 @@ preview_tls_site_config "$2" "$3" "$5" "$6"
             os.fsync(output.fileno())
         staged.replace(site_config)
 
-    def fetch(scheme, route):
+    def fetch(scheme, route, host=HOST):
         listener = port if scheme == "http" else tls_port
         cmd = ["/usr/bin/curl", "--noproxy", "*", "-sS", "--max-time", "2", "-w", "\n%{http_code}",
-               "--resolve", f"{HOST}:{listener}:127.0.0.1"]
+               "--resolve", f"{host}:{listener}:127.0.0.1"]
         if scheme == "https":
             cmd += ["--cacert", str(cert)]
-        proc = subprocess.run(cmd + [f"{scheme}://{HOST}:{listener}{route}"], capture_output=True)
+        proc = subprocess.run(cmd + [f"{scheme}://{host}:{listener}{route}"], capture_output=True)
         if proc.returncode:
             return 0, proc.stderr
         body, code = proc.stdout.rsplit(b"\n", 1)
@@ -109,6 +116,10 @@ preview_tls_site_config "$2" "$3" "$5" "$6"
                            for scheme in ("http", "https"))
             if all(index == (200, expected) and probe[0] == probe_status and hidden[0] == 404
                    for index, probe, hidden in checks):
+                if fetch("http", "/", PEER) != (200, (peer / "index.html").read_bytes()):
+                    raise AssertionError("peer vhost changed during route operation")
+                if fetch("http", "/proof.txt", PEER)[0] != 404:
+                    raise AssertionError("peer vhost exposed the migrated site's file")
                 return
             time.sleep(0.1)
         raise AssertionError(f"HTTP/TLS route verification failed: {checks!r}")
@@ -147,7 +158,7 @@ preview_tls_site_config "$2" "$3" "$5" "$6"
         (candidate / "index.html").write_bytes(marked)
         (candidate / "proof.txt").write_bytes(b"only the current root has this file")
         (candidate / "proof.txt").chmod(0o644)
-        switch(exposed / "public_html", marked, 200)
+        switch(exposed / relative, marked, 200)
         print("PASS: verified HTTP and HTTPS switched to the bound account home.")
 
         changed = b"<p>data written after cutover</p>"

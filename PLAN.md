@@ -425,3 +425,10 @@ The tested disposable design mounts the account directory, so an atomic exchange
 
 - Full `bash tests/test-auth-live.sh` after the cutover passed on the Ubuntu VM against deployed build `5b39c10` (exit 0). It covered authenticated ownership, concurrent edits, two PHP-FPM runtimes and peer isolation, session survival across restart, installed Nginx HTTP/TLS checks and Chromium (1/1 in 11.0 s).
 - The hardened operator tool from `9d705f5` then passed a separate installed rollback and reactivation. The active journal points to a verified retained private rollback directory. The final live document root for bluecloude.test is `/home/bcacct-1/public_html`. The operator tool is limited to one primary domain and a direct-child root; bulk and nested-root cutovers remain open.
+
+#### Nested roots and per-domain cutover
+
+- The operator CLI accepts an optional domain from a staged account layout. Omit it for the primary domain and existing primary journal. Other domains use separate state files, so activating or restoring one site does not rewrite another site's journal or paths.
+- Nested roots use verified root-owned parents within the account home. Symlinks and filesystem boundaries in parent paths are rejected. Activation still requires the complete saved layout to match the staged journal. Rollback checks current ownership and the active route against that site's journal so a desired-layout change cannot strand a live root.
+- Ubuntu 24.04.5 VM: `sudo python3 -I -B tests/test-hosting-homes-live.py` passed (1/1, exit 0). The fixture staged two domains, served one from `apps/web/public`, kept the second vhost unchanged, verified atomic edits over HTTP and HTTPS and tested restart and rollback. It also checked domain selection, ownership refusal and symlink rejection. The installed bluecloude.test root was outside the fixture.
+- The operator procedure applies one confirmed site at a time. A batch cutover and recovery after an interrupted switch remain separate acceptance items.

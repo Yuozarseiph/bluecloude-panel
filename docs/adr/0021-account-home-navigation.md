@@ -40,3 +40,7 @@ Use `sudo python3 -I installer/provision-hosting-home.py ACCOUNT_ID` for an enab
 For a confirmed direct-child document root and a valid single-domain staging journal, run `sudo python3 -I installer/switch-hosting-root.py activate ACCOUNT_ID` from the reviewed checkout. Use `sudo python3 -I installer/switch-hosting-root.py rollback ACCOUNT_ID` to return the same site to the legacy route while copying the latest active content back. The previous legacy tree remains in private storage. A failed web or PHP check attempts to restore the previous route, and an interrupted journal that cannot be verified requires operator review before retrying.
 
 The active mapping publishes the physical home path through the API. Nginx and File Manager reach it through a bind mount of the entire account directory. Ownership transfers are blocked while an active home root exists. The fixed PHP-FPM service remains isolated from hosted files. This operator procedure covers one primary domain with a direct-child root.
+
+### Selecting a domain from a staged account
+
+The command accepts an optional final domain argument for either activation or rollback. The default continues to select the journal's primary domain. Each selected site uses its own journal and a verified relative document root, including nested roots. A desired-layout change requires a matching stage before another activation. Existing active sites can be rolled back using their own verified journal while their ownership remains valid.
