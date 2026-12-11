@@ -134,7 +134,10 @@ done < <(collect_php_instances)
 for u in "${CORE_UNITS[@]}" "${TEMPLATE_UNITS[@]}"; do
     rm -f -- "/etc/systemd/system/$u"
 done
-for dropin in /etc/systemd/system/bluecloude-php-preview@bcphp-*.service.d/10-account-slice.conf; do
+for dropin in \
+    /etc/systemd/system/bluecloude-php-preview@bcphp-*.service.d/10-account-slice.conf \
+    /etc/systemd/system/bluecloude-preview-nginx.service.d/60-home-bcacct-*.conf \
+    /etc/systemd/system/bluecloude-static-publish@.service.d/60-home-bcacct-*.conf; do
     [[ -f $dropin && ! -L $dropin ]] || continue
     rm -f -- "$dropin"
     rmdir --ignore-fail-on-non-empty "$(dirname "$dropin")" 2>/dev/null || true
