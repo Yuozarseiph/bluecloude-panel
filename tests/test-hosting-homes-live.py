@@ -20,13 +20,17 @@ STAGE_SPEC = importlib.util.spec_from_file_location(
 )
 STAGE = importlib.util.module_from_spec(STAGE_SPEC)
 STAGE_SPEC.loader.exec_module(STAGE)
+ROUTE_SPEC = importlib.util.spec_from_file_location("route_fixture", Path(__file__).with_name("hosting_route_fixture.py"))
+ROUTE = importlib.util.module_from_spec(ROUTE_SPEC)
+ROUTE_SPEC.loader.exec_module(ROUTE)
+
 
 
 
 class HostingHomeTests(unittest.TestCase):
     def test_isolated_homes_and_collision(self):
         self.assertEqual(os.geteuid(), 0, "Run this disposable Linux integration test as root")
-        with tempfile.TemporaryDirectory(prefix="bluecloude-home-qa-") as directory:
+        with tempfile.TemporaryDirectory(prefix="bluecloude-home-qa-", dir="/run") as directory:
             base = Path(directory)
             base.chmod(0o711)
             PROVISION.HOMES = base / "homes"
@@ -88,6 +92,7 @@ class HostingHomeTests(unittest.TestCase):
                 self.assertFalse((Path(a["home"]) / "public_html").exists())
                 with self.assertRaises(FileExistsError):
                     STAGE.stage_layout(ids[0])
+                ROUTE.exercise_route_change(base, a, source, stage, STAGE.FILES)
                 (PROVISION.HOMES / names[2]).symlink_to(base)
                 with self.assertRaisesRegex(ValueError, "unmanaged Linux identity or home collision"):
                     PROVISION.provision(ids[2])
