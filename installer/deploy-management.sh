@@ -13,11 +13,11 @@ exec 9>/run/lock/hosting-panel-install.lock
 flock -n 9 || fail 'Another deployment is running.'
 previous=$(cat "$etc/phase0-installed")
 case $previous in
-    0.5.7|0.5.8|0.5.9|0.5.10|0.5.11|0.5.12|0.5.13|0.5.14|0.5.15|0.5.16|0.5.17|0.5.18|0.5.19|0.5.20|0.5.21|0.5.22|0.5.23|0.5.24) ;;
-    *) fail 'Expected active v0.5.7, v0.5.8, v0.5.9, v0.5.10, v0.5.11, v0.5.12, v0.5.13, v0.5.14, v0.5.15, v0.5.16, v0.5.17, v0.5.18, v0.5.19, v0.5.20, v0.5.21, v0.5.22, v0.5.23 or v0.5.24.' ;;
+    0.5.7|0.5.8|0.5.9|0.5.10|0.5.11|0.5.12|0.5.13|0.5.14|0.5.15|0.5.16|0.5.17|0.5.18|0.5.19|0.5.20|0.5.21|0.5.22|0.5.23|0.5.24|0.5.25) ;;
+    *) fail 'Expected active v0.5.7, v0.5.8, v0.5.9, v0.5.10, v0.5.11, v0.5.12, v0.5.13, v0.5.14, v0.5.15, v0.5.16, v0.5.17, v0.5.18, v0.5.19, v0.5.20, v0.5.21, v0.5.22, v0.5.23, v0.5.24 or v0.5.25.' ;;
 esac
 previous_schema=3
-case $previous in 0.5.14|0.5.15|0.5.16|0.5.17) previous_schema=4 ;; 0.5.18|0.5.19) previous_schema=5 ;; 0.5.20) previous_schema=6 ;; 0.5.21|0.5.22) previous_schema=7 ;; 0.5.23|0.5.24) previous_schema=8 ;; esac
+case $previous in 0.5.14|0.5.15|0.5.16|0.5.17) previous_schema=4 ;; 0.5.18|0.5.19) previous_schema=5 ;; 0.5.20) previous_schema=6 ;; 0.5.21|0.5.22) previous_schema=7 ;; 0.5.23|0.5.24|0.5.25) previous_schema=8 ;; esac
 old=$base/releases/$previous
 [[ $(readlink -f "$base/current") == "$old" ]] || fail 'Release marker and active path disagree.'
 [[ -d $old && ! -L $old && -f $unit && ! -L $unit ]] || fail 'Invalid installed paths.'

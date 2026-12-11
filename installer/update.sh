@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Supported: 0.5.7/0.5.8/0.5.9/0.5.10/0.5.11/0.5.12/0.5.13/0.5.14/0.5.15/0.5.16/0.5.17/0.5.18/0.5.19/0.5.20/0.5.21/0.5.22/0.5.23/0.5.24 -> 0.5.26; 0.5.26 hosting-only reconciliation.
+# Supported: 0.5.7/0.5.8/0.5.9/0.5.10/0.5.11/0.5.12/0.5.13/0.5.14/0.5.15/0.5.16/0.5.17/0.5.18/0.5.19/0.5.20/0.5.21/0.5.22/0.5.23/0.5.24/0.5.25 -> 0.5.26; 0.5.26 hosting-only reconciliation.
 set -Eeuo pipefail
 [[ $EUID != 0 ]] || { echo 'Run as your regular SSH user, without sudo.' >&2; exit 1; }
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -8,9 +8,9 @@ cd "$ROOT"
 commit=$(git rev-parse HEAD)
 installed=$(cat /etc/hosting-panel/phase0-installed)
 case $installed in
-    0.5.7|0.5.8|0.5.9|0.5.10|0.5.11|0.5.12|0.5.13|0.5.14|0.5.15|0.5.16|0.5.17|0.5.18|0.5.19|0.5.20|0.5.21|0.5.22|0.5.23|0.5.24) upgrade=1 ;;
+    0.5.7|0.5.8|0.5.9|0.5.10|0.5.11|0.5.12|0.5.13|0.5.14|0.5.15|0.5.16|0.5.17|0.5.18|0.5.19|0.5.20|0.5.21|0.5.22|0.5.23|0.5.24|0.5.25) upgrade=1 ;;
     0.5.26) upgrade=0 ;;
-    *) echo 'This updater supports 0.5.7, 0.5.8, 0.5.9, 0.5.10, 0.5.11, 0.5.12, 0.5.13, 0.5.14, 0.5.15, 0.5.16, 0.5.17, 0.5.18, 0.5.19, 0.5.20, 0.5.21, 0.5.22, 0.5.23 or 0.5.24 -> 0.5.26, or 0.5.26 hosting reconciliation only.' >&2; exit 1 ;;
+    *) echo 'This updater supports 0.5.7, 0.5.8, 0.5.9, 0.5.10, 0.5.11, 0.5.12, 0.5.13, 0.5.14, 0.5.15, 0.5.16, 0.5.17, 0.5.18, 0.5.19, 0.5.20, 0.5.21, 0.5.22, 0.5.23, 0.5.24 or 0.5.25 -> 0.5.26, or 0.5.26 hosting reconciliation only.' >&2; exit 1 ;;
 esac
 [[ $(cat /etc/hosting-panel/port) != 8080 && $(cat /etc/hosting-panel/port) != 8444 ]] || { echo "Panel port conflicts with reserved preview ports 8080/8444." >&2; exit 1; }
 work=$(mktemp -d)
