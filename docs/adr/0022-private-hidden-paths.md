@@ -1,0 +1,7 @@
+# ADR 0022 — Private hidden paths in the static File Manager
+
+Status: Implemented in v0.5.11; VM acceptance pending. Supersedes the narrow dotfile policy in ADR 0019.
+
+A safe ASCII component may begin with a single dot followed by an alphanumeric character; traversal, ambiguous case collisions, PHP suffixes, symbolic/hard links and special files remain forbidden. A path is private if any component starts with a dot. Keep the existing public extension allowlist. Permit extensionless or otherwise nonpublic regular files under private paths. Do not copy/move private paths to public paths. UI validation is convenience only; the worker is authoritative.
+
+The existing Nginx static location excludes every dot-prefixed component, including normalized encoded dots. The PHP diagnostic remains separate. New staged private objects are root-owned 0600 files or 0700 directories. Existing exact approved legacy dotfiles at 0644 are accepted to preserve existing trees/snapshots; staged edits normalize them. Normalization occurs only on validated private staging, not live files. All existing size, path, revision, owner authorization and lock checks remain unchanged. Backups and authenticated archive export include hidden content. Ownership transfer transfers the current site including private files; operators must review and rotate secrets. No interpretation of `.htaccess`, `.user.ini`, `.env`, or `.git` is enabled. Revisit this policy before dynamic tenant hosting or public ACME paths. Downgrade to older workers is unsupported after creating private trees.

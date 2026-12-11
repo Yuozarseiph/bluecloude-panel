@@ -777,7 +777,7 @@ paths:
   /admin/preview-sites/publish:
     post:
       operationId: publishStaticBundle
-      description: Administrator only. Atomically replace static document root using an allowlisted ZIP with root index.html. Maximum 8 MiB compressed, 32 MiB expanded and 256 archive entries; no PHP, links, special files, or unapproved hidden paths. Only .htaccess, .gitignore, .editorconfig and .user.ini are permitted hidden regular files; they are not served or interpreted. Retain one prior version and verify HTTP and local HTTPS index.
+      description: Administrator only. Atomically replace static document root using an allowlisted ZIP with root index.html. Maximum 8 MiB compressed, 32 MiB expanded and 256 archive entries; no PHP, links, special files or unsafe paths. Safe hidden files and directories (including .env) are permitted with private modes and are never served or interpreted by Nginx. Public files retain the static extension allowlist. Retain one prior version and verify HTTP and local HTTPS index.
       security: [{sessionCookie: []}]
       parameters:
         - {name: domain, in: query, required: true, schema: {type: string, maxLength: 253}}
@@ -905,7 +905,7 @@ paths:
   /account/files/publish:
     post:
       operationId: publishOwnedStaticBundle
-      description: Authenticated owner of the assigned website only. Previous snapshots are not exposed. Atomically replace static document root using an allowlisted ZIP with root index.html. Maximum 8 MiB compressed, 32 MiB expanded and 256 archive entries; no PHP, links, special files, or unapproved hidden paths. Only .htaccess, .gitignore, .editorconfig and .user.ini are permitted hidden regular files; they are not served or interpreted. Retain one prior version and verify HTTP and local HTTPS index.
+      description: Authenticated owner of the assigned website only. Previous snapshots are not exposed. Atomically replace static document root using an allowlisted ZIP with root index.html. Maximum 8 MiB compressed, 32 MiB expanded and 256 archive entries; no PHP, links, special files or unsafe paths. Safe hidden files and directories (including .env) are permitted with private modes and are never served or interpreted by Nginx. Public files retain the static extension allowlist. Retain one prior version and verify HTTP and local HTTPS index.
       security: [{sessionCookie: []}]
       parameters:
         - {name: domain, in: query, required: true, schema: {type: string, maxLength: 253}}
@@ -1212,7 +1212,7 @@ components:
             revision: {type: string, pattern: '^[a-f0-9]{64}$'}
             content: {type: string, format: byte, maxLength: 1398104}
             destination: {type: string, maxLength: 240}
-          description: Content required for create, replace and extract; destination for copy/move only. Extract permits empty path for root. All other paths must be relative and nonempty.
+          description: Content required for create, replace and extract; destination for copy/move only. Extract permits empty path for root. All other paths must be relative and nonempty. Hidden files and directories are allowed, but copy/move from a hidden path to a public path is refused.
         - type: object
           additionalProperties: false
           required: [action, revision, commands]

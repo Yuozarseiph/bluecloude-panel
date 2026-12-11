@@ -137,7 +137,7 @@ class StaticBundleTests(unittest.TestCase):
         self.edit('replace', 'index.html', content=base64.b64encode(b'new').decode())
         self.assertNotEqual(before, publisher.manifest(self.site, self.owner)['revision'])
         with self.assertRaises(publisher.Conflict): self.edit('mkdir', 'stale', revision=before)
-        for path in ('../escape.txt', '/escape.txt', 'x\\escape.txt', '.env', 'secret.php', 'a//b.txt', 'a/.hidden/x.txt'):
+        for path in ('../escape.txt', '/escape.txt', 'x\\escape.txt', '.', '..', '..env', 'secret.php', '.php', 'a//b.txt', 'a/../x.txt'):
             with self.subTest(path=path), self.assertRaises((publisher.Invalid, publisher.Conflict)):
                 self.edit('create', path, content='')
         for action, path, extra in [('delete','index.html',{}),('move','index.html',{'destination':'other.html'}),('replace','index.html',{'content':''}),('create','other.txt',{'content':'!!!'}),('create','big.txt',{'content':base64.b64encode(b'a'*(publisher.MAX_EDIT_FILE+1)).decode()}),('create','INDEX.HTML',{'content':'YQ=='})]:
@@ -156,7 +156,7 @@ class StaticBundleTests(unittest.TestCase):
         (self.site/'bad.txt').symlink_to('/etc/passwd')
         with self.assertRaises(publisher.Conflict): publisher.read_file(self.site,b'{}',self.owner)
 
-    def test_hidden_config_roundtrip_and_secrets_rejected(self):
+    def test_hidden_config_roundtrip_and_private_paths(self):
         self.publish(bundle([('index.html', b'new'), ('.htaccess', b'RewriteEngine On'), ('assets/.gitignore', b'*.tmp')]))
         m = publisher.manifest(self.site, self.owner)
         self.assertIn('.htaccess', [f['path'] for f in m['files']])
@@ -167,7 +167,7 @@ class StaticBundleTests(unittest.TestCase):
         result = publisher.read_file(self.site, json.dumps(dict(action='archive', paths=[''], revision=m['revision'])).encode(), self.owner)
         with zipfile.ZipFile(io.BytesIO(base64.b64decode(result['content']))) as z:
             self.assertEqual(z.read('.htaccess'), b'# edited')
-        for path in ('.env', '.htpasswd', '.git/config.txt', '.htaccess/file.txt', 'assets/.hidden.txt'):
+        for path in ('.htaccess/file.txt', '.hidden/../index.html', '.git/escape.php', '..env', '.env/../index.html'):
             with self.subTest(path=path), self.assertRaises((publisher.Invalid, publisher.Conflict)):
                 self.edit('create', path, content='')
         with self.assertRaises((publisher.Invalid, publisher.Conflict)):
@@ -175,6 +175,49 @@ class StaticBundleTests(unittest.TestCase):
         self.assertEqual((self.site/'.htaccess').read_bytes(), b'# edited')
         publisher.restore(self.site, self.backup, self.pending, lambda: None, self.owner)
         self.assertEqual((self.site/'.htaccess').read_bytes(), b'RewriteEngine On')
+
+    def test_env_hidden_directory_permissions_and_transfer(self):
+        # Old metadata remains readable; a staged edit tightens its permissions.
+        (self.site/'.htaccess').write_bytes(b'old metadata')
+        (self.site/'.htaccess').chmod(0o644)
+        publisher.manifest(self.site, self.owner)
+        self.edit('create', '.env', content='')
+        self.assertEqual(stat.S_IMODE((self.site/'.env').stat().st_mode), 0o600)
+        self.assertEqual(stat.S_IMODE((self.site/'.htaccess').stat().st_mode), 0o600)
+        self.edit('replace', '.env', content=base64.b64encode(b'KEY=dummy').decode())
+        self.edit('copy', '.env', destination='.env.local')
+        self.edit('mkdir', '.config')
+        self.edit('move', '.env.local', destination='.config/settings')
+        self.assertEqual(stat.S_IMODE((self.site/'.config').stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE((self.site/'.config/settings').stat().st_mode), 0o600)
+        self.assertEqual((self.site/'.config/settings').read_bytes(), b'KEY=dummy')
+        for action,path,dest in [('move','.env','exposed.txt'),('copy','.config/settings','exposed.txt'),('move','.config','config')]:
+            with self.assertRaises(publisher.Invalid):
+                self.edit(action,path,destination=dest)
+        rev=publisher.manifest(self.site,self.owner)['revision']
+        result=publisher.read_file(self.site,json.dumps(dict(action='read',path='.env',revision=rev)).encode(),self.owner)
+        self.assertEqual(base64.b64decode(result['content']),b'KEY=dummy')
+        self.edit('delete','.env')
+        publisher.restore(self.site,self.backup,self.pending,lambda:None,self.owner)
+        self.assertEqual((self.site/'.env').read_bytes(),b'KEY=dummy')
+        self.assertEqual(stat.S_IMODE((self.site/'.env').stat().st_mode),0o600)
+        self.assertFalse((self.site/'exposed.txt').exists())
+
+    def test_private_zip_roundtrip_and_unsafe_existing_secret(self):
+        self.publish(bundle([('index.html',b'new'),('.env',b'KEY=dummy'),('.config/settings',b'x'),('assets/.env.local',b'y')]))
+        self.assertEqual(stat.S_IMODE((self.site/'.config').stat().st_mode),0o700)
+        for name in ('.env','.config/settings','assets/.env.local'):
+            self.assertEqual(stat.S_IMODE((self.site/name).stat().st_mode),0o600)
+        self.edit('extract','',content=base64.b64encode(bundle([('.git/config',b'z')])).decode())
+        self.assertEqual(stat.S_IMODE((self.site/'.git/config').stat().st_mode),0o600)
+        self.edit('extract','.config',content=base64.b64encode(bundle([('a.txt',b'x')])).decode())
+        self.assertEqual(stat.S_IMODE((self.site/'.config/a.txt').stat().st_mode),0o600)
+        m=publisher.manifest(self.site,self.owner)
+        data=publisher.read_file(self.site,json.dumps(dict(action='archive',paths=[''],revision=m['revision'])).encode(),self.owner)
+        with zipfile.ZipFile(io.BytesIO(base64.b64decode(data['content']))) as z:
+            self.assertEqual(z.read('.env'),b'KEY=dummy')
+        (self.site/'.env').chmod(0o644)
+        with self.assertRaises(publisher.Conflict): publisher.manifest(self.site,self.owner)
 
     def test_roundtrip(self):
         self.publish(self.good)
@@ -193,7 +236,7 @@ class StaticBundleTests(unittest.TestCase):
     def test_invalid_archive_preserves_site(self):
         symlink = zipfile.ZipInfo('link.txt'); symlink.create_system = 3; symlink.external_attr = (stat.S_IFLNK | 0o777) << 16
         invalid = [b'not a zip', bundle([('nested/index.html', b'x')]), bundle([('index.html', b'')])]
-        for name in ['../escape.txt', '/escape.txt', 'x/../../escape.txt', 'x\\escape.txt', '.env', 'secret.php', 'secret.PHP', 'a.zip', 'a//b.txt', 'a/.hidden/x.txt']:
+        for name in ['../escape.txt', '/escape.txt', 'x/../../escape.txt', 'x\\escape.txt', '..env', '.php', 'secret.php', 'secret.PHP', 'a.zip', 'a//b.txt', '.hidden/../x.txt', '.hidden/file.php']:
             invalid.append(bundle([('index.html', b'new'), (name, b'x')]))
         invalid.extend([bundle([('index.html', b'new'), (symlink, b'/etc/passwd')]),
                         bundle([('index.html', b'new'), ('INDEX.HTML', b'bad')]),

@@ -2,20 +2,16 @@ import {useEffect,useRef,useState} from 'react';
 import {FolderOpen,File,Download,FilePenLine,Upload,FolderPlus,FilePlus,Copy,Move,Trash2,ArrowUp,Check,Archive,ChevronRight,PenLine,ArrowLeft,ArrowRight,MoreHorizontal,Eye,EyeOff} from 'lucide-react';
 import {Field,Feedback,ConfirmDialog,RolePicker,fieldClass,primaryClass,secondaryClass} from './Controls';
 import {FileEditor} from './FileEditor';
+import {hiddenPath,validPath,canTransfer,isText} from './fileManagerPaths';
 import t from './locales/en.json';
 
 export type StaticManifest={status:string;files:{path:string;size:number}[];directories:string[];revision:string;total_bytes:number;backup_available:boolean;content?:string};
 type Operation={action:'mkdir'|'create'|'replace'|'delete'|'move'|'copy'|'extract';path:string;content?:string;destination?:string};
 export type FileCommand=(Operation|{action:'read';path:string}|{action:'archive';paths:string[]}|{action:'batch';commands:Operation[]})&{revision:string};
 const maxUpload=1024*1024,maxDownload=8*1024*1024,maxText=256*1024,maxBatch=16;
-const hiddenFiles=new Set(['.htaccess','.gitignore','.editorconfig','.user.ini']);
-const textTypes=/\.(html|css|js|txt|svg)$/;
-const isText=(p:string)=>textTypes.test(p)||hiddenFiles.has(name(p));
-const fileTypes=/\.(html|css|js|png|jpg|jpeg|gif|webp|ico|svg|woff|woff2|txt)$/;
 const parent=(p:string)=>p.split('/').slice(0,-1).join('/');
 const name=(p:string)=>p.split('/').pop()||'';
 const join=(p:string,n:string)=>p?`${p}/${n}`:n;
-function validPath(value:string,directory=false){const pieces=value.split('/');return value.length<=240&&pieces.length<=8&&pieces.every((p,i)=>/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(p)||(!directory&&i===pieces.length-1&&hiddenFiles.has(p)))&&(directory||fileTypes.test(value)||hiddenFiles.has(name(value)));}
 export function sizeText(n:number){return n<1024?`${n} B`:n<1048576?`${(n/1024).toFixed(1)} KiB`:`${(n/1048576).toFixed(2)} MiB`;}
 function encode(bytes:Uint8Array){let out='';for(let i=0;i<bytes.length;i+=8192)out+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(out);}
 function decode(content:string){return Uint8Array.from(atob(content),c=>c.charCodeAt(0));}
@@ -55,7 +51,8 @@ export function StaticFileManager({manifest,disabled,request,error}:{manifest:St
    if(target&&!dirs.has(target)){setProblem(t.fm_choose_folder);return;}
    ops=d.paths.map(path=>({action:d.kind==='copy'?'copy':'move',path,destination:join(target,name(path))}));
   }
-  if(!ops.length)return;setDialog(null);const result=await run(batch(ops,d.revision));if(result)setSelection([]);
+  if(ops.some(op=>op.destination&&!canTransfer(op.path,op.destination))){setProblem(t.fm_private_transfer);return;}
+  if(!ops.length)return;setDialog(null);const result=await run(batch(ops,d.revision));if(result){setSelection([]);if(ops.some(op=>hiddenPath(op.destination??op.path))||d.kind==='extract'&&[...result.directories,...result.files.map(f=>f.path)].some(p=>hiddenPath(p)&&!dirs.has(p)&&!files.has(p)))setShowHidden(true);}
  }
  async function prepareUpload(input:File[],unzip=false){if(blocked||!input.length)return;setProblem('');
   const revision=manifest.revision,paths=input.map(f=>join(cwd,f.name));
@@ -65,7 +62,7 @@ export function StaticFileManager({manifest,disabled,request,error}:{manifest:St
  async function read(edit:boolean,path=single){setMenu(null);if(!files.has(path))return;const result=await run({action:'read',path,revision:manifest.revision});if(result?.content===undefined)return;try{if(edit){const bytes=decode(result.content);if(bytes.length>maxText||bytes.includes(0))throw Error();setEditor({path,revision:result.revision,value:new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes)});}else download(result.content,name(path));}catch{setProblem(t.fm_text_invalid);}}
  async function zipDownload(paths=selected){setMenu(null);const result=await run({action:'archive',paths:paths.length?paths:[cwd],revision:manifest.revision});if(result?.content!==undefined)try{download(result.content,'website-files.zip');}catch{setProblem(t.fm_invalid);}}
  async function save(value:string){if(!editor)return false;const bytes=new TextEncoder().encode(value);if(bytes.length>maxText){setProblem(t.fm_text_invalid);return false;}const result=await run({action:'replace',path:editor.path,revision:editor.revision,content:encode(bytes)});if(result)setEditor(null);return !!result;}
- const matches=(p:string)=>(showHidden||!name(p).startsWith('.'))&&(filter?p.toLowerCase().includes(filter.toLowerCase()):parent(p)===cwd);
+ const matches=(p:string)=>(showHidden||!hiddenPath(p)||!!cwd&&hiddenPath(cwd)&&p.startsWith(cwd+'/')&&!hiddenPath(p.slice(cwd.length+1)))&&(filter?p.toLowerCase().includes(filter.toLowerCase()):parent(p)===cwd);
  const rows=[...manifest.directories.filter(matches).sort().map(path=>({path,folder:true,size:0})),...manifest.files.filter(f=>matches(f.path)).sort((a,b)=>a.path.localeCompare(b.path)).map(f=>({...f,folder:false}))];
  const allSelected=rows.length>0&&rows.length<=maxBatch&&rows.every(r=>selected.includes(r.path));
  const menuItems=menu?[{label:t.fm_open_folder,enabled:dirs.has(menu.path),run:()=>navigate(menu.path)},{label:t.fm_edit,enabled:files.has(menu.path)&&isText(menu.path)&&(files.get(menu.path)??0)<=maxText,run:()=>void read(true,menu.path)},{label:t.fm_download,enabled:files.has(menu.path),run:()=>void read(false,menu.path)},{label:t.fm_zip_download,enabled:true,run:()=>void zipDownload([menu.path])},{label:t.fm_copy,enabled:true,run:()=>open('copy',[menu.path])},{label:t.fm_move,enabled:menu.path!=='index.html',run:()=>open('move',[menu.path])},{label:t.fm_rename,enabled:menu.path!=='index.html',run:()=>open('rename',[menu.path])},{label:t.fm_delete,enabled:menu.path!=='index.html',run:()=>open('delete',[menu.path])}]:[];

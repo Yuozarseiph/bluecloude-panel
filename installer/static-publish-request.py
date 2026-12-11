@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 """Bounded authorization-gated static bundle publication and file management. No shell, user-selected OS paths,
-PHP, symlinks, archive permissions, or arbitrary configuration are accepted."""
+PHP, symlinks, archive permissions, or executable server configuration are accepted."""
 import base64
 import binascii
 import ctypes
@@ -19,7 +19,7 @@ import sys
 import tempfile
 import zipfile
 
-RELEASE = '0.5.10'
+RELEASE = '0.5.11'
 BASE = Path('/etc/hosting-panel')
 DOCS = Path('/var/lib/bluecloude-preview-sites')
 BACKUPS = DOCS / '.bluecloude-backups'
@@ -35,7 +35,9 @@ MAX_READ_COMMAND = 8192
 MAX_BATCH = 16
 LABEL = re.compile(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z')
 COMPONENT = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,99}\Z')
-HIDDEN_FILES = {'.htaccess', '.gitignore', '.editorconfig', '.user.ini'}
+LEGACY_HIDDEN_FILES = {'.htaccess', '.gitignore', '.editorconfig', '.user.ini'}
+HIDDEN_COMPONENT = re.compile(r'[.][A-Za-z0-9][A-Za-z0-9._-]{0,98}\Z')
+PHP_SUFFIX = re.compile(r'[.](?:php[0-9]*|phtml|pht|phar|phps)$', re.I)
 EXTENSIONS = {'.html', '.css', '.js', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.svg', '.woff', '.woff2', '.txt'}
 
 
@@ -51,13 +53,17 @@ def valid_domain(domain):
     return len(domain) <= 253 and domain.endswith('.test') and all(LABEL.fullmatch(s) for s in domain.split('.'))
 
 
+def hidden_path(name):
+    return any(s.startswith('.') for s in name.split('/'))
+
+
 def parts(name, directory=False):
     if directory:
         name = name.removesuffix('/')
     segments = name.split('/')
-    if len(segments) > 8 or len(name) > 240 or not all(COMPONENT.fullmatch(s) or (not directory and i == len(segments)-1 and s in HIDDEN_FILES) for i, s in enumerate(segments)):
+    if len(segments) > 8 or len(name) > 240 or not all(COMPONENT.fullmatch(s) or HIDDEN_COMPONENT.fullmatch(s) for s in segments):
         raise Invalid('unsafe archive path')
-    if not directory and segments[-1] not in HIDDEN_FILES and Path(segments[-1]).suffix not in EXTENSIONS:
+    if not directory and (PHP_SUFFIX.search(segments[-1]) or (not hidden_path(name) and Path(segments[-1]).suffix not in EXTENSIONS)):
         raise Invalid('unsupported extension')
     return segments
 
@@ -69,6 +75,27 @@ def require_path(path, directory, mode, owner=0):
             not (stat.S_ISDIR(info.st_mode) if directory else stat.S_ISREG(info.st_mode) and info.st_nlink == 1)):
         raise Conflict('unexpected filesystem object')
     return info
+
+
+def content_mode(name, directory):
+    if hidden_path(name):
+        return 0o700 if directory else 0o600
+    return 0o755 if directory else 0o644
+
+
+def normalize_stage(root):
+    # Only called on private, freshly constructed trees (never the live tree).
+    # No links, special files, or archive-supplied modes are trusted.
+    for directory, dirs, files in os.walk(root, followlinks=False):
+        for entry in dirs + files:
+            path = Path(directory) / entry
+            name = path.relative_to(root).as_posix()
+            info = path.lstat()
+            is_dir = stat.S_ISDIR(info.st_mode)
+            if not is_dir and not (stat.S_ISREG(info.st_mode) and info.st_nlink == 1):
+                raise Conflict('unexpected staged filesystem object')
+            parts(name, is_dir)
+            path.chmod(content_mode(name, is_dir))
 
 
 def manifest(root, owner=0, require_index=True):
@@ -90,7 +117,13 @@ def manifest(root, owner=0, require_index=True):
             if name.casefold() in seen:
                 raise Conflict('ambiguous file names')
             seen.add(name.casefold())
-            require_path(path, is_dir, 0o755 if is_dir else 0o644, owner)
+            mode = content_mode(name, is_dir)
+            # Accept exact legacy metadata in existing sites and rollback trees.
+            # A subsequent staged edit tightens it to 0600; no new secret may
+            # be admitted with public permissions.
+            if not is_dir and path.name in LEGACY_HIDDEN_FILES and not any(s.startswith('.') for s in name.split('/')[:-1]) and stat.S_IMODE(info.st_mode) == 0o644:
+                mode = 0o644
+            require_path(path, is_dir, mode, owner)
             digest.update(json.dumps([name, is_dir, info.st_size if not is_dir else 0], separators=(',', ':')).encode() + b"\n")
             if is_dir:
                 directories.append(name)
@@ -165,6 +198,7 @@ def unpack(data, root, owner=0, require_index=True):
                     raise Invalid('truncated archive')
                 dest.flush()
                 os.fsync(dest.fileno())
+    normalize_stage(root)
     return manifest(root, owner, require_index)
 
 
@@ -205,6 +239,7 @@ def change_tree(site, backup, pending, prepare, check, owner=0):
     swapped = committed = False
     try:
         prepare(pending)
+        normalize_stage(pending)
         manifest(pending, owner)
         exchange(pending, site)
         swapped = True
@@ -249,7 +284,7 @@ def command(data, current, reading=False):
     dirs = set(current['directories'])
     path = obj['path']
     # Path components are validated independently of existence; no dot paths,
-    # absolute names, backslashes, unapproved hidden entries or special objects.
+    # absolute names, backslashes, traversal or special objects.
     is_dir = action in ('mkdir', 'extract') or path in dirs
     if path.endswith('/'):
         raise Invalid('noncanonical path')
@@ -270,6 +305,8 @@ def command(data, current, reading=False):
         if dest.endswith('/'):
             raise Invalid('noncanonical destination')
         parts(dest, is_dir)
+        if action in ('move', 'copy') and hidden_path(path) and not hidden_path(dest):
+            raise Invalid('hidden content cannot be moved or copied to a public path')
         if dest in files or dest in dirs or dest.startswith(path + '/') and action in ('move', 'copy'):
             raise Conflict('destination exists or is within source')
         parent = dest.rpartition('/')[0]
@@ -364,6 +401,7 @@ def edit(site, backup, pending, data, check, owner=0):
                 if uploaded > MAX_EDIT_FILE:
                     raise Invalid('batch upload size limit')
                 apply_command(root, obj, owner)
+                normalize_stage(root)
                 staged = manifest(root, owner)
     change_tree(site, backup, pending, prepare, check, owner)
 

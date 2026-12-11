@@ -5,7 +5,7 @@ set -Eeuo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd "$ROOT"
 [[ $# == 0 ]] || { echo 'Usage: bash tests/test-auth-live.sh' >&2; exit 1; }
-[[ $(cat /etc/hosting-panel/phase0-installed) == 0.5.10 ]]
+[[ $(cat /etc/hosting-panel/phase0-installed) == 0.5.11 ]]
 if [[ -f /opt/hosting-panel/current/build-manifest/git-commit ]]; then
     deployed=$(cat /opt/hosting-panel/current/build-manifest/git-commit)
     [[ $deployed =~ ^[0-9a-f]{40}$ ]] || { echo 'Invalid deployed Git revision.' >&2; exit 1; }
@@ -193,7 +193,15 @@ try:
         expect(call('POST',edit_path,dict(action='mkdir',path='stale',revision=initial_revision),cookie=cookie,csrf=csrf),409,'stale file revision denied')
         expect(call('POST',edit_path,cmd('create','../escape.txt',content=''),cookie=cookie,csrf=csrf),400,'reject traversal in file manager')
         expect(call('POST',edit_path,cmd('create','assets/test.php',content=''),cookie=cookie,csrf=csrf),400,'reject PHP in file manager')
-        expect(call('POST',edit_path,cmd('create','assets/.env',content=''),cookie=cookie,csrf=csrf),400,'reject secret dotfile')
+        m=expect(call('POST',edit_path,cmd('create','assets/.env',content='S0VZPWR1bW15'),cookie=cookie,csrf=csrf),200,'create private environment file')[1]
+        got=expect(call('POST',read_path,cmd('read','assets/.env'),cookie=cookie,csrf=csrf),200,'read private environment file')[1]
+        assert base64.b64decode(got['content'])==b'KEY=dummy'
+        expect(call('POST',edit_path,cmd('move','assets/.env',destination='assets/exposed.txt'),cookie=cookie,csrf=csrf),400,'reject publishing private file by rename')
+        for route in ('/assets/.env','/assets/%2eenv'):
+            for scheme,port in [('http',8080),('https',8444)]:
+                args=['curl','--noproxy','*','-sS','--max-time','5','-o','/dev/null','-w','%{http_code}','--resolve',f'{qa_domain}:{port}:127.0.0.1']
+                if scheme=='https': args+=['-k'] # TLS trust is independently checked by preview acceptance.
+                assert subprocess.check_output(args+[f'{scheme}://{qa_domain}:{port}{route}'])==b'404'
         m=expect(call('POST',edit_path,cmd('create','assets/.htaccess',content=base64.b64encode(b'RewriteEngine On').decode()),cookie=cookie,csrf=csrf),200,'store Apache metadata without executing it')[1]
         hidden=expect(call('POST',read_path,cmd('read','assets/.htaccess'),cookie=cookie,csrf=csrf),200,'read hidden configuration via authenticated file API')[1]
         assert base64.b64decode(hidden['content'])==b'RewriteEngine On'
@@ -247,6 +255,10 @@ try:
         assert not tm['backup_available']
         got=expect(call('POST',tenant_read,{'action':'read','path':'index.html','revision':tm['revision']},cookie=uc,csrf=us['csrf_token']),200,'tenant reads own file')[1]
         assert base64.b64decode(got['content'])==html and not got['backup_available']
+        tm=expect(call('POST',tenant_edit,dict(action='create',path='.env',revision=tm['revision'],content='S0VZPWR1bW15'),cookie=uc,csrf=us['csrf_token']),200,'tenant creates private file in own site')[1]
+        got=expect(call('POST',tenant_read,dict(action='read',path='.env',revision=tm['revision']),cookie=uc,csrf=us['csrf_token']),200,'tenant reads own private file')[1]
+        assert base64.b64decode(got['content'])==b'KEY=dummy' and not got['backup_available']
+        expect(call('POST','account/files/read?domain='+active[0]['domain'],dict(action='read',path='.env',revision=tm['revision']),cookie=uc,csrf=us['csrf_token']),403,'tenant cannot read peer private file')
         expect(call('POST',restore_path,b'',cookie=uc,csrf=us['csrf_token']),403,'tenant cannot restore administrator snapshot')
         # Race a bounded burst using one optimistic revision. Exactly one wins;
         # every other request must fail closed, never overwrite the winning edit.
