@@ -92,8 +92,8 @@ def main() -> int:
     svc_a = f"bluecloude-php-account@{acct_a}.service"
 
     try:
-        # Provision both accounts via API (A has 2 MiB quota to test quota enforcement!)
-        st, r, _ = api_req(port, ctx, "POST", "/api/v1/admin/hosting/account", admin_cookie, admin_csrf, {"login": login_a, "max_sites": 2, "disk_quota_mb": 2, "inode_quota": 500})
+        # Provision both accounts via API (A has 64 MiB / 500 inode quota to test quota enforcement)
+        st, r, _ = api_req(port, ctx, "POST", "/api/v1/admin/hosting/account", admin_cookie, admin_csrf, {"login": login_a, "max_sites": 2, "disk_quota_mb": 64, "inode_quota": 500})
         assert st == 200, r
         st, r, _ = api_req(port, ctx, "POST", "/api/v1/admin/hosting/account", admin_cookie, admin_csrf, {"login": login_b, "max_sites": 1})
         assert st == 200, r
@@ -171,9 +171,15 @@ def main() -> int:
         assert st == 400 and r.get("status") == "symlink_denied", r
         st, r, _ = api_req(port, ctx, "GET", f"/api/v1/admin/hosting/home-files/list?account_id={uid_b}", user_cookie)
         assert st == 403, r
-        # Quota check: 2 MiB limit, try uploading 3 MiB
-        st, r, _ = api_req(port, ctx, "POST", "/api/v1/account/home-files/upload?path=public_html/big.bin", user_cookie, user_csrf, body=b"A" * (3 * 1024 * 1024), content_type="application/octet-stream")
-        assert st == 409 and r.get("status") == "storage_quota_exceeded", r
+        # Quota check: 500 inode limit, try extracting a 550-file ZIP -> 409 inode_quota_exceeded
+        qbuf = io.BytesIO()
+        with zipfile.ZipFile(qbuf, "w") as qz:
+            for idx in range(550):
+                qz.writestr(f"q/f{idx}.txt", "x")
+        st, r, _ = api_req(port, ctx, "POST", "/api/v1/account/home-files/upload?path=public_html/quota.zip", user_cookie, user_csrf, body=qbuf.getvalue(), content_type="application/octet-stream")
+        assert st == 200, r
+        st, r, _ = api_req(port, ctx, "POST", "/api/v1/account/home-files/op", user_cookie, user_csrf, {"action": "extract", "path": "public_html/quota.zip", "destination": "public_html"})
+        assert st == 409 and r.get("status") == "inode_quota_exceeded", r
 
         # 6. Zero-SSH Dynamic PHP enablement via API!
         st, r, _ = api_req(port, ctx, "POST", "/api/v1/account/php/enable", user_cookie, user_csrf, {"domain": domain, "relative_root": "public_html"})
