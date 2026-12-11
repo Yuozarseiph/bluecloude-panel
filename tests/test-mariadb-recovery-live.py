@@ -137,7 +137,7 @@ def test_worker_down_recovery() -> None:
     qa_login = "qa-dbrec-" + secrets.token_hex(4)
     qa_pw = "RecoveryTestPass-" + secrets.token_hex(8)
     st, udata, _ = api_req(
-        port, ctx, "POST", "/api/v1/admin/users", cookie, csrf, {"login": qa_login, "role": "user", "password": qa_pw}
+        port, ctx, "POST", "/api/v1/admin/users/create", cookie, csrf, {"login": qa_login, "role": "user", "password": qa_pw}
     )
     assert st == 201, f"Create QA user failed: {st} {udata}"
     uid = udata["id"]
@@ -185,7 +185,7 @@ def test_worker_down_recovery() -> None:
     finally:
         subprocess.run(["systemctl", "start", "bluecloude-mariadb.socket"], check=False)
         api_req(port, ctx, "POST", "/api/v1/admin/hosting/account", cookie, csrf, {"login": qa_login, "max_sites": 0})
-        api_req(port, ctx, "POST", f"/api/v1/admin/users/{uid}/disable", cookie, csrf, {})
+        api_req(port, ctx, "POST", "/api/v1/admin/users/update", cookie, csrf, {"id": uid, "role": "user", "enabled": False})
 
 
 def main() -> int:
