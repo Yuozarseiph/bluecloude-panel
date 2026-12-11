@@ -81,7 +81,7 @@ bash "$ROOT/installer/preview-sites.sh" setup
 # Never overwrite an existing site or an orphaned directory.
 configs=$base/preview-sites
 docs=/var/lib/bluecloude-preview-sites
-if [[ -z $(find "$configs" -mindepth 1 -maxdepth 1 -print -quit) && -z $(find "$docs" -mindepth 1 -maxdepth 1 -print -quit) ]]; then
+if [[ -z $(find "$configs" -mindepth 1 -maxdepth 1 -print -quit) && -z $(find "$docs" -mindepth 1 -maxdepth 1 ! -name '.*' -print -quit) ]]; then
     source "$ROOT/panel-agent/drivers/nginx/preview-config.sh"
     panel_domain=$(cat "$base/panel-domain")
     preview_domain_valid "$panel_domain" || fail 'Invalid management hostname.'
