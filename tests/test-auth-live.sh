@@ -5,7 +5,7 @@ set -Eeuo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd "$ROOT"
 [[ $# == 0 ]] || { echo 'Usage: bash tests/test-auth-live.sh' >&2; exit 1; }
-[[ $(cat /etc/hosting-panel/phase0-installed) == 0.5.7 ]]
+[[ $(cat /etc/hosting-panel/phase0-installed) == 0.5.9 ]]
 if [[ -f /opt/hosting-panel/current/build-manifest/git-commit ]]; then
     deployed=$(cat /opt/hosting-panel/current/build-manifest/git-commit)
     [[ $deployed =~ ^[0-9a-f]{40}$ ]] || { echo 'Invalid deployed Git revision.' >&2; exit 1; }
@@ -40,13 +40,13 @@ sudo -v
 # The private file contains real credentials only during this interactive test.
 # Neither credentials nor session tokens are printed or passed as CLI arguments.
 python3 - "$port" "$cert" "$credential_dir/credentials.json" <<'PY'
-import getpass, http.client, json, os, ssl, subprocess, sys, time, secrets, io, zipfile, base64
+import concurrent.futures, getpass, http.client, json, os, ssl, subprocess, sys, time, secrets, io, zipfile, base64
 port, cert, credential_file = sys.argv[1:]
 port = int(port)
 origin = f'https://127.0.0.1:{port}'
 ctx = ssl.create_default_context(cafile=cert)
 def call(method, path, body=None, cookie=None, csrf=None, origin_header=None):
-    conn = http.client.HTTPSConnection('127.0.0.1', port, context=ctx, timeout=115 if path.startswith('admin/preview-sites/') else 10)
+    conn = http.client.HTTPSConnection('127.0.0.1', port, context=ctx, timeout=115 if path.startswith(('admin/preview-sites/','account/files')) else 10)
     headers = {'Accept':'application/json'}
     if body is not None:
         if isinstance(body, bytes): headers['Content-Type'] = 'application/zip'
@@ -192,6 +192,11 @@ try:
         expect(call('POST',edit_path,dict(action='mkdir',path='stale',revision=initial_revision),cookie=cookie,csrf=csrf),409,'stale file revision denied')
         expect(call('POST',edit_path,cmd('create','../escape.txt',content=''),cookie=cookie,csrf=csrf),400,'reject traversal in file manager')
         expect(call('POST',edit_path,cmd('create','assets/test.php',content=''),cookie=cookie,csrf=csrf),400,'reject PHP in file manager')
+        expect(call('POST',edit_path,cmd('create','assets/.env',content=''),cookie=cookie,csrf=csrf),400,'reject secret dotfile')
+        m=expect(call('POST',edit_path,cmd('create','assets/.htaccess',content=base64.b64encode(b'RewriteEngine On').decode()),cookie=cookie,csrf=csrf),200,'store Apache metadata without executing it')[1]
+        hidden=expect(call('POST',read_path,cmd('read','assets/.htaccess'),cookie=cookie,csrf=csrf),200,'read hidden configuration via authenticated file API')[1]
+        assert base64.b64decode(hidden['content'])==b'RewriteEngine On'
+        assert subprocess.check_output(['curl','--noproxy','*','-sS','--max-time','5','-o','/dev/null','-w','%{http_code}','-H','Host: '+qa_domain,'http://127.0.0.1:8080/assets/.htaccess'])==b'404'
         content=b'body{color:purple}'
         m=expect(call('POST',edit_path,cmd('create','assets/custom.css',content=base64.b64encode(content).decode()),cookie=cookie,csrf=csrf),200,'upload individual website file')[1]
         assert web('/assets/custom.css')==content
@@ -226,6 +231,37 @@ try:
         assigned_domain=qa_domain
         expect(call('POST','admin/hosting/assign',{'domain':assigned_domain,'user_id':uid},cookie=cookie),403,'ownership change requires CSRF')
         expect(call('POST','admin/hosting/assign',{'domain':assigned_domain,'user_id':uid},cookie=cookie,csrf=csrf),200,'assign existing website')
+        tenant_files='account/files?domain='+qa_domain
+        tenant_edit='account/files/edit?domain='+qa_domain
+        tenant_read='account/files/read?domain='+qa_domain
+        tenant_publish='account/files/publish?domain='+qa_domain
+        expect(call('GET',tenant_files),401,'anonymous tenant files denied')
+        expect(call('GET','account/files?domain='+active[0]['domain'],cookie=uc),403,'tenant cannot list administrator files')
+        expect(call('POST','account/files/read?domain='+active[0]['domain'],{'action':'read','path':'index.html','revision':'0'*64},cookie=uc,csrf=us['csrf_token']),403,'tenant cannot read administrator files')
+        expect(call('POST','account/files/edit?domain='+active[0]['domain'],{'action':'mkdir','path':'forbidden','revision':'0'*64},cookie=uc,csrf=us['csrf_token']),403,'tenant cannot edit administrator files')
+        expect(call('POST',tenant_publish,archive,cookie=uc),403,'tenant publication requires CSRF')
+        tm=expect(call('POST',tenant_publish,archive,cookie=uc,csrf=us['csrf_token']),200,'tenant publishes own real website')[1]
+        assert not tm['backup_available'] and web('/')==html
+        tm=expect(call('GET',tenant_files,cookie=uc),200,'tenant lists own files')[1]
+        assert not tm['backup_available']
+        got=expect(call('POST',tenant_read,{'action':'read','path':'index.html','revision':tm['revision']},cookie=uc,csrf=us['csrf_token']),200,'tenant reads own file')[1]
+        assert base64.b64decode(got['content'])==html and not got['backup_available']
+        expect(call('POST',restore_path,b'',cookie=uc,csrf=us['csrf_token']),403,'tenant cannot restore administrator snapshot')
+        # Race a bounded burst using one optimistic revision. Exactly one wins;
+        # every other request must fail closed, never overwrite the winning edit.
+        stress=os.environ.get('BLUECLOUDE_STRESS','0')=='1'
+        rounds,workers=(6,16) if stress else (1,8)
+        for round_id in range(rounds):
+            prefix=f'assets/race-{round_id}-'
+            def race(i):
+                return call('POST',tenant_edit,{'action':'create','path':f'{prefix}{i}.txt','revision':tm['revision'],'content':'MQ=='},cookie=uc,csrf=us['csrf_token'])[0]
+            with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+                codes=list(pool.map(race,range(workers)))
+            assert codes.count(200)==1 and all(c in (200,409,429) for c in codes), codes
+            tm=expect(call('GET',tenant_files,cookie=uc),200,'tenant manifest after concurrent edits')[1]
+            winners=[x['path'] for x in tm['files'] if x['path'].startswith(prefix)]
+            assert len(winners)==1 and web('/'+winners[0])==b'1'
+        print(f'PASS: {rounds*workers} concurrent edit attempts in {rounds} rounds, exactly one committed revision per round',flush=True)
         own=expect(call('GET','account/sites',cookie=uc),200,'read own assigned website')[1]
         assert [x['domain'] for x in own['sites']]==[assigned_domain]
         assert [x['domain'] for x in own['owners']]==[assigned_domain]
@@ -245,6 +281,9 @@ try:
         expect(call('POST','admin/hosting/assign',{'domain':assigned_domain,'user_id':0},cookie=uc,csrf=us['csrf_token']),403,'user cannot reassign website')
         expect(call('POST','admin/hosting/assign',{'domain':assigned_domain,'user_id':0},cookie=cookie,csrf=csrf),200,'return QA site to administrator pool')
         assigned_domain=None
+        expect(call('GET',tenant_files,cookie=uc),403,'former owner cannot list transferred website')
+        expect(call('POST',tenant_read,{'action':'read','path':'index.html','revision':tm['revision']},cookie=uc,csrf=us['csrf_token']),403,'former owner cannot read transferred website')
+        expect(call('POST',tenant_edit,{'action':'mkdir','path':'denied','revision':tm['revision']},cookie=uc,csrf=us['csrf_token']),403,'former owner cannot edit transferred website')
         assert expect(call('GET','account/statistics',cookie=uc),200,'transferred runtime no longer visible')[1]['sites']==[]
         own=expect(call('GET','account/sites',cookie=uc),200,'reassigned website no longer visible')[1]
         assert own['sites']==[] and own['owners']==[]
@@ -356,4 +395,4 @@ rm -f -- "$credential_dir/credentials.json"
 cd ..
 sudo bash tests/test-preview-live.sh
 sudo bash tests/test-php-live.sh
-echo 'Live authentication, custom roles, hosting ownership, site creation, static ZIP publication and rollback, file manager, runtime statistics, multi-runtime isolation, PHP preview and Chromium checks passed.'
+echo 'Live authentication, custom roles, hosting ownership, site creation, static ZIP publication and rollback, file manager, tenant file access and concurrent edit protection, runtime statistics, multi-runtime isolation, PHP preview and Chromium checks passed.'

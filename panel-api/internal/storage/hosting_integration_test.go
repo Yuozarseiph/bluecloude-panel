@@ -53,7 +53,23 @@ func TestHostingOwnershipAndQuota(t *testing.T) {
 	if len(v.Accounts) != 1 || v.Accounts[0].UserID != a || v.Accounts[0].UsedSites != 1 || len(v.Owners) != 1 || v.Owners[0].Domain != "one.test" {
 		t.Fatal(v)
 	}
+	for _, op := range []string{"list", "read", "edit", "publish"} {
+		_, e = s.AuthorizeStaticBundle(ctx, ad, op, "one.test", false, now)
+		check(e, nil)
+		_, e = s.AuthorizeStaticBundle(ctx, ad, op, "two.test", false, now)
+		check(e, ErrForbidden)
+		_, e = s.AuthorizeStaticBundle(ctx, bd, op, "one.test", false, now)
+		check(e, ErrForbidden)
+	}
+	_, e = s.AuthorizeStaticBundle(ctx, ad, "restore", "one.test", false, now)
+	check(e, ErrForbidden)
+	_, e = s.AuthorizeStaticBundle(ctx, ad, "read", "one.test", true, now)
+	check(e, ErrForbidden)
 	check(s.AssignHostingSite(ctx, d, "one.test", b, now), nil)
+	_, e = s.AuthorizeStaticBundle(ctx, ad, "edit", "one.test", false, now)
+	check(e, ErrForbidden)
+	_, e = s.AuthorizeStaticBundle(ctx, bd, "read", "one.test", false, now)
+	check(e, nil)
 	v, e = s.HostingInventory(ctx, ad, false, now)
 	check(e, nil)
 	if len(v.Owners) != 0 || v.Accounts[0].UsedSites != 0 {

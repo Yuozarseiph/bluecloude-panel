@@ -214,9 +214,9 @@ func (s *Store) AuditSiteCreate(ctx context.Context, actorID int64, outcome stri
 	return e
 }
 
-// Static bundle mutations are audited separately from privileged filesystem changes.
-func (s *Store) AuthorizeStaticBundle(ctx context.Context, d [32]byte, op string, now time.Time) (int64, error) {
-	if op != "publish" && op != "restore" && op != "edit" {
+// Authorize a root-worker operation under its hosting lock. All mutations are audited.
+func (s *Store) AuthorizeStaticBundle(ctx context.Context, d [32]byte, op, domain string, admin bool, now time.Time) (int64, error) {
+	if !validHostingDomain(domain) || (op != "publish" && op != "restore" && op != "edit" && op != "list" && op != "read") || (!admin && op == "restore") {
 		return 0, ErrForbidden
 	}
 	tx, e := s.db.BeginTx(ctx, nil)
@@ -224,12 +224,23 @@ func (s *Store) AuthorizeStaticBundle(ctx context.Context, d [32]byte, op string
 		return 0, e
 	}
 	defer tx.Rollback()
-	a, _, e := actor(ctx, tx, d, true, now.Unix())
+	a, _, e := actor(ctx, tx, d, admin, now.Unix())
 	if e != nil {
 		return 0, e
 	}
-	if e = audit(ctx, tx, a.ID, a.ID, "site.static."+op+".request", now.Unix()); e != nil {
-		return 0, e
+	if !admin {
+		var owned int
+		if e = tx.QueryRowContext(ctx, `SELECT count(*) FROM hosting_site_owners o JOIN hosting_accounts h ON h.user_id=o.user_id WHERE o.domain=? AND o.user_id=?`, domain, a.ID).Scan(&owned); e != nil {
+			return 0, e
+		}
+		if owned != 1 {
+			return 0, ErrForbidden
+		}
+	}
+	if op != "list" && op != "read" {
+		if e = audit(ctx, tx, a.ID, a.ID, "site.static."+op+".request", now.Unix()); e != nil {
+			return 0, e
+		}
 	}
 	return a.ID, tx.Commit()
 }

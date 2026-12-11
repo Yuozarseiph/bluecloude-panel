@@ -29,3 +29,20 @@
 thead.text-muted, thead .text-muted { color: var(--text); }
 button[role="checkbox"], button[aria-haspopup="listbox"]:not([aria-invalid="true"]), input.panel-input:not([aria-invalid="true"]), textarea.panel-input, .panel-search { border-color: var(--control-border); }
 input.panel-input:focus:not([aria-invalid="true"]), textarea.panel-input:focus, .panel-search:focus-within, button[aria-haspopup="listbox"]:not(:disabled):hover:not([aria-invalid="true"]), button[role="checkbox"]:not(:disabled):hover { border-color: var(--accent); }
+
+/* Full-screen file editor: source stays text, never injected as HTML. */
+:root { --editor-comment:#58634f; --editor-string:#23653b; --editor-keyword:#284faf; --editor-number:#9b3c17; }
+[data-theme="dark"] { --editor-comment:#b1c2a4; --editor-string:#a7dfb1; --editor-keyword:#9abbff; --editor-number:#ffbd8c; }
+.editor-workspace { position:fixed; inset:0; margin:0; width:100%; height:100%; max-width:none; max-height:none; padding:0; border:0; background:var(--surface); color:var(--text); }
+.editor-workspace[open] { display:flex; flex-direction:column; }
+.editor-workspace::backdrop { background:var(--bg); }
+.editor-frame { flex:1; min-height:12rem; min-width:0; display:flex; overflow:hidden; border:1px solid var(--control-border); border-radius:8px; background:var(--bg); font-family:Consolas,'Liberation Mono',monospace; line-height:1.6; }
+.editor-gutter { flex:none; min-width:3.5em; text-align:right; padding:12px 10px 12px 4px; overflow:hidden; color:var(--text-muted); border-right:1px solid var(--border); user-select:none; }
+.editor-code { position:relative; flex:1; min-width:0; }
+.editor-input,.editor-mirror { position:absolute; inset:0; width:100%; height:100%; margin:0; padding:12px; border:0; font:inherit; line-height:inherit; letter-spacing:0; tab-size:4; white-space:pre; overflow:auto; overflow-wrap:normal; word-break:normal; text-align:left; direction:ltr; scrollbar-gutter:stable; }
+.editor-mirror { pointer-events:none; color:var(--text); scrollbar-width:auto; }
+.editor-input { background:transparent; color:transparent; caret-color:var(--text); resize:none; outline:0; }
+.editor-input::selection { background:color-mix(in srgb,var(--accent) 35%,transparent); color:transparent; }
+.editor-frame:focus-within { border-color:var(--accent); }
+.editor-comment{color:var(--editor-comment)} .editor-string{color:var(--editor-string)} .editor-keyword{color:var(--editor-keyword)} .editor-number{color:var(--editor-number)}
+@media(forced-colors:active){.editor-mirror{visibility:hidden}.editor-input{color:CanvasText;caret-color:CanvasText}.editor-input::selection{background:Highlight;color:HighlightText}}

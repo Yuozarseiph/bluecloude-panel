@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Supported: 0.5.6 -> 0.5.7; 0.5.7 hosting-only reconciliation.
+# Supported: 0.5.8 -> 0.5.9; 0.5.9 hosting-only reconciliation.
 set -Eeuo pipefail
 [[ $EUID != 0 ]] || { echo 'Run as your regular SSH user, without sudo.' >&2; exit 1; }
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -7,14 +7,14 @@ cd "$ROOT"
 [[ $# == 0 && -z $(git status --porcelain --untracked-files=no) ]] || { echo 'Use a clean committed checkout.' >&2; exit 1; }
 commit=$(git rev-parse HEAD)
 installed=$(cat /etc/hosting-panel/phase0-installed)
-[[ $installed == 0.5.6 || $installed == 0.5.7 ]] || { echo 'This updater supports 0.5.6 -> 0.5.7 or 0.5.7 hosting reconciliation only.' >&2; exit 1; }
+[[ $installed == 0.5.8 || $installed == 0.5.9 ]] || { echo 'This updater supports 0.5.8 -> 0.5.9 or 0.5.9 hosting reconciliation only.' >&2; exit 1; }
 [[ $(cat /etc/hosting-panel/port) != 8080 && $(cat /etc/hosting-panel/port) != 8444 ]] || { echo "Panel port conflicts with reserved preview ports 8080/8444." >&2; exit 1; }
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/source"
 git archive --format=tar "$commit" | tar -xf - -C "$work/source"
 cd "$work/source"
-if [[ $installed == 0.5.6 ]]; then
+if [[ $installed == 0.5.8 ]]; then
     printf '[update] Building committed source %s\n' "$commit"
     bash installer/build.sh
 fi
@@ -29,15 +29,15 @@ if [[ -n $(systemctl list-units --type=service --state=running,activating 'bluec
     if [[ $(systemctl show -p LoadState --value bluecloude-static-publish.socket) != not-found ]]; then sudo systemctl start bluecloude-static-publish.socket; fi
     echo 'A hosting operation is in progress; retry after it completes.' >&2; exit 1
 fi
-if [[ $installed == 0.5.6 ]]; then
+if [[ $installed == 0.5.8 ]]; then
     # The existing root agent binary and contracts are deliberately retained.
     if ! sudo bash installer/deploy-management.sh "$work/source/build" "$commit" "$work/source/installer/systemd/hosting-panel-api.service"; then
-        [[ $(cat /etc/hosting-panel/phase0-installed) != 0.5.6 ]] || sudo systemctl start bluecloude-site-create.socket bluecloude-static-publish.socket
+        [[ $(cat /etc/hosting-panel/phase0-installed) != 0.5.8 ]] || sudo systemctl start bluecloude-site-create.socket bluecloude-static-publish.socket
         exit 1
     fi
 else
     sudo systemctl start hosting-panel-api.service
-    echo '[update] v0.5.7 already active; hosting-only setup, no panel rebuild.'
+    echo '[update] v0.5.9 already active; hosting-only setup, no panel rebuild.'
     [[ -f /opt/hosting-panel/current/build-manifest/git-commit && $commit == "$(cat /opt/hosting-panel/current/build-manifest/git-commit)" ]] || echo '[update] Checkout differs from binary build; only hosting scripts are reconciled. Use a new release version for API/UI changes.'
 fi
 sudo bash installer/provision-panel-domain.sh
@@ -45,7 +45,7 @@ if ! sudo bash installer/provision-nginx.sh; then
     echo '[update] Panel release retained. Nginx provisioning failed; retry update after resolving the reported issue.' >&2
     exit 1
 fi
-sudo bash installer/install-site-worker.sh /opt/hosting-panel/releases/0.5.7
+sudo bash installer/install-site-worker.sh /opt/hosting-panel/releases/0.5.9
 if ! sudo bash installer/provision-php-preview.sh setup; then
     sudo systemctl enable --now bluecloude-site-create.socket
     echo '[update] Panel and static hosting retained; PHP preview provisioning failed. Retry update after resolving the reported issue.' >&2
@@ -54,4 +54,4 @@ fi
 sudo systemctl enable --now bluecloude-site-create.socket bluecloude-static-publish.socket
 # Record infrastructure reconciliation independently of the binary build revision.
 printf '%s\n' "$commit" | sudo tee /etc/hosting-panel/hosting-provision-commit >/dev/null
-printf '\n[update] v0.5.7 active. Existing accounts retained. Open the existing SSH-forwarded HTTPS URL; run tests/test-auth-live.sh separately.\n'
+printf '\n[update] v0.5.9 active. Existing accounts retained. Open the existing SSH-forwarded HTTPS URL; run tests/test-auth-live.sh separately.\n'

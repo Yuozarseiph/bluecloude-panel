@@ -121,6 +121,18 @@ p.restore(site,backup,pending,verify,owner)
 assert not (site/'assets/new.txt').exists()
 assert web('demo.test','/',True)==new
 assert web('other.test','/',True)==other
+# An actual File Manager write can store hidden configuration, but neither
+# HTTP nor HTTPS may serve it (including encoded dot and nested paths).
+for path in ('.htaccess','assets/.user.ini'):
+    revision=p.manifest(site,owner)['revision']
+    p.edit(site,backup,pending,json.dumps(dict(action='create',path=path,revision=revision,content='c2VjcmV0')).encode(),verify,owner)
+    for https in (False,True):
+        port=sys.argv[4] if https else sys.argv[3]
+        for route in ('/'+path,'/'+path.replace('.','%2e',1)):
+            cmd=['curl','--noproxy','*','-sS','--max-time','4','--resolve',f'demo.test:{port}:127.0.0.1','-o','/dev/null','-w','%{http_code}']
+            if https: cmd+=['--cacert',str(work/'certs/demo.test/cert.pem')]
+            assert subprocess.check_output(cmd+[f'{"https" if https else "http"}://demo.test:{port}{route}'])==b'404'
+print('PASS: allowed dotfiles stored but never served via HTTP or HTTPS.')
 assert original!=new
 print('PASS: actual Nginx serves edited index and newly uploaded file; atomic restore and peer website unchanged.')
 FILE_MANAGER

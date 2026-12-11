@@ -7,6 +7,7 @@ import (
 	"hosting-panel/panel-api/internal/auth"
 	"hosting-panel/panel-api/internal/storage"
 	"net/http"
+	"syscall"
 	"time"
 )
 
@@ -207,6 +208,17 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 				return true
 			}
 		}
+		// Serialize with root publication, not only with this API process.
+		lock, e := lockHostingTransfer("/run/lock/bluecloude-preview-sites.lock")
+		if e != nil {
+			if errors.Is(e, syscall.EWOULDBLOCK) {
+				authStatus(w, 429, "hosting_busy")
+			} else {
+				authStatus(w, 503, "hosting_result_unknown")
+			}
+			return true
+		}
+		defer lock.Close()
 		if e = m.store.AssignHostingSite(ctx, d, x.Domain, *x.UserID, time.Now()); e != nil {
 			return fail(e)
 		}

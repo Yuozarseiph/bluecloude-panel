@@ -47,3 +47,7 @@ v0.5.4 passed actual two-runtime and ownership-scoped statistics acceptance. v0.
 The operator reports v0.5.5 live acceptance passed and demonstrated the uploaded static website in a browser. v0.5.6 adds administrator-only per-file management using the existing static publication boundary. Shared account resource enforcement, tenant-owned roots and safe general PHP remain mandatory before customer-controlled dynamic hosting; do not mark Gate B complete.
 
 - v0.5.7 standalone administrator static File Manager, atomic multi-file operations, ZIP extract/export and shared contrast improvement; tenant filesystem and arbitrary PHP remain blocked by isolation and quota gates.
+
+- v0.5.8: independent editor and navigation polish; selected inert dotfiles are permitted, while tenant ownership, account limits and dynamic PHP remain open.
+
+- v0.5.9: customer File Manager for assigned static websites, fresh authorization under shared worker/transfer lock, administrator-only snapshots, concurrency and real customer browser tests. This does not satisfy the tenant Linux identity, shared account cgroup, storage quota, dynamic PHP, database or public hosting acceptance gates.

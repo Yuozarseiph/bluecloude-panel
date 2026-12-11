@@ -9,7 +9,7 @@ ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 [[ $ID == ubuntu && $VERSION_ID == 24.04 && -d /run/systemd/system ]] || fail 'Ubuntu 24.04 with systemd required.'
 base=/etc/hosting-panel
 [[ -d $base && ! -L $base && $(stat -c '%u:%a' "$base") == 0:755 ]] || fail 'Unsafe or missing panel configuration directory.'
-[[ $(cat "$base/phase0-installed") == 0.5.7 && $(readlink -f /opt/hosting-panel/current) == /opt/hosting-panel/releases/0.5.7 ]] || fail 'Active v0.5.7 required.'
+[[ $(cat "$base/phase0-installed") == 0.5.9 && $(readlink -f /opt/hosting-panel/current) == /opt/hosting-panel/releases/0.5.9 ]] || fail 'Active v0.5.9 required.'
 [[ $(cat "$base/port") != 8080 && $(cat "$base/port") != 8444 ]] || fail 'Preview port 8080 or 8444 conflicts with the panel port.'
 systemctl is-active --quiet hosting-panel-api.service || fail 'Panel API is not active.'
 exec 8>/run/lock/bluecloude-nginx-provision.lock

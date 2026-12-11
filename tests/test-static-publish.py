@@ -9,6 +9,10 @@ from pathlib import Path
 import stat
 import tempfile
 import unittest
+from unittest.mock import patch
+from types import SimpleNamespace
+import contextlib
+import fcntl
 import zipfile
 
 spec = importlib.util.spec_from_file_location('publisher', Path(__file__).resolve().parents[1] / 'installer/static-publish-request.py')
@@ -46,6 +50,35 @@ class StaticBundleTests(unittest.TestCase):
         revision = revision or publisher.manifest(self.site, self.owner)['revision']
         command = json.dumps(dict(action=action, path=path, revision=revision, **extra)).encode()
         publisher.edit(self.site, self.backup, self.pending, command, check, self.owner)
+
+    @unittest.skipUnless(os.geteuid()==0, 'root-owned disposable worker fixture required')
+    def test_worker_authorization_before_mutation(self):
+        base=self.root/'etc'; base.mkdir(mode=0o755)
+        (base/'phase0-installed').write_text(publisher.RELEASE+'\n')
+        (base/'panel-domain').write_text('panel.test\n')
+        for d in ('preview-sites','preview-tls-conf'):
+            (base/d).mkdir(mode=0o755); (base/d/'example.test.conf').write_text('fixture')
+        docs=self.root/'docs'; docs.mkdir(mode=0o755)
+        backups=docs/'.bluecloude-backups'; backups.mkdir(mode=0o700)
+        self.site.rename(docs/'example.test'); site=docs/'example.test'
+        lock=self.root/'hosting.lock'
+        raw=f'publish example.test {len(self.good)}\n'.encode()+self.good
+        for decision in (b'',b'no\n',b'commit\n'):
+            class Input(io.BytesIO):
+                def readline(inner, size=-1):
+                    if inner.tell()==len(raw):
+                        with open(lock,'rb') as competing:
+                            with self.assertRaises(BlockingIOError): fcntl.flock(competing,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                    return super().readline(size)
+            output=io.StringIO()
+            with patch.multiple(publisher,BASE=base,DOCS=docs,BACKUPS=backups,LOCK=lock), patch.object(publisher.sys,'stdin',SimpleNamespace(buffer=Input(raw+decision))), patch.object(publisher,'verify',lambda *_: None), contextlib.redirect_stdout(output):
+                if decision!=b'commit\n':
+                    with self.assertRaises(publisher.Conflict): publisher.main()
+                    self.assertEqual((site/'index.html').read_bytes(),b'old')
+                else:
+                    self.assertEqual(publisher.main()['status'],'ok')
+                    self.assertEqual((site/'index.html').read_bytes(),b'new')
+            self.assertEqual(output.getvalue(),'ready\n')
 
     def test_file_manager_roundtrip(self):
         self.edit('mkdir', 'assets')
@@ -122,6 +155,26 @@ class StaticBundleTests(unittest.TestCase):
         self.assertFalse(self.pending.exists())
         (self.site/'bad.txt').symlink_to('/etc/passwd')
         with self.assertRaises(publisher.Conflict): publisher.read_file(self.site,b'{}',self.owner)
+
+    def test_hidden_config_roundtrip_and_secrets_rejected(self):
+        self.publish(bundle([('index.html', b'new'), ('.htaccess', b'RewriteEngine On'), ('assets/.gitignore', b'*.tmp')]))
+        m = publisher.manifest(self.site, self.owner)
+        self.assertIn('.htaccess', [f['path'] for f in m['files']])
+        self.edit('replace', '.htaccess', content=base64.b64encode(b'# edited').decode())
+        m = publisher.manifest(self.site, self.owner)
+        result = publisher.read_file(self.site, json.dumps(dict(action='read', path='.htaccess', revision=m['revision'])).encode(), self.owner)
+        self.assertEqual(base64.b64decode(result['content']), b'# edited')
+        result = publisher.read_file(self.site, json.dumps(dict(action='archive', paths=[''], revision=m['revision'])).encode(), self.owner)
+        with zipfile.ZipFile(io.BytesIO(base64.b64decode(result['content']))) as z:
+            self.assertEqual(z.read('.htaccess'), b'# edited')
+        for path in ('.env', '.htpasswd', '.git/config.txt', '.htaccess/file.txt', 'assets/.hidden.txt'):
+            with self.subTest(path=path), self.assertRaises((publisher.Invalid, publisher.Conflict)):
+                self.edit('create', path, content='')
+        with self.assertRaises((publisher.Invalid, publisher.Conflict)):
+            self.edit('mkdir', '.htaccess')
+        self.assertEqual((self.site/'.htaccess').read_bytes(), b'# edited')
+        publisher.restore(self.site, self.backup, self.pending, lambda: None, self.owner)
+        self.assertEqual((self.site/'.htaccess').read_bytes(), b'RewriteEngine On')
 
     def test_roundtrip(self):
         self.publish(self.good)

@@ -15,6 +15,7 @@ import (
 
 func (m *Manager) serveStaticBundle(w http.ResponseWriter, r *http.Request, s storage.Session, token string) bool {
 	var op string
+	admin := true
 	switch r.URL.Path {
 	case "/api/v1/admin/preview-sites/files":
 		op = "list"
@@ -26,10 +27,18 @@ func (m *Manager) serveStaticBundle(w http.ResponseWriter, r *http.Request, s st
 		op = "read"
 	case "/api/v1/admin/preview-sites/restore":
 		op = "restore"
+	case "/api/v1/account/files":
+		op, admin = "list", false
+	case "/api/v1/account/files/publish":
+		op, admin = "publish", false
+	case "/api/v1/account/files/edit":
+		op, admin = "edit", false
+	case "/api/v1/account/files/read":
+		op, admin = "read", false
 	default:
 		return false
 	}
-	if s.Role != "admin" {
+	if admin && s.Role != "admin" {
 		authStatus(w, 403, "forbidden")
 		return true
 	}
@@ -52,6 +61,11 @@ func (m *Manager) serveStaticBundle(w http.ResponseWriter, r *http.Request, s st
 	d, e := auth.SessionDigest(token)
 	if e != nil {
 		identityError(w, e)
+		return true
+	}
+	// Cheap precheck before accepting an upload or consuming the shared worker slot.
+	if _, e = m.store.AuthorizeStaticBundle(r.Context(), d, "list", domain, admin, time.Now()); e != nil {
+		managementError(w, e)
 		return true
 	}
 	select {
@@ -101,7 +115,7 @@ func (m *Manager) serveStaticBundle(w http.ResponseWriter, r *http.Request, s st
 		}
 	}
 	// Reauthorize after the upload, before handing anything to the root helper.
-	if _, e = m.store.HostingInventory(r.Context(), d, true, time.Now()); e != nil {
+	if _, e = m.store.AuthorizeStaticBundle(r.Context(), d, "list", domain, admin, time.Now()); e != nil {
 		managementError(w, e)
 		return true
 	}
@@ -122,14 +136,20 @@ func (m *Manager) serveStaticBundle(w http.ResponseWriter, r *http.Request, s st
 		return true
 	}
 	var actor int64
-	if op != "list" && op != "read" {
-		actor, e = m.store.AuthorizeStaticBundle(r.Context(), d, op, time.Now())
-		if e != nil {
-			managementError(w, e)
-			return true
-		}
+	var authorizationErr error
+	// Once the worker owns the filesystem lock, reauthorize again. An ownership
+	// transfer must acquire that same lock, including after an API restart.
+	// Do not abort the socket just because the browser disconnects.
+	result, e := staticBundleRequest(context.WithoutCancel(r.Context()), staticPublishSocket, op, domain, data, func() error {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		actor, authorizationErr = m.store.AuthorizeStaticBundle(ctx, d, op, domain, admin, time.Now())
+		return authorizationErr
+	})
+	if authorizationErr != nil {
+		managementError(w, authorizationErr)
+		return true
 	}
-	result, e := staticBundleRequest(r.Context(), staticPublishSocket, op, domain, data)
 	code, status := 503, "hosting_result_unknown"
 	if e == nil {
 		status = result.Status
@@ -142,7 +162,7 @@ func (m *Manager) serveStaticBundle(w http.ResponseWriter, r *http.Request, s st
 			code = 409
 		}
 	}
-	if op != "list" && op != "read" {
+	if actor != 0 && op != "list" && op != "read" {
 		outcome := "failure"
 		if code == 200 {
 			outcome = "success"
@@ -157,6 +177,9 @@ func (m *Manager) serveStaticBundle(w http.ResponseWriter, r *http.Request, s st
 	if code != 200 {
 		authStatus(w, code, status)
 		return true
+	}
+	if !admin {
+		result.BackupAvailable = false
 	}
 	send(w, 200, result)
 	return true

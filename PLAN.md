@@ -299,3 +299,17 @@ Next action:
 - Shared color tokens for light/dark, readable table headings and control boundaries. Theme/layout remain unchanged.
 - [ ] Installed v0.5.7 build and authenticated live/browser acceptance; tenant isolation, storage quota, arbitrary PHP and production gates remain open.
 - Local evidence: ten Python worker tests, default-tag Go race/vet, independent Nginx real HTTP/HTTPS and peer isolation, Node health and contrast tests (5/5), TypeScript transpilation, Bash/Python/YAML/JSON validation. Enabled shared text token combinations exceed 4.5:1; control boundary tokens exceed 3:1. npm ci --offline failed because the locked yallist tarball is not cached; full React typecheck/build and authenticated VM/browser acceptance remain pending.
+
+### v0.5.8 — File Manager navigation and code editor
+- v0.5.7 acceptance reported passing by operator. Preserve static-only, administrator-only boundary and schema v3.
+- Add keyboard-accessible right-click and row actions menu, expandable folder tree, editable root-relative address, back/forward navigation, destination folder picker and hidden-file toggle.
+- Full-screen code editor: UTF-8 text, bounded syntax highlighting, line numbers, find/replace, font zoom, go to line, Tab indentation, undo/redo, Ctrl+S, unsaved-change protection and revision-aware atomic saves. Large files fall back to plain text highlighting; preserve uniform CRLF or LF.
+- Permit only exact `.htaccess`, `.gitignore`, `.editorconfig`, `.user.ini` regular files. No serving or interpretation via Nginx; no `.env`, `.htpasswd`, dot directories, PHP or links. Existing storage and operation limits unchanged.
+- Local tests: independent Python file tests (11/11), real unprivileged Nginx HTTP/TLS including encoded dotfile denial, source syntax and default Go tests. Live VM/Chromium and complete dependency-backed frontend build remain acceptance gates.
+- Next: tenant-owned files, real account-level limits and dynamic PHP hosting.
+
+### v0.5.9 — Tenant static File Manager (implementation; VM acceptance pending)
+- v0.5.7 acceptance was reported passed by the operator. v0.5.8 source is the base; its complete VM log has not been supplied.
+- Add owner-scoped list, publish, read and atomic edit endpoints and customer File Manager navigation. Reauthorize sessions and ownership after worker lock acquisition. Serialize ownership transfer against the same root-owned lock. Keep restore and backup metadata administrator-only.
+- Extend the real VM suite with unauthorized access, tenant publication, revocation after transfer, simultaneous same-revision edits and separate customer Chromium session. Optional stress mode: 6 rounds, 16 concurrent requests each.
+- No schema migration. Retain root-owned static files, existing static safety bounds and isolated fixed PHP pilot. This is not general tenant Linux ownership, account resource enforcement, unrestricted PHP, MariaDB or production hosting. Next gates remain per-account OS identities and quotas, secure dynamic PHP execution, database lifecycle, and real application acceptance.

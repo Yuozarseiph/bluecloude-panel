@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Bounded admin-only static bundle publication and file management. No shell, user-selected OS paths,
+"""Bounded authorization-gated static bundle publication and file management. No shell, user-selected OS paths,
 PHP, symlinks, archive permissions, or arbitrary configuration are accepted."""
 import base64
 import binascii
@@ -19,10 +19,11 @@ import sys
 import tempfile
 import zipfile
 
-RELEASE = '0.5.7'
+RELEASE = '0.5.9'
 BASE = Path('/etc/hosting-panel')
 DOCS = Path('/var/lib/bluecloude-preview-sites')
 BACKUPS = DOCS / '.bluecloude-backups'
+LOCK = Path('/run/lock/bluecloude-preview-sites.lock')
 MAX_ARCHIVE = 8 * 1024**2
 MAX_FILE = 8 * 1024**2
 MAX_TOTAL = 32 * 1024**2
@@ -34,6 +35,7 @@ MAX_READ_COMMAND = 8192
 MAX_BATCH = 16
 LABEL = re.compile(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\Z')
 COMPONENT = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,99}\Z')
+HIDDEN_FILES = {'.htaccess', '.gitignore', '.editorconfig', '.user.ini'}
 EXTENSIONS = {'.html', '.css', '.js', '.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.svg', '.woff', '.woff2', '.txt'}
 
 
@@ -53,9 +55,9 @@ def parts(name, directory=False):
     if directory:
         name = name.removesuffix('/')
     segments = name.split('/')
-    if len(segments) > 8 or len(name) > 240 or not all(COMPONENT.fullmatch(s) for s in segments):
+    if len(segments) > 8 or len(name) > 240 or not all(COMPONENT.fullmatch(s) or (not directory and i == len(segments)-1 and s in HIDDEN_FILES) for i, s in enumerate(segments)):
         raise Invalid('unsafe archive path')
-    if not directory and Path(segments[-1]).suffix not in EXTENSIONS:
+    if not directory and segments[-1] not in HIDDEN_FILES and Path(segments[-1]).suffix not in EXTENSIONS:
         raise Invalid('unsupported extension')
     return segments
 
@@ -247,7 +249,7 @@ def command(data, current, reading=False):
     dirs = set(current['directories'])
     path = obj['path']
     # Path components are validated independently of existence; no dot paths,
-    # absolute names, backslashes, hidden entries or special objects.
+    # absolute names, backslashes, unapproved hidden entries or special objects.
     is_dir = action in ('mkdir', 'extract') or path in dirs
     if path.endswith('/'):
         raise Invalid('noncanonical path')
@@ -444,7 +446,7 @@ def main():
         raise Conflict('reserved domain')
     require_path(DOCS, True, 0o755)
     require_path(BACKUPS, True, 0o700)
-    fd = os.open('/run/lock/bluecloude-preview-sites.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644)
+    fd = os.open(LOCK, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC, 0o644)
     with os.fdopen(fd, 'rb') as lock:
         info = os.fstat(fd)
         if info.st_uid != 0 or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_mode & 0o022:
@@ -460,6 +462,13 @@ def main():
         pending = BACKUPS / ('.pending-' + hashlib.sha256(domain.encode()).hexdigest())
         if os.path.lexists(pending):
             raise Conflict('interrupted publication; operator review required')
+        # Hold the same lock as ownership transfer until the operation finishes.
+        print('ready', flush=True)
+        signal.alarm(10)
+        decision = sys.stdin.buffer.readline(16)
+        signal.alarm(0)
+        if decision != b'commit\n':
+            raise Conflict('authorization not granted')
         if op == 'publish':
             publish(site, backup, pending, data, lambda: verify(domain, site))
         elif op == 'restore':

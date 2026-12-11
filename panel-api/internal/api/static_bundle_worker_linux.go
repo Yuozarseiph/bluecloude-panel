@@ -33,7 +33,7 @@ type staticBundleResult struct {
 	BackupAvailable bool     `json:"backup_available"`
 }
 
-func staticBundleRequest(ctx context.Context, socket, op, domain string, data []byte) (staticBundleResult, error) {
+func staticBundleRequest(ctx context.Context, socket, op, domain string, data []byte, authorize func() error) (staticBundleResult, error) {
 	var result staticBundleResult
 	limit := 0
 	switch op {
@@ -47,7 +47,7 @@ func staticBundleRequest(ctx context.Context, socket, op, domain string, data []
 	default:
 		return result, errors.New("invalid static bundle operation")
 	}
-	if !validPreviewDomain(domain) || len(data) > limit || (limit > 0 && len(data) == 0) {
+	if authorize == nil || !validPreviewDomain(domain) || len(data) > limit || (limit > 0 && len(data) == 0) {
 		return result, errors.New("invalid static bundle request")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
@@ -74,7 +74,28 @@ func staticBundleRequest(ctx context.Context, socket, op, domain string, data []
 	if op == "read" {
 		responseLimit = 12 * 1024 * 1024
 	}
-	raw, e := bufio.NewReader(io.LimitReader(c, responseLimit)).ReadBytes('\n')
+	reader := bufio.NewReader(io.LimitReader(c, responseLimit+6))
+	raw, e := reader.ReadBytes('\n')
+	if e == nil && bytes.Equal(raw, []byte("ready\n")) {
+		if e = authorize(); e != nil {
+			return result, e
+		}
+		if _, e = io.WriteString(c, "commit\n"); e != nil {
+			return result, e
+		}
+		raw, e = reader.ReadBytes('\n')
+	} else if e == nil {
+		// An early error is valid, but a successful response without authorization is not.
+		var early struct {
+			Status string `json:"status"`
+		}
+		if json.Unmarshal(raw, &early) != nil || early.Status == "ok" {
+			return result, errors.New("missing worker authorization handshake")
+		}
+	}
+	if int64(len(raw)) > responseLimit {
+		return result, errors.New("oversized helper reply")
+	}
 	if e != nil {
 		return result, e
 	}
