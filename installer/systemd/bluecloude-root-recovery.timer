@@ -1,0 +1,11 @@
+[Unit]
+Description=Check for interrupted BlueCloude document-root batches
+
+[Timer]
+OnBootSec=10s
+OnUnitInactiveSec=15s
+AccuracySec=1s
+Unit=bluecloude-root-recovery.service
+
+[Install]
+WantedBy=timers.target

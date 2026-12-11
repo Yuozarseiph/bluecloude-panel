@@ -440,3 +440,5 @@ The tested disposable design mounts the account directory, so an atomic exchange
 | Journal and start-to-finish batch operation | In progress | Preflight every candidate, record all previous routes and reversible file replacements, then apply one batch under the shared lock. |
 | Automatic interrupted-operation recovery | Pending | Recovery detects which file exchanges completed, restores the previous routes and verifies every domain before reopening mutations. |
 | Ubuntu VM acceptance and Git sync | Pending | Exercise batch activation and rollback on two disposable sites, terminate the batch mid-switch, and verify recovery and cleanup. Record the exact test and commit. |
+
+- v0.5.16 implements per-account batch activation and rollback. The complete route and file metadata is journaled before changes, all routes switch during one Nginx restart, and a pending guard blocks File Manager, ownership and hosting configuration mutations during recovery. The recovery timer retries a root-owned pending journal under the shared lock. Installed VM and interruption validation are pending.

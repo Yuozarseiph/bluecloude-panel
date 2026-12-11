@@ -19,7 +19,7 @@ import sys
 import tempfile
 import zipfile
 
-RELEASE = '0.5.15'
+RELEASE = '0.5.16'
 BASE = Path('/etc/hosting-panel')
 DOCS = Path('/var/lib/bluecloude-preview-sites')
 BACKUPS = DOCS / '.bluecloude-backups'
@@ -524,6 +524,8 @@ def main():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as err:
             raise Conflict('hosting operation busy') from err
+        if os.path.lexists(DOCS / '.root-batch-pending'):
+            raise Conflict('document root recovery pending')
         for directory in ('preview-sites', 'preview-tls-conf'):
             require_path(BASE / directory, True, 0o755)
             require_path(BASE / directory / (domain + '.conf'), False, 0o644)

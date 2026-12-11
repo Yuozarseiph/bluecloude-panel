@@ -7,12 +7,32 @@ import (
 	"hosting-panel/panel-api/internal/auth"
 	"hosting-panel/panel-api/internal/storage"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strconv"
 	"syscall"
 	"time"
 )
 
 var runtimeStatsSlots = make(chan struct{}, 2)
+
+func beginHostingMutation(w http.ResponseWriter) *os.File {
+	lock, err := lockHostingTransfer("/run/lock/bluecloude-preview-sites.lock")
+	if err != nil {
+		if errors.Is(err, syscall.EWOULDBLOCK) {
+			authStatus(w, 429, "hosting_busy")
+		} else {
+			authStatus(w, 503, "hosting_result_unknown")
+		}
+		return nil
+	}
+	if _, err := os.Lstat(filepath.Join(previewDocumentRoot, ".root-batch-pending")); !errors.Is(err, os.ErrNotExist) {
+		lock.Close()
+		authStatus(w, 409, "root_recovery_pending")
+		return nil
+	}
+	return lock
+}
 
 func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage.Session, token string) bool {
 	path := r.URL.Path
@@ -162,6 +182,13 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 		if input == nil || input.UserID <= 0 {
 			return fail(storage.ErrHostingInput)
 		}
+		if save {
+			lock := beginHostingMutation(w)
+			if lock == nil {
+				return true
+			}
+			defer lock.Close()
+		}
 		domains, e := m.store.HostingDomainsForPlan(ctx, d, input.UserID, time.Now())
 		if e != nil {
 			return fail(e)
@@ -271,13 +298,8 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 			}
 		}
 		// Serialize with root publication, not only with this API process.
-		lock, e := lockHostingTransfer("/run/lock/bluecloude-preview-sites.lock")
-		if e != nil {
-			if errors.Is(e, syscall.EWOULDBLOCK) {
-				authStatus(w, 429, "hosting_busy")
-			} else {
-				authStatus(w, 503, "hosting_result_unknown")
-			}
+		lock := beginHostingMutation(w)
+		if lock == nil {
 			return true
 		}
 		defer lock.Close()

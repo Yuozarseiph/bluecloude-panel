@@ -1,0 +1,9 @@
+[Unit]
+Description=Recover interrupted BlueCloude document-root batches
+
+[Service]
+Type=oneshot
+User=root
+UMask=0077
+TimeoutStartSec=180
+ExecStart=/usr/bin/python3 -I /opt/hosting-panel/current/hosting-tools/installer/batch-hosting-roots.py recover

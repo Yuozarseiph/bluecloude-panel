@@ -7,7 +7,7 @@ fail(){ printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 source "$ROOT/panel-agent/drivers/nginx/preview-config.sh"
 base=/etc/hosting-panel; tls=$base/tls; config=$base/panel-domain
-[[ $(cat "$base/phase0-installed") == 0.5.15 ]] || fail 'Active v0.5.15 required.'
+[[ $(cat "$base/phase0-installed") == 0.5.16 ]] || fail 'Active v0.5.16 required.'
 [[ -d $base && ! -L $base && $(stat -c '%u:%a' "$base") == 0:755 ]] || fail 'Unsafe configuration directory.'
 [[ -d $tls && ! -L $tls && $(stat -c '%u:%a' "$tls") == 0:755 ]] || fail 'Unsafe panel TLS directory.'
 [[ -f $tls/key.pem && ! -L $tls/key.pem && $(stat -c '%U:%G:%a:%h' "$tls/key.pem") == root:hosting-panel-api:640:1 ]] || fail 'Unsafe panel key.'
@@ -24,6 +24,8 @@ case $(stat -c '%u:%g:%a:%h' -- "$lock") in
 esac
 exec 9<>"$lock"
 flock -n 9 || fail 'Another hosting operation is running.'
+root_batch_guard=/var/lib/bluecloude-preview-sites/.root-batch-pending
+[[ ! -e $root_batch_guard && ! -L $root_batch_guard ]] || fail 'Document-root recovery pending.'
 # The API opens this same inode read-only for ownership transfers.
 chmod 0644 -- "/proc/$$/fd/9"
 reserved_ok(){

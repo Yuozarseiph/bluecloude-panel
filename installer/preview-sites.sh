@@ -11,6 +11,8 @@ base=/etc/hosting-panel; configs=$base/preview-sites; docs=/var/lib/bluecloude-p
 service=bluecloude-preview-nginx.service; unit=/etc/systemd/system/$service; main=$base/preview-nginx.conf
 exec 9>/run/lock/bluecloude-preview-sites.lock
 flock -n 9 || fail 'Another preview operation is running.'
+root_batch_guard=/var/lib/bluecloude-preview-sites/.root-batch-pending
+[[ ! -e $root_batch_guard && ! -L $root_batch_guard ]] || fail 'Document-root recovery pending.'
 root_dir(){ [[ -d $1 && ! -L $1 && $(stat -c '%u:%a' -- "$1") == 0:755 ]]; }
 root_file(){ [[ -f $1 && ! -L $1 && $(stat -c '%u:%a:%h' -- "$1") == 0:644:1 ]]; }
 ensure_dir(){ if [[ ! -e $1 && ! -L $1 ]]; then mkdir -m 0755 -- "$1"; fi; root_dir "$1" || fail "Unsafe directory: $1"; }
@@ -72,7 +74,7 @@ case ${1:-} in
     printf 'Created %s; verified HTTP response. Document root: %s\n' "$domain" "$site"
     # The HTTP transaction has committed. TLS reconciliation uses the same lock.
     flock -u 9
-    if [[ $(cat "$base/phase0-installed") == 0.5.15 ]]; then
+    if [[ $(cat "$base/phase0-installed") == 0.5.16 ]]; then
         bash "$ROOT/installer/provision-preview-tls.sh" || fail 'HTTP site retained; retry update to provision its TLS certificate.'
     fi
     ;;
