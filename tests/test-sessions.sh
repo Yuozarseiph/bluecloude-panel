@@ -42,9 +42,9 @@ for pair in 'modernc.org/sqlite v1.64.0' 'golang.org/x/crypto v0.61.0' 'golang.o
 done
 go mod verify
 printf '\n[sessions] Storage, Argon2id, session and throttling integration tests\n'
-CGO_ENABLED=0 go test -mod=readonly -count=1 -tags 'sqlite_integration phase1_auth' -v ./panel-api/internal/storage ./panel-api/internal/auth ./panel-api/internal/api
+CGO_ENABLED=0 go test -mod=readonly -count=1 -tags 'sqlite_integration phase1_auth' -v ./panel-api/internal/storage ./panel-api/internal/auth ./panel-api/internal/api ./panel-api/cmd/panel-admin-bootstrap
 printf '\n[sessions] Race detector and static analysis\n'
-CGO_ENABLED=1 go test -mod=readonly -race -count=1 -tags 'sqlite_integration phase1_auth' ./panel-api/internal/storage ./panel-api/internal/auth ./panel-api/internal/api
+CGO_ENABLED=1 go test -mod=readonly -race -count=1 -tags 'sqlite_integration phase1_auth' ./panel-api/internal/storage ./panel-api/internal/auth ./panel-api/internal/api ./panel-api/cmd/panel-admin-bootstrap
 CGO_ENABLED=0 go vet -mod=readonly -tags 'sqlite_integration phase1_auth' ./panel-api/...
 printf '\n[sessions] Build development-only bootstrap CLI\n'
 CGO_ENABLED=0 go build -mod=readonly -tags phase1_auth -trimpath -o "$work/bootstrap" ./panel-api/cmd/panel-admin-bootstrap
@@ -79,27 +79,38 @@ try:
             return False
         output.extend(data)
         return True
-    def reply(prompt):
-        while prompt not in output:
+    cursor = 0
+    def await_prompt(prompt):
+        global cursor
+        while output.find(prompt, cursor) < 0:
             if not read_more():
                 raise AssertionError('bootstrap exited before expected prompt')
+        cursor = output.index(prompt, cursor) + len(prompt)
+    def reply(prompt, value):
+        await_prompt(prompt)
         while termios.tcgetattr(fd)[3] & termios.ECHO:
             if time.monotonic() > deadline:
                 raise TimeoutError('terminal echo was not disabled')
             time.sleep(0.01)
-        os.write(fd, password + b'\n')
-    while b'Administrator username [admin]: ' not in output:
-        if not read_more(): raise AssertionError('missing username prompt')
+        os.write(fd, value + b'\n')
+    await_prompt(b'Administrator username [admin]: ')
+    os.write(fd, b'!invalid\n')
+    await_prompt(b'Administrator username [admin]: ')
     os.write(fd, b'AdMin\n')
-    reply(b'New administrator password: ')
-    reply(b'Confirm password: ')
+    reply(b'New administrator password: ', b'short')
+    reply(b'New administrator password: ', password)
+    reply(b'Confirm password: ', b'mismatching fixture passphrase')
+    reply(b'New administrator password: ', password)
+    reply(b'Confirm password: ', password)
     while read_more():
         pass
     _, status = os.waitpid(pid, 0)
     reaped = True
     assert os.waitstatus_to_exitcode(status) == 0, 'bootstrap failed'
     assert b'Initial administrator created' in output
-    assert password not in output, 'password was echoed'
+    assert password not in output and b'mismatching fixture passphrase' not in output, 'password was echoed'
+    assert b'At least 15 characters' in output and b'passwords do not match' in output
+    assert output.count(b'New administrator password: ') == 3
 finally:
     os.close(fd)
     if not reaped:
@@ -142,7 +153,7 @@ finally:
         try: os.kill(pid, 9)
         except ProcessLookupError: pass
         os.waitpid(pid, 0)
-print('CLI: interactive setup, hidden input, repeat setup preserves administrator, private DB and audit PASS')
+print('CLI: invalid username/password retries, mismatch retry, hidden input, repeat setup preserves administrator, private DB and audit PASS')
 PY
 printf '\n[sessions] Test dependency manifest (not installed)\n'
 cat go.mod

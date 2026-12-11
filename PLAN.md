@@ -87,6 +87,13 @@ The owner has authorized Phase 1.1 development while outstanding Foundation acce
 
 Suggested commit: `feat: deploy integrated authentication preview v0.3.0`.
 
+### Bootstrap UX correction (R2)
+
+- Owner reported upgrade at `fef18b1` reached administrator setup after the Node download issue was resolved, but a short password aborted deployment (exit 1). The deployment reported restoration of the previous release; live version and state remain to be verified on retry.
+- R2 retries invalid interactive usernames, weak passwords and mismatched confirmations; read errors, cancellation and database failures remain fatal. Existing administrator preservation is unchanged.
+- Display English username and password requirements before input. Retain the 15-character minimum for single-factor authentication (NIST SP 800-63B-4); maximum 256 UTF-8 bytes, no mandatory character mixture. Consider minimum-length policy when MFA is implemented.
+- Add prompt unit tests and extend the independent CLI PTY test to cover invalid input and mismatch retries. Live upgrade and actual browser acceptance remain pending.
+
 ## 3. Roadmap and phase gates
 
 All phases below are planned unless explicitly recorded as accepted. Version numbers after v0.2.0 are provisional; do not use them to imply features have shipped.

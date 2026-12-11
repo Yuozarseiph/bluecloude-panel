@@ -5,7 +5,6 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"errors"
 	"flag"
@@ -13,7 +12,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -87,41 +85,17 @@ func run() error {
 		if users > 0 {
 			return errors.New("users exist but no enabled administrator; explicit recovery required")
 		}
-		fmt.Fprint(tty, "Administrator username [admin]: ")
-		line, err := bufio.NewReader(os.Stdin).ReadString('\n')
-		if err != nil {
-			return errors.New("cannot read administrator username")
-		}
-		*login = strings.TrimSpace(line)
-		if *login == "" {
-			*login = "admin"
-		}
 	}
-	name, err := auth.NormalizeLogin(*login)
+	reader := bufio.NewReader(os.Stdin)
+	name, password, err := promptCredentials(tty, func() (string, error) {
+		return reader.ReadString('\n')
+	}, func() ([]byte, error) {
+		return term.ReadPassword(fd)
+	}, *login, *ensure)
 	if err != nil {
 		return err
 	}
-	fmt.Fprint(tty, "New administrator password: ")
-	password, err := term.ReadPassword(fd)
-	fmt.Fprintln(tty)
 	defer clear(password)
-	if err != nil {
-		return errors.New("cannot read password")
-	}
-	if err := auth.ValidateNewPassword(name, password); err != nil {
-		return err
-	}
-	fmt.Fprint(tty, "Confirm password: ")
-	confirm, err := term.ReadPassword(fd)
-	fmt.Fprintln(tty)
-	defer clear(confirm)
-	if err != nil {
-		return errors.New("cannot read password confirmation")
-	}
-	if !bytes.Equal(password, confirm) {
-		return errors.New("passwords do not match")
-	}
-	clear(confirm)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	s, err := storage.Open(ctx, *stateDir)
