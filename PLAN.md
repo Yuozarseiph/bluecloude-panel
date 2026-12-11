@@ -487,4 +487,28 @@ The tested disposable design mounts the account directory, so an atomic exchange
 - Added owner-scoped transactional database create/delete in `panel-api/internal/storage/hosting.go` (enforcing `max_databases` including `0` = disabled, with storage integration tests in `hosting_integration_test.go`), API endpoints (`POST /api/v1/admin/hosting/databases/{create,delete}`, `POST /api/v1/account/databases/{create,delete}`) in `panel-api/internal/api/hosting_linux.go` + `mariadb_worker_linux.go`, and browser UI in `panel-ui/src/DatabasesPanel.tsx` (mounted in `HostingAccounts.tsx`, displaying generated password once).
 - Local Windows verification passed (exit 0): `panel-ui` `npm.cmd test` (19/19), `npm.cmd run build`, and `python tests/test-release-consistency.py` (0.5.22).
 - Ubuntu 24.04.5 VM at `b8e28a1`: `bash tests/test-local.sh` exited 0, `bash installer/update.sh` upgraded v0.5.21 to v0.5.22 (exit 0, v0.5.21 retained, schema v7 verified, `bluecloude-mariadb.socket` active), `sudo python3 -I -B tests/test-mariadb-live.py` exited 0, and `bash tests/test-auth-live.sh` exited 0 (`test-vm.sh` verified `/run/hosting-panel/mariadb.sock` permissions and `nobody` denial, `panel-ui` 19/19, Chromium `e2e/dashboard.spec.ts` 1/1, Nginx HTTP/TLS, PHP-FPM cgroup preview).
-- Next staged slices per `docs/production-roadmap.md`: account backup/restore drills, TOTP/MFA production security hardening, and dynamic customer PHP isolation gates.
+
+#### v0.5.23 — Stabilization (Gate 1 & Gate 2) and Clean Installation Drill
+
+- **Gate 1 (MariaDB security & durability, schema v8):**
+  - Fixed database-level `GRANT` underscore wildcard vulnerability in `installer/manage-mariadb.py` by escaping `_` as `\_` in `GRANT ALL PRIVILEGES ON \`<escaped_db>\`.*` for both `localhost` and `127.0.0.1`.
+  - Added ordered migration `0008_database_states.sql` adding durable `state` (`creating`, `active`, `deleting`, `failed`) to `hosting_databases`. Updated `panel-api/internal/storage/hosting.go` and `panel-api/internal/api/hosting_linux.go` so creation transitions `creating -> active|failed` and deletion transitions `-> deleting` BEFORE calling the MariaDB worker and removes the SQLite row ONLY after MariaDB drop succeeds (never losing the tracking record on worker failure). Displayed `state` in `panel-ui/src/DatabasesPanel.tsx`.
+  - Extended `tests/test-mariadb-live.py` to verify raw `SHOW GRANTS` escaping and test an adversarial underscore-wildcard lookalike schema (`bc_999901_a_b` vs `bc_999901_axb`).
+- **Gate 2 (Uninstaller, Installer MariaDB integration, Clean Install Drill on VM `yuozy`):**
+  - Created `installer/uninstall.sh` with `--dry-run`, `--keep-data`, and `--purge --confirm-hostname <hostname>`, bounded path/symlink guards, unresolved `.root-batch-pending` refusal, verified BlueCloude-only MariaDB/mount/user/drop-in/unit cleanup, and idempotency.
+  - Integrated `provision-mariadb.sh`, `bluecloude-mariadb.socket`, and proxy environment forwarding into `installer/install.sh` and `installer/update.sh`.
+  - **Clean-install drill defects caught & fixed:** (1) `uninstall.sh` updated (`38f73fc`) to remove stale `bluecloude-preview-nginx.service.d/60-home-bcacct-*.conf` and `bluecloude-static-publish@.service.d/60-home-bcacct-*.conf` drop-ins; (2) `provision-nginx.sh` updated to ignore internal dotfiles (`! -name '.*'`) when checking an empty preview document directory during fresh install.
+  - **Pre-purge backup:** verified cold SQLite (`PRAGMA quick_check` ok), `/etc/hosting-panel`, and `/home/bcacct-*` archived under `/var/backups/bluecloude-pre-clean-20261211` (mode `0700`/`0600`).
+  - **Uninstall + Idempotency:** `--dry-run` (exit 0), `--purge --confirm-hostname yuozy` run twice back-to-back (both exit 0, `POST_PURGE_CLEAN_OK`, zero stale panel paths/homes/users; SSH, `yousef`, `~/hosting-panel`, and backups preserved).
+  - **Fresh install:** `sudo bash installer/install.sh` on Ubuntu 24.04.5 VM `yuozy` at `0cd6a55`+fixes installed `v0.5.23` (schema v8, fresh admin ID 1, Nginx 8080/8444, MariaDB loopback 3306 `local_infile=0`, PHP 8.3 FPM UID 996, all 3 worker sockets + recovery timer) with exit 0.
+  - **Full acceptance on clean install (all exit 0):**
+    - `python3 tests/test-release-consistency.py` (0.5.23)
+    - `bash tests/test-local.sh` (`panel-api/internal/storage` 1.007s)
+    - `sudo bash tests/test-vm.sh` (`hosting schema v8`, `/run/hosting-panel/mariadb.sock` 660, `nobody` denied)
+    - `sudo python3 -I -B tests/test-mariadb-live.py` (loopback 3306, escaped `SHOW GRANTS`, lookalike `bc_999901_axb` denied, cross-tenant & `mysql.user` denied)
+    - `sudo python3 -I -B tests/test-account-limits-live.py` (kernel cgroup v2 `cpu.max`/`memory.max`/`pids.max`)
+    - `sudo python3 -I -B tests/test-account-storage-live.py` (allocated/logical bytes, inodes, hardlink dedup, no symlink traversal)
+    - `sudo python3 -I -B tests/test-hosting-homes-live.py` (1/1 in 2.118s)
+    - `sudo python3 -I -B tests/test-hosting-batch-live.py` (killed activation & rollback timer recovery)
+    - `bash tests/test-auth-live.sh` (`panel-ui` 19/19, Chromium `e2e/dashboard.spec.ts` 1/1 in 9.9 s, Nginx HTTP/TLS, PHP-FPM cgroup preview)
+- **Next gates (Gate 3 & Gate 4):** automatic Linux home/identity provisioning on account creation and domain provisioning, automatic cgroup slice reconciliation on package/account changes, real account-first physical File Manager, then isolated customer PHP & WordPress hosting.
