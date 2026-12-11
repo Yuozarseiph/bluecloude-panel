@@ -75,7 +75,10 @@ preview_main_config "$configs" "$runtime" 8080 "$tlsconf" > "$stage/new.conf"
 if ! cmp -s "$stage/new.conf" "$main"; then changed=1; mv -Tf "$stage/new.conf" "$main"; fi
 # Reload even when the main file is unchanged, for newly added domains.
 changed=1
-runuser -u www-data -- /usr/sbin/nginx -t -q -c "$main"
+# The dedicated systemd unit validates the config as www-data in its first
+# ExecReload command, before sending HUP. Do not switch UID inside the
+# restricted socket worker: that is not supported in its sandbox.
+# A failed validation/reload triggers the existing EXIT rollback.
 systemctl reload "$service"
 for f in "${entries[@]}"; do
     domain=${f##*/}; domain=${domain%.conf}; ok=0

@@ -4,6 +4,26 @@ export LC_ALL=C
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 source "$ROOT/panel-agent/drivers/nginx/preview-config.sh"
 command -v nginx >/dev/null || { echo 'nginx required for this independent test' >&2; exit 1; }
+# Guard the privilege boundary: systemd, not the restricted worker, must
+# perform configuration validation under the service account before HUP.
+python3 - "$ROOT" <<'RELOAD_CONTRACT'
+from pathlib import Path
+import sys
+root = Path(sys.argv[1])
+unit = (root / 'installer/systemd/bluecloude-preview-nginx.service').read_text().splitlines()
+assert 'User=www-data' in unit and 'Group=www-data' in unit
+assert [line for line in unit if line.startswith('ExecReload=')] == [
+    'ExecReload=/usr/sbin/nginx -t -q -c /etc/hosting-panel/preview-nginx.conf',
+    'ExecReload=/bin/kill -HUP $MAINPID',
+]
+worker = (root / 'installer/systemd/bluecloude-site-create@.service').read_text()
+assert 'NoNewPrivileges=yes' in worker and 'ProtectSystem=strict' in worker
+script = (root / 'installer/provision-preview-tls.sh').read_text()
+assert not any(line.lstrip().startswith(('runuser ', 'su ', 'setpriv ')) for line in script.splitlines())
+assert 'systemctl reload "$service"\nfor f in "${entries[@]}"' in script
+print('PASS: worker reload contract retains systemd validation and sandboxing.')
+RELOAD_CONTRACT
+
 for name in demo.test sub.demo.test a-1.test; do preview_domain_valid "$name"; done
 for name in test .test a..test a.com A.test -a.test a-.test 'a;foo.test' '../a.test' $'a\n.test'; do
  if preview_domain_valid "$name"; then echo "Accepted invalid name: $name" >&2; exit 1; fi
