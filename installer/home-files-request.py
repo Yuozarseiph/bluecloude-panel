@@ -13,6 +13,7 @@ import shutil
 import stat
 import sys
 import tempfile
+import traceback
 import zipfile
 
 MAX_UPLOAD_BYTES = 64 * 1024 * 1024       # 64 MiB streaming upload
@@ -650,5 +651,6 @@ if __name__ == "__main__":
     except SystemExit:
         raise
     except Exception as exc:
+        traceback.print_exc(file=sys.stderr)
         print(f"home-files-request failed: {exc}", file=sys.stderr)
         respond({"status": "error", "error": "file_operation_failed"})
