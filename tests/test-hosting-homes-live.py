@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""Exercise real Linux identity and home isolation with disposable accounts."""
+import importlib.util
+import os
+from pathlib import Path
+import secrets
+import sqlite3
+import subprocess
+import tempfile
+import unittest
+
+SPEC = importlib.util.spec_from_file_location(
+    "provision_home", Path(__file__).resolve().parents[1] / "installer/provision-hosting-home.py"
+)
+PROVISION = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(PROVISION)
+
+
+class HostingHomeTests(unittest.TestCase):
+    def test_isolated_homes_and_collision(self):
+        self.assertEqual(os.geteuid(), 0, "Run this disposable Linux integration test as root")
+        with tempfile.TemporaryDirectory(prefix="bluecloude-home-qa-") as directory:
+            base = Path(directory)
+            base.chmod(0o711)
+            PROVISION.HOMES = base / "homes"
+            PROVISION.HOMES.mkdir(mode=0o755)
+            PROVISION.REGISTRY = base / "registry"
+            PROVISION.LOCK = base / "lock"
+            PROVISION.LOCK.touch(mode=0o644)
+            PROVISION.DATABASE = base / "qa.sqlite3"
+            first = 100000000000000 + secrets.randbelow(900000000000000)
+            ids = [first, first + 1, first + 2]
+            names = [f"bcacct-{i}" for i in ids]
+            for name in names:
+                self.assertIsNone(PROVISION.lookup(name))
+                self.assertFalse(PROVISION.group_exists(name))
+            with sqlite3.connect(PROVISION.DATABASE) as db:
+                db.executescript(
+                    "CREATE TABLE users(id INTEGER PRIMARY KEY, enabled INTEGER);"
+                    "CREATE TABLE hosting_accounts(user_id INTEGER PRIMARY KEY);"
+                )
+                db.executemany("INSERT INTO users VALUES (?,1)", [(i,) for i in ids])
+                db.executemany("INSERT INTO hosting_accounts VALUES (?)", [(i,) for i in ids])
+            PROVISION.DATABASE.chmod(0o600)
+            try:
+                a = PROVISION.provision(ids[0])
+                b = PROVISION.provision(ids[1])
+                self.assertNotEqual(a["uid"], b["uid"])
+                self.assertEqual(a, PROVISION.provision(ids[0]))
+                private = Path(a["home"]) / "synthetic.txt"
+                private.write_text("synthetic QA content", encoding="ascii")
+                private.chmod(0o644)
+                for name, file, expected in ((names[0], private, 0), (names[1], private, 1)):
+                    result = subprocess.run(
+                        ["/usr/sbin/runuser", "-u", name, "--", "/usr/bin/test", "-r", str(file)],
+                        check=False,
+                    )
+                    self.assertEqual(result.returncode, expected)
+                (PROVISION.HOMES / names[2]).symlink_to(base)
+                with self.assertRaisesRegex(ValueError, "unmanaged Linux identity or home collision"):
+                    PROVISION.provision(ids[2])
+                self.assertIsNone(PROVISION.lookup(names[2]))
+            finally:
+                for user_id, name in zip(ids[:2], names[:2]):
+                    account = PROVISION.lookup(name)
+                    if account and account.pw_dir == str(PROVISION.HOMES / name) and (
+                        account.pw_gecos == f"BlueCloude managed account {user_id}"
+                    ):
+                        subprocess.run(["/usr/sbin/userdel", "--", name], check=True)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

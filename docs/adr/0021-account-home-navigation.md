@@ -24,3 +24,9 @@ For this release, actual files still live in the existing managed per-domain dir
 The administrator-only account layout planner provides an explicit primary domain and proposed relative roots from a single owned-domain snapshot. Its accepted VM baseline is in PLAN.md. The durable registry must distinguish a proposed layout from an applied one. Only the applied layout may affect site inventory, file access or serving paths. A missing applied layout continues to resolve to the existing per-domain preview directory.
 
 The physical migration requires a journal under the common hosting mutation lock, a check of the source and destination against their recorded identity, and a rollback drill on a disposable account. Keep previous private snapshots inaccessible to a new owner. Update the implementation status and real VM evidence in PLAN.md as each acceptance gate is reached.
+
+### Physical-home decision points
+
+Use a root-controlled active mapping separate from the desired SQLite layout. Expose only its managed homes to service namespaces through explicit mounts. An account must be able to traverse its own home, while private snapshot directories stay under root-only storage. Evaluate bind mounts at the account-directory boundary so a document-root rename or atomic exchange remains visible to the serving processes. Avoid a bind mount on the document root itself, which pins an inode during file replacement.
+
+Rollback must preserve edits that arrived after a cutover. Under the shared hosting lock, compare the live revision against the journal, preserve changed content and restore the old route only after verifying the rollback source. Keep per-site PHP process isolation and operator-managed sites outside this mapping. Finish and test synchronized cutover before enabling active-root changes in the UI.
