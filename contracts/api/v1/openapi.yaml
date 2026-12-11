@@ -606,6 +606,41 @@ paths:
               additionalProperties: false
               properties: {}
 
+  /admin/preview-sites:
+    get:
+      operationId: listPreviewSites
+      description: Administrator-only read-only inventory of root-configured local static preview websites. Configuration is not a health check.
+      security:
+      - sessionCookie: []
+      responses:
+        '200':
+          description: Configured preview sites
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [sites, listener]
+                properties:
+                  listener:
+                    type: string
+                    example: '127.0.0.1:8080'
+                  sites:
+                    type: array
+                    items:
+                      type: object
+                      required: [domain, document_root]
+                      properties:
+                        domain:
+                          type: string
+                        document_root:
+                          type: string
+        '401':
+          description: Authentication required
+        '403':
+          description: Administrator role required
+        '503':
+          description: Unsafe or unavailable preview inventory
+
 components:
   securitySchemes:
     sessionCookie:

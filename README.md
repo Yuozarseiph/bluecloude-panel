@@ -2,13 +2,13 @@
 
 A lightweight, self-hosted web hosting control panel built with Go and React.
 
-**Current development target:** v0.4.0 — Phase 1.2–1.3 account management and monitoring preview. v0.4.0 deployment and acceptance are pending; this is not a production release.
+**Current development target:** v0.4.1 — Phase 1.2–1.4 management, monitoring and local static hosting preview. v0.4.1 deployment and acceptance are pending; this is not a production release.
 
 The unprivileged Go HTTPS API embeds a React interface and communicates with a separate privileged Go agent using a Unix socket. SQLite stores identity state outside the release directory. No PHP, Laravel, Composer, Nginx or Apache is required for the panel itself.
 
 ## Status and scope
 
-The preview implements first-administrator setup, Argon2id passwords, login/logout, persistent sessions, role enforcement for agent access, CSRF, login throttling, audit events, real account management, role/status changes, password reset/change, bulk session revocation and on-demand host metrics. The header remains visible while scrolling. Physical account deletion, individual session listing, general service management, site provisioning, forgotten-admin recovery, TOTP and further hardening remain planned. See `PLAN.md` for verified evidence and outstanding acceptance gates. **Keep the panel bound to loopback and access via SSH.**
+The preview implements first-administrator setup, Argon2id passwords, login/logout, persistent sessions, role enforcement for agent access, CSRF, login throttling, audit events, real account management, role/status changes, password reset/change, bulk session revocation and on-demand host metrics. The header remains visible while scrolling and all workspace pages use the full available width. Physical account deletion, individual session listing, general service management, site provisioning, forgotten-admin recovery, TOTP and further hardening remain planned. See `PLAN.md` for verified evidence and outstanding acceptance gates. **Keep the panel bound to loopback and access via SSH.**
 
 ## Requirements
 
@@ -27,7 +27,7 @@ sudo bash installer/install.sh
 
 The installer builds unprivileged, uses Node v22.24.0 and Go 1.27.5, checks the frontend lock and verified Go checksum manifest, creates a private SQLite directory and asks for the first administrator username (default `admin`), password and confirmation. Choose a password at least 15 characters long and no more than 256 UTF-8 bytes. Input is hidden, never passed as a command argument or saved to Git. The default HTTPS port is 8443; `sudo PANEL_PORT=9443 bash installer/install.sh` selects another port for initial installation. Installation failure attempts to remove newly created panel files and accounts; APT packages can remain.
 
-## Upgrade from v0.3.0
+## Upgrade from v0.4.0
 
 From the regular SSH user, on the development VM only:
 
@@ -74,13 +74,13 @@ The root Go module remains the dependency-free baseline; the full authenticated 
 
 ## Rollback
 
-For an existing upgraded development VM with the retained v0.3.0 release:
+For an existing upgraded development VM with the retained v0.4.0 release:
 
 ```bash
 sudo bash installer/rollback.sh
 ```
 
-**This restores authenticated v0.3.0.** It retains the SQLite database and archives the inactive authenticated release. It is not a production rollback mechanism or a database restore. Keep a VM checkpoint and an independent backup as appropriate. Keep both versions loopback-only.
+**This restores authenticated v0.4.0.** It retains the SQLite database and archives the inactive authenticated release. It is not a production rollback mechanism or a database restore. Keep a VM checkpoint and an independent backup as appropriate. Keep both versions loopback-only.
 
 ## Repository and installed paths
 
@@ -109,3 +109,21 @@ sudo -u hosting-panel-api /opt/hosting-panel/current/bin/panel-cli status
 ```
 
 The status CLI reports public API health without bypassing authentication. The integrated preview keeps the agent protocol at 0.2.0. Public release, signed artifacts, full dependency security review and commercial licensing are not finalized.
+
+
+## Optional local static hosting preview (development VM only)
+
+The web hosting preview is deliberately separate from the control plane. It does not change the default Nginx service, panel TLS, SQLite schema, agent, or firewall. A root operator runs the explicit setup/create utility; the API exposes an administrator-only read-only inventory. This is not tenant provisioning, PHP hosting, public DNS or certificate management.
+
+Install the Ubuntu `nginx` package if it is absent. On a dedicated development VM, the distribution package may start its default Nginx service on port 80. Check the service and disable it only if newly installed for this preview and not needed. Never disable a pre-existing web server automatically.
+
+```bash
+sudo bash installer/preview-sites.sh setup
+sudo bash installer/preview-sites.sh create demo.test
+curl --noproxy '*' -fsS -H 'Host: demo.test' http://127.0.0.1:8080/
+bash tests/test-preview-nginx.sh
+```
+
+The separate `bluecloude-preview-nginx.service` runs unprivileged as `www-data`, listens only on `127.0.0.1:8080`, and serves root-owned generated static pages under `/var/lib/bluecloude-preview-sites/`. The command validates lowercase `.test` names, rejects existing paths, tests the configuration before reload and verifies the actual response; if site creation fails, its newly created files are removed and the prior configuration is reloaded. Setup is explicit and repeatable when the installed configuration is unchanged; it refuses to overwrite an unknown existing unit or configuration. There is no upload, arbitrary config editing, PHP, deletion, user ownership or tenant isolation in this preview. A site is shown in Domains as **configured**, not healthy. Stop the optional preview with `sudo systemctl disable --now bluecloude-preview-nginx.service` (retains files). Panel rollback does not stop or delete preview sites.
+
+For a browser check use an SSH local forward to port 8080 and a local development hosts-file entry mapping `demo.test` to `127.0.0.1`. Do not expose either listener publicly.

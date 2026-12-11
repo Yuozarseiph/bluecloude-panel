@@ -5,7 +5,7 @@ set -Eeuo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd "$ROOT"
 [[ $# == 0 ]] || { echo 'Usage: bash tests/test-auth-live.sh' >&2; exit 1; }
-[[ $(cat /etc/hosting-panel/phase0-installed) == 0.4.0 ]]
+[[ $(cat /etc/hosting-panel/phase0-installed) == 0.4.1 ]]
 sudo bash tests/test-vm.sh
 port=$(cat /etc/hosting-panel/port)
 [[ $port =~ ^[0-9]{4,5}$ ]]
@@ -71,6 +71,10 @@ try:
     r=expect(call('GET','agent/ping',cookie=cookie),200,'real privileged agent connection')
     assert r[1]['status']=='ok' and r[1]['agent_version']=='0.2.0'
     expect(call('GET','admin/users'),401,'anonymous users denied')
+    expect(call('GET','admin/preview-sites'),401,'anonymous preview inventory denied')
+    sites=expect(call('GET','admin/preview-sites',cookie=cookie),200,'read actual preview inventory')[1]
+    assert sites['listener']=='127.0.0.1:8080' and isinstance(sites['sites'],list)
+    print('Configured preview domains:', ', '.join(s['domain'] for s in sites['sites']) or '(none)',flush=True)
     m=expect(call('GET','admin/metrics',cookie=cookie),200,'real Linux metrics')[1]
     assert 0<=m['cpu_percent']<=100 and 0<=m['memory_available']<=m['memory_total'] and 0<m['disk_total'] and 0<=m['disk_available']<=m['disk_total'] and m['hostname']
     fixture='qa-'+secrets.token_hex(6)
@@ -83,7 +87,7 @@ try:
         uc=u[2].split(';',1)[0]
         us=expect(call('GET','auth/session',cookie=uc),200,'normal-user session')[1]
         assert us['role']=='user'
-        for path in ('admin/users','admin/audit','admin/metrics','agent/ping'):
+        for path in ('admin/users','admin/audit','admin/metrics','admin/preview-sites','agent/ping'):
             expect(call('GET',path,cookie=uc),403,'normal user denied '+path)
         expect(call('POST','admin/users/update',{'id':uid,'role':'admin','enabled':True},cookie=uc,csrf=us['csrf_token']),403,'role escalation denied')
         new_password=secrets.token_urlsafe(32)
