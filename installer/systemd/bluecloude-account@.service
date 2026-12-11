@@ -17,5 +17,5 @@ PrivateDevices=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ReadWritePaths=/home /etc /var/lib/hosting-panel-homes /var/lib/bluecloude-preview-sites /run/lock
-RestrictAddressFamilies=AF_UNIX
+RestrictAddressFamilies=AF_UNIX AF_INET
 UMask=0022
