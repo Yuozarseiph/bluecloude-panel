@@ -260,10 +260,12 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 		}
 		res, werr := callMariaDBWorker(ctx, "create", targetUID, x.Suffix)
 		if werr != nil {
-			_, _ = m.store.DeleteHostingDatabase(ctx, d, true, ident, time.Now())
+			// Retain the failed tracking record so partial MariaDB state is never orphaned.
+			_, _ = m.store.SetHostingDatabaseState(ctx, d, admin, ident, "failed", time.Now())
 			authStatus(w, 503, "mariadb_unavailable")
 			return true
 		}
+		_, _ = m.store.SetHostingDatabaseState(ctx, d, admin, ident, "active", time.Now())
 		send(w, 201, map[string]any{
 			"db_name":  res.DBName,
 			"db_user":  res.DBUser,
@@ -301,13 +303,17 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 			return true
 		}
 		defer lock.Close()
-		ownerID, e := m.store.DeleteHostingDatabase(ctx, d, admin, x.DBName, time.Now())
+		// Transition to 'deleting' FIRST so a worker failure never drops the tracking record.
+		ownerID, e := m.store.SetHostingDatabaseState(ctx, d, admin, x.DBName, "deleting", time.Now())
 		if e != nil {
 			return fail(e)
 		}
 		if _, werr := callMariaDBWorker(ctx, "drop", ownerID, parts[2]); werr != nil {
 			authStatus(w, 503, "mariadb_unavailable")
 			return true
+		}
+		if _, e = m.store.DeleteHostingDatabase(ctx, d, admin, x.DBName, time.Now()); e != nil {
+			return fail(e)
 		}
 		authStatus(w, 200, "ok")
 		return true

@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 [[ $EUID == 0 ]] || { echo 'Run with sudo on the test VM'; exit 1; }
-[[ $(cat /etc/hosting-panel/phase0-installed) == 0.5.22 ]] || { echo 'FAIL: installed release marker' >&2; exit 1; }
-[[ $(readlink -f /opt/hosting-panel/current) == /opt/hosting-panel/releases/0.5.22 ]] || { echo 'FAIL: installed release path' >&2; exit 1; }
-echo 'Release metadata: 0.5.22 (OK)'
+[[ $(cat /etc/hosting-panel/phase0-installed) == 0.5.23 ]] || { echo 'FAIL: installed release marker' >&2; exit 1; }
+[[ $(readlink -f /opt/hosting-panel/current) == /opt/hosting-panel/releases/0.5.23 ]] || { echo 'FAIL: installed release path' >&2; exit 1; }
+echo 'Release metadata: 0.5.23 (OK)'
 port=$(cat /etc/hosting-panel/port)
 [[ $port =~ ^[0-9]{4,5}$ ]] || exit 1
 url=https://127.0.0.1:$port
@@ -21,8 +21,8 @@ status(){ curl --noproxy '*' --cacert "$cert" -sS --max-time 8 -o /dev/null -w '
 [[ $(stat -c '%U:%G:%a' /var/lib/hosting-panel/panel.sqlite3) == hosting-panel-api:hosting-panel-api:600 ]]
 [[ $(status /api/v1/admin/hosting) == 401 ]]
 [[ $(status /api/v1/account/sites) == 401 ]]
-runuser -u hosting-panel-api -- python3 -c 'import sqlite3; c=sqlite3.connect("file:/var/lib/hosting-panel/panel.sqlite3?mode=ro",uri=True); assert c.execute("select max(version) from schema_migrations").fetchone()==(7,)'
-echo 'PASS: hosting schema v7 and anonymous hosting denial.'
+runuser -u hosting-panel-api -- python3 -c 'import sqlite3; c=sqlite3.connect("file:/var/lib/hosting-panel/panel.sqlite3?mode=ro",uri=True); assert c.execute("select max(version) from schema_migrations").fetchone()==(8,)'
+echo 'PASS: hosting schema v8 and anonymous hosting denial.'
 echo 'Anonymous API denied; private SQLite permissions OK.' 
 [[ $(stat -c '%U:%G:%a' /run/hosting-panel/site-create.sock) == root:hosting-panel-api:660 ]]
 runuser -u nobody -- python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); r=s.connect_ex("/run/hosting-panel/site-create.sock"); sys.exit(0 if r==13 else 1)'
@@ -62,4 +62,4 @@ panel_domain=$(cat /etc/hosting-panel/panel-domain)
 [[ $(curl --noproxy '*' --cacert "$cert" --resolve "$panel_domain:$port:127.0.0.1" -sS --max-time 8 -o /dev/null -w '%{http_code}' "https://$panel_domain:$port/api/v1/auth/session") == 401 ]]
 [[ $(curl --noproxy '*' --cacert "$cert" -H 'Host: unconfigured.invalid' -sS --max-time 8 -o /dev/null -w '%{http_code}' "$url/") == 403 ]]
 echo 'PASS: reserved named panel TLS and Host policy; loopback recovery retained.'
-echo 'v0.5.22 VM smoke checks passed. Run tests/test-auth-live.sh for authenticated checks.'
+echo 'v0.5.23 VM smoke checks passed. Run tests/test-auth-live.sh for authenticated checks.'

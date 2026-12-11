@@ -5,7 +5,7 @@ ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 BASE=/opt/hosting-panel
 ETC=/etc/hosting-panel
 PORT=${PANEL_PORT:-8443}
-readonly PANEL_RELEASE_VERSION=0.5.22
+readonly PANEL_RELEASE_VERSION=0.5.23
 readonly PANEL_NODE_VERSION=v22.24.0
 UNITS=(hosting-panel-agent.socket hosting-panel-agent.service hosting-panel-api.service)
 fail(){ printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -26,11 +26,12 @@ if [[ -f $ETC/phase0-installed && -L $BASE/current ]]; then
     bash "$ROOT/installer/provision-panel-domain.sh"
     bash "$ROOT/installer/provision-nginx.sh"
     bash "$ROOT/installer/install-site-worker.sh" "$BASE/releases/$PANEL_RELEASE_VERSION"
+    bash "$ROOT/installer/provision-mariadb.sh"
     if ! bash "$ROOT/installer/provision-php-preview.sh" setup; then
-        systemctl enable --now bluecloude-site-create.socket
+        systemctl enable --now bluecloude-site-create.socket bluecloude-static-publish.socket bluecloude-mariadb.socket
         fail 'PHP preview provisioning failed; the installed panel and static hosting remain available.'
     fi
-    systemctl enable --now bluecloude-site-create.socket
+    systemctl enable --now bluecloude-site-create.socket bluecloude-static-publish.socket bluecloude-mariadb.socket
     exit 0
 fi
 [[ ! -e $BASE && ! -L $BASE && ! -e $ETC && ! -L $ETC && ! -e /var/lib/hosting-panel && ! -L /var/lib/hosting-panel ]] || fail 'Existing or partial installation detected.'
@@ -92,7 +93,7 @@ curl --proto '=https' --tlsv1.2 -fsSL --retry 2 "$node_url/$node_file" -o "$stag
 install -d -m 0755 "$stage/node"
 tar -xJf "$stage/$node_file" -C "$stage/node" --strip-components=1 --no-same-owner
 BUILD_PATH="$stage/node/bin:/usr/local/bin:/usr/bin:/bin"
-build(){ runuser -u hosting-panel-build -- env HOME="$stage/home" PATH="$BUILD_PATH" GOTOOLCHAIN=go1.27.5 CGO_ENABLED=0 "$@"; }
+build(){ runuser -u hosting-panel-build -- env HOME="$stage/home" PATH="$BUILD_PATH" GOTOOLCHAIN=go1.27.5 CGO_ENABLED=0 ${HTTPS_PROXY:+HTTPS_PROXY="$HTTPS_PROXY"} ${https_proxy:+https_proxy="$https_proxy"} ${HTTP_PROXY:+HTTP_PROXY="$HTTP_PROXY"} ${http_proxy:+http_proxy="$http_proxy"} ${NO_PROXY:+NO_PROXY="$NO_PROXY"} "$@"; }
 cd "$stage/work"
 build bash -c 'source installer/prepare-auth-go.sh'
 # Seal the privileged executable and its contracts before npm can run.
@@ -151,7 +152,7 @@ printf '%s\n' "$PANEL_RELEASE_VERSION" > "$ETC/phase0-installed"
 rm -rf -- "$stage"
 stage=''
 trap - EXIT INT TERM
-printf '\nBlueCloude v0.5.22 installed: https://127.0.0.1:%s\nAdministrator configured. Keep access local.\n' "$PORT"
+printf '\nBlueCloude v0.5.23 installed: https://127.0.0.1:%s\nAdministrator configured. Keep access local.\n' "$PORT"
 
 bash "$ROOT/installer/provision-panel-domain.sh"
 if ! bash "$ROOT/installer/provision-nginx.sh"; then
@@ -160,8 +161,9 @@ if ! bash "$ROOT/installer/provision-nginx.sh"; then
 fi
 
 bash "$ROOT/installer/install-site-worker.sh" "$release"
+bash "$ROOT/installer/provision-mariadb.sh"
 if ! bash "$ROOT/installer/provision-php-preview.sh" setup; then
-    systemctl enable --now bluecloude-site-create.socket
+    systemctl enable --now bluecloude-site-create.socket bluecloude-static-publish.socket bluecloude-mariadb.socket
     fail 'PHP preview provisioning failed; the installed panel and static hosting remain available.'
 fi
-systemctl enable --now bluecloude-site-create.socket bluecloude-static-publish.socket
+systemctl enable --now bluecloude-site-create.socket bluecloude-static-publish.socket bluecloude-mariadb.socket

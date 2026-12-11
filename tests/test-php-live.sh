@@ -8,7 +8,7 @@ require_peer=${1:-}
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 source "$ROOT/panel-agent/drivers/nginx/preview-config.sh"
 base=/etc/hosting-panel; registry=$base/preview-php-enabled
-[[ $(cat "$base/phase0-installed") == 0.5.22 ]] || fail 'Expected v0.5.22.'
+[[ $(cat "$base/phase0-installed") == 0.5.23 ]] || fail 'Expected v0.5.23.'
 shopt -s nullglob
 entries=("$registry"/*); (( ${#entries[@]} > 0 )) || fail 'No enabled PHP runtime; enable the local pilot before acceptance.'
 [[ $require_peer != --require-peer || ${#entries[@]} -ge 2 ]] || fail 'Two independently enabled PHP sites are required.'

@@ -4,7 +4,7 @@ import type { Identity } from './identity';
 import t from './locales/en.json';
 
 type Account = { user_id: number; login: string; enabled: boolean; max_databases: number; used_databases: number };
-type DatabaseRow = { db_name: string; user_id: number; login: string; db_user: string; created_at: number };
+type DatabaseRow = { db_name: string; user_id: number; login: string; db_user: string; state: string; created_at: number };
 type CreatedCredentials = { db_name: string; db_user: string; host: string; password: string };
 
 const suffixPattern = /^[a-z0-9][a-z0-9_]{0,19}$/;
@@ -217,7 +217,7 @@ export function DatabasesPanel({
             <table className="w-full text-sm">
               <thead className="text-muted">
                 <tr>
-                  {[t.db_name, t.db_user, ...(admin ? [t.hosting_owner] : []), t.hosting_actions].map((h) => (
+                  {[t.db_name, t.db_user, t.hosting_state, ...(admin ? [t.hosting_owner] : []), t.hosting_actions].map((h) => (
                     <th key={h} scope="col" className="p-3 text-start">{h}</th>
                   ))}
                 </tr>
@@ -227,6 +227,7 @@ export function DatabasesPanel({
                   <tr key={r.db_name} className="border-t border-border">
                     <td className="p-3 break-all">{r.db_name}</td>
                     <td className="p-3 break-all text-muted">{r.db_user}</td>
+                    <td className="p-3 text-muted">{r.state}</td>
                     {admin && <td className="p-3">{r.login}</td>}
                     <td className="p-3">
                       <button

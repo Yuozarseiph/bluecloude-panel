@@ -208,16 +208,26 @@ func TestHostingPackages(t *testing.T) {
 	if len(dbs) != 0 {
 		t.Fatalf("expected empty databases list: %+v", dbs)
 	}
-	// Database create, duplicate conflict, quota enforcement, and delete
+	// Database create (creating -> active -> deleting -> deleted), duplicate conflict, quota enforcement
 	dbName := "bc_2_app"
 	check(s.CreateHostingDatabase(ctx, ud, false, a, dbName, dbName, now), nil)
 	check(s.CreateHostingDatabase(ctx, ud, false, a, dbName, dbName, now), ErrAccountConflict)
 	dbs, e = s.ListHostingDatabases(ctx, ud, false, now)
 	check(e, nil)
-	if len(dbs) != 1 || dbs[0].DBName != dbName {
-		t.Fatalf("expected 1 database: %+v", dbs)
+	if len(dbs) != 1 || dbs[0].DBName != dbName || dbs[0].State != "creating" {
+		t.Fatalf("expected 1 creating database: %+v", dbs)
 	}
-	ownerID, e := s.DeleteHostingDatabase(ctx, ud, false, dbName, now)
+	ownerID, e := s.SetHostingDatabaseState(ctx, ud, false, dbName, "active", now)
+	check(e, nil)
+	if ownerID != a {
+		t.Fatalf("unexpected ownerID %d want %d", ownerID, a)
+	}
+	ownerID, e = s.SetHostingDatabaseState(ctx, ud, false, dbName, "deleting", now)
+	check(e, nil)
+	if ownerID != a {
+		t.Fatalf("unexpected ownerID %d want %d", ownerID, a)
+	}
+	ownerID, e = s.DeleteHostingDatabase(ctx, ud, false, dbName, now)
 	check(e, nil)
 	if ownerID != a {
 		t.Fatalf("unexpected ownerID %d want %d", ownerID, a)

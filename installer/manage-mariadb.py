@@ -78,12 +78,15 @@ def main() -> int:
         # Alphanumeric-only token avoids SQL quoting edge cases completely.
         alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
         password = "".join(secrets.choice(alphabet) for _ in range(32))
+        # CRITICAL: In MariaDB database-level GRANT statements, unescaped '_'
+        # acts as a single-character LIKE wildcard. Escape '_' as '\_'.
+        escaped_db = ident.replace("_", r"\_")
         sql = (
             f"CREATE DATABASE `{ident}` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;\n"
             f"CREATE USER '{ident}'@'localhost' IDENTIFIED BY '{password}';\n"
             f"CREATE USER '{ident}'@'127.0.0.1' IDENTIFIED BY '{password}';\n"
-            f"GRANT ALL PRIVILEGES ON `{ident}`.* TO '{ident}'@'localhost';\n"
-            f"GRANT ALL PRIVILEGES ON `{ident}`.* TO '{ident}'@'127.0.0.1';\n"
+            f"GRANT ALL PRIVILEGES ON `{escaped_db}`.* TO '{ident}'@'localhost';\n"
+            f"GRANT ALL PRIVILEGES ON `{escaped_db}`.* TO '{ident}'@'127.0.0.1';\n"
             "FLUSH PRIVILEGES;\n"
         )
         run_sql(sql)

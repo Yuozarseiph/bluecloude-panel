@@ -60,12 +60,40 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="bc-mariadb-live-") as tmp:
         db_path = pathlib.Path(tmp) / "fixture.sqlite3"
         make_fixture_db(db_path)
-        created_a = created_b = False
+        created_a = created_b = created_lookalike = False
+        lookalike_db = f"bc_{ACCT_A}_axb"
         try:
-            a = run_json([sys.executable, "-I", str(MANAGE), "create", str(ACCT_A), "alpha", "--db", str(db_path)])
+            a = run_json([sys.executable, "-I", str(MANAGE), "create", str(ACCT_A), "a_b", "--db", str(db_path)])
             created_a = True
             b = run_json([sys.executable, "-I", str(MANAGE), "create", str(ACCT_B), "beta", "--db", str(db_path)])
             created_b = True
+
+            # Verify exact escaped GRANT syntax (underscore escaped as \_, no wildcard).
+            for host in ("localhost", "127.0.0.1"):
+                grants = subprocess.run(
+                    ["mariadb", "--batch", "--skip-column-names", "-e", f"SHOW GRANTS FOR '{a['db_user']}'@'{host}';"],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                ).stdout
+                expected_escaped = a["db_name"].replace("_", r"\_")
+                assert f"`{expected_escaped}`.*" in grants, f"Unescaped wildcard grant for {host}: {grants!r}"
+                assert "GRANT OPTION" not in grants and "FILE" not in grants, f"Excessive grant: {grants!r}"
+
+            # Create an adversarial lookalike schema (bc_999901_axb) that would match
+            # an unescaped '_' wildcard in bc_999901_a_b!
+            subprocess.run(
+                [
+                    "mariadb",
+                    "--batch",
+                    "-e",
+                    f"CREATE DATABASE `{lookalike_db}`; CREATE TABLE `{lookalike_db}`.trap (v VARCHAR(32)); INSERT INTO `{lookalike_db}`.trap VALUES ('secret');",
+                ],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            created_lookalike = True
 
             # Tenant A can write and read its own database.
             ok = tenant_query(
@@ -75,6 +103,10 @@ def main() -> int:
                 "CREATE TABLE t (v VARCHAR(32)); INSERT INTO t VALUES ('ok'); SELECT v FROM t;",
             )
             assert ok.returncode == 0 and ok.stdout.strip() == "ok", f"Tenant A own query failed: {ok.stderr}"
+
+            # Tenant A MUST be denied access to the underscore-wildcard lookalike schema!
+            wildcard_probe = tenant_query(a["db_user"], a["password"], lookalike_db, "SELECT * FROM trap;")
+            assert wildcard_probe.returncode != 0, "SECURITY FAILURE: Tenant A accessed underscore-wildcard lookalike schema!"
 
             # Tenant B can write its own database.
             ok_b = tenant_query(
@@ -92,12 +124,14 @@ def main() -> int:
             assert sysdb.returncode != 0, "SECURITY FAILURE: Tenant A read mysql.user!"
 
             print(
-                f"PASS: MariaDB loopback-only (127.0.0.1:3306) and cross-tenant SQL isolation verified "
-                f"({a['db_name']} vs {b['db_name']})."
+                f"PASS: MariaDB loopback-only (127.0.0.1:3306), escaped GRANTs, lookalike wildcard denial "
+                f"({a['db_name']} vs {lookalike_db}) and cross-tenant SQL isolation verified."
             )
         finally:
+            if created_lookalike:
+                subprocess.run(["mariadb", "--batch", "-e", f"DROP DATABASE IF EXISTS `{lookalike_db}`;"], check=False)
             if created_a:
-                run_json([sys.executable, "-I", str(MANAGE), "drop", str(ACCT_A), "alpha", "--db", str(db_path)])
+                run_json([sys.executable, "-I", str(MANAGE), "drop", str(ACCT_A), "a_b", "--db", str(db_path)])
             if created_b:
                 run_json([sys.executable, "-I", str(MANAGE), "drop", str(ACCT_B), "beta", "--db", str(db_path)])
     return 0

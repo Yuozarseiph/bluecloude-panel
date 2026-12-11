@@ -75,6 +75,7 @@ type HostingDatabase struct {
 	UserID    int64  `json:"user_id"`
 	Login     string `json:"login"`
 	DBUser    string `json:"db_user"`
+	State     string `json:"state"`
 	CreatedAt int64  `json:"created_at"`
 }
 type HostingInventory struct {
@@ -394,14 +395,14 @@ func (s *Store) ListHostingDatabases(ctx context.Context, d [32]byte, admin bool
 	if e != nil {
 		return out, e
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT db.db_name,u.id,u.login_name,db.db_user,db.created_at FROM hosting_databases db JOIN users u ON u.id=db.user_id WHERE (? OR u.id=?) ORDER BY db.db_name LIMIT 201`, admin, a.ID)
+	rows, e := tx.QueryContext(ctx, `SELECT db.db_name,u.id,u.login_name,db.db_user,db.state,db.created_at FROM hosting_databases db JOIN users u ON u.id=db.user_id WHERE (? OR u.id=?) ORDER BY db.db_name LIMIT 201`, admin, a.ID)
 	if e != nil {
 		return out, e
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var v HostingDatabase
-		if e = rows.Scan(&v.DBName, &v.UserID, &v.Login, &v.DBUser, &v.CreatedAt); e != nil {
+		if e = rows.Scan(&v.DBName, &v.UserID, &v.Login, &v.DBUser, &v.State, &v.CreatedAt); e != nil {
 			return out, e
 		}
 		out = append(out, v)
@@ -409,8 +410,8 @@ func (s *Store) ListHostingDatabases(ctx context.Context, d [32]byte, admin bool
 	return out, rows.Err()
 }
 
-// CreateHostingDatabase reserves a managed database name under the account's
-// max_databases quota. Ordinary users may only create for themselves.
+// CreateHostingDatabase reserves a managed database name in 'creating' state
+// under the account's max_databases quota. Ordinary users may only create for themselves.
 func (s *Store) CreateHostingDatabase(ctx context.Context, d [32]byte, admin bool, targetUserID int64, dbName, dbUser string, now time.Time) error {
 	if len(dbName) > 32 || len(dbUser) > 32 || !hostingDBIdent.MatchString(dbName) || !hostingDBIdent.MatchString(dbUser) {
 		return ErrHostingInput
@@ -448,7 +449,7 @@ func (s *Store) CreateHostingDatabase(ctx context.Context, d [32]byte, admin boo
 	if usedDBs >= maxDBs {
 		return ErrHostingQuota
 	}
-	if _, e = tx.ExecContext(ctx, `INSERT INTO hosting_databases(db_name,user_id,db_user,created_at) VALUES (?,?,?,?)`, dbName, uid, dbUser, now.Unix()); e != nil {
+	if _, e = tx.ExecContext(ctx, `INSERT INTO hosting_databases(db_name,user_id,db_user,state,created_at) VALUES (?,?,?,'creating',?)`, dbName, uid, dbUser, now.Unix()); e != nil {
 		return e
 	}
 	if e = audit(ctx, tx, a.ID, uid, "hosting.database.create", now.Unix()); e != nil {
@@ -457,7 +458,45 @@ func (s *Store) CreateHostingDatabase(ctx context.Context, d [32]byte, admin boo
 	return tx.Commit()
 }
 
-// DeleteHostingDatabase removes a managed database record after verifying ownership.
+// SetHostingDatabaseState transitions a managed database's durable lifecycle
+// state after verifying ownership. Preserves the tracking record across worker failures.
+func (s *Store) SetHostingDatabaseState(ctx context.Context, d [32]byte, admin bool, dbName, state string, now time.Time) (int64, error) {
+	if len(dbName) > 32 || !hostingDBIdent.MatchString(dbName) {
+		return 0, ErrHostingInput
+	}
+	switch state {
+	case "active", "deleting", "failed":
+	default:
+		return 0, ErrHostingInput
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return 0, e
+	}
+	defer tx.Rollback()
+	a, _, e := actor(ctx, tx, d, admin, now.Unix())
+	if e != nil {
+		return 0, e
+	}
+	var ownerID int64
+	e = tx.QueryRowContext(ctx, `SELECT user_id FROM hosting_databases WHERE db_name=?`, dbName).Scan(&ownerID)
+	if errors.Is(e, sql.ErrNoRows) {
+		return 0, ErrAccountNotFound
+	}
+	if e != nil {
+		return 0, e
+	}
+	if !admin && ownerID != a.ID {
+		return 0, ErrForbidden
+	}
+	if _, e = tx.ExecContext(ctx, `UPDATE hosting_databases SET state=? WHERE db_name=?`, state, dbName); e != nil {
+		return 0, e
+	}
+	return ownerID, tx.Commit()
+}
+
+// DeleteHostingDatabase removes a managed database record after verifying ownership
+// and after the MariaDB drop has been confirmed.
 func (s *Store) DeleteHostingDatabase(ctx context.Context, d [32]byte, admin bool, dbName string, now time.Time) (int64, error) {
 	if len(dbName) > 32 || !hostingDBIdent.MatchString(dbName) {
 		return 0, ErrHostingInput
