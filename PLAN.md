@@ -10,7 +10,7 @@ Architecture: React/TypeScript/Vite/Tailwind/Lucide UI, unprivileged Go HTTPS AP
 
 ## 2. Current checkpoint — Phase 0 / v0.2.0 alpha
 
-**Status: OPEN — final foundation acceptance. Phase 1.1 design preparation may proceed; implementation and deployment remain gated.**
+**Status: Foundation remains OPEN for final acceptance. The owner authorized starting Phase 1.1 implementation in parallel; no authenticated release may be deployed or certified until the open gates pass.**
 
 ### Verified from the owner's reported terminal output
 
@@ -40,8 +40,8 @@ Architecture: React/TypeScript/Vite/Tailwind/Lucide UI, unprivileged Go HTTPS AP
 - [x] Public GitHub Actions listing checked on 2026-12-11: Foundation CI #4 at `55bf898` completed successfully (as did the three earlier runs). This CI used the previous fallback dependency installation logic, so a new CI run is required after locking dependencies.
 - [x] Owner exported the installed lockfile, verified the recorded SHA-256, committed it, and pulled `ed624d8954c5bcb09882a3c9786850f62fc3ebdf`. The exact lockfile contents were not provided to the development container.
 - [x] At `ed624d8`, owner reran VM smoke and independent foundation tests: exit 0 for both; Go race/unit/contract and vet; Vitest 3/3; live Playwright 1/1. Previous public CI verification reported Foundation CI #5 green for that commit.
-- [ ] **Security blocker:** owner ran `npm audit --package-lock-only` and reported three vulnerable packages (one moderate, two critical). The Vitest development dependency tree contains `@vitest/mocker` (GHSA-82fw-gwwq-j7x9, GHSA-qxg6-89mg-rqv8) and `tinypool` (GHSA-5gmw-xhrv-c9v3, GHSA-85c8-ppgw-ccpr). This does not establish a compromise or an exposed production endpoint. Do not run `npm audit fix --force`.
-- [ ] Replace the three existing Vitest assertions with native Node.js unit tests, remove obsolete Vitest files and refresh the existing tracked lockfile without forced updates. Keep Playwright. Confirm all three tests, TypeScript/Vite build, audit, dependency diff, and new CI before acceptance. No new runtime dependency is introduced.
+- [x] **Historical security finding (resolved in workstation audit):** owner ran `npm audit --package-lock-only` and reported three vulnerable packages (one moderate, two critical). The Vitest development dependency tree contains `@vitest/mocker` (GHSA-82fw-gwwq-j7x9, GHSA-qxg6-89mg-rqv8) and `tinypool` (GHSA-5gmw-xhrv-c9v3, GHSA-85c8-ppgw-ccpr). This does not establish a compromise or an exposed production endpoint. Do not run `npm audit fix --force`.
+- [x] Owner reported the replacement native Node tests passed 3/3, obsolete Vitest source/config removed, lockfile refreshed without force, `npm audit --package-lock-only` and `npm ci` both reported zero vulnerabilities, and TypeScript/Vite production build succeeded. Installed dependency count dropped from 173 to 138; JS/CSS output names and displayed sizes matched the previous VM build. The security patch commit ID and updated lockfile SHA-256 have not been supplied; new CI and fresh installation remain pending.
 - [ ] Verify CI after the security change, review dependency/toolchain security and verify a clean-VM installation from the corrected Git source with the newly committed lockfile. Keep the existing working VM intact.
 - [ ] Verify remaining English documentation coverage, including the legacy Persian roadmap. General cross-version update and explicit rollback commands remain pending; the current updater is phase-0-specific.
 - [ ] Confirm reboot evidence, review phase security/documentation checklist, and obtain owner acceptance. Create `BlueCloude-v0.2.0-Foundation` checkpoint without deleting the clean Ubuntu checkpoint.
@@ -56,11 +56,17 @@ Architecture: React/TypeScript/Vite/Tailwind/Lucide UI, unprivileged Go HTTPS AP
 
 - Security patch local verification: all three migrated Node.js unit tests passed using Node v22.16.0 and npm 10.9.2 against the existing API parser. CI YAML parsed successfully. The actual updated lockfile, fresh npm audit, full UI build, Node v22.24.0 test run and clean VM installation have not yet been verified.
 
+- Phase 1.1.1 development verification: reconstructed checkout (not a verified remote checkout), Go 1.23.2 `go test -race ./...` and `go vet ./...` passed. The tagged integration tests compile with `CGO_ENABLED=0` when selected without executing them. Python SQLite 3.46.1 independently exercised the actual SQL migration, uniqueness/role/login constraints, token length, foreign keys, deletion behavior, transactional DDL rollback, reopen and integrity check successfully. Bash syntax passed. The modernc driver and Go 1.27.5 cannot be downloaded in this development environment (DNS/network unavailable); the Go SQLite integration suite, dependency graph/security review and runtime deployment are not yet verified.
+
 ### Immediate next step
 
-Resolve the development dependency audit blocker first. On the workstation, remove `panel-ui/src/api.test.ts` and `panel-ui/vitest.config.ts` after applying the replacement test files, then use `npm install --package-lock-only --ignore-scripts --no-audit --no-fund` to update the existing lockfile. Review the diff, run `npm audit --package-lock-only --audit-level=moderate`, `npm ci`, `npm test` and `npm run build` separately. Confirm the three vulnerable package names are absent from the new lockfile; record the new SHA-256. Do not invent a lockfile or silently regenerate unrelated dependencies. The live v0.2.0 UI manifest still has the old lockfile; the existing foundation runner intentionally rejects a mismatched deployed manifest. Use a separate clean VM for the new locked build and full foundation suite, then obtain owner acceptance and create the checkpoint. Do not overwrite the installed manifest manually. Authentication design is in `docs/adr/0003-authentication-state.md`; implementation remains pending.
+The owner has authorized Phase 1.1 development while outstanding Foundation acceptance items remain open. Record the security patch commit and CI, and finish the separate clean-install/checkpoint gates before release. Do not rerun the Phase 0 hotfix updater merely to test source changes; the deployed Foundation manifest still refers to the previous npm lockfile. Do not overwrite it manually.
 
-Suggested commit: `security: replace vulnerable Vitest dependency with native Node tests`.
+**Active increment: Phase 1.1.1 — SQLite storage and migrations.** The new Linux storage package under `panel-api/internal/storage/` defines an embedded, checksummed initial identity migration, transactional ledger, private state path validation and an SQLite connection policy. The first independent test runner, `tests/test-storage.sh`, resolves a pinned Go toolchain and driver in a temporary module and exercises the storage package with the real driver. The existing root module, executable, service units, installer and UI are unchanged. There is deliberately no runtime registration of the new driver or production database initialization in this increment. See ADR 0004 for the candidate dependency and integration gate.
+
+Next: run the independent storage suite as the regular VM user, record the resolved module versions and checksums, and review dependency security. Then integrate the pinned driver into the root module and build/install/CI workflows, provision the private systemd state directory, and implement Argon2id and admin bootstrap. Do not activate v0.3.0 until the authenticated API and migration-aware deployment/rollback are implemented and tested.
+
+Suggested commit: `feat: add SQLite identity schema and transactional migration layer`.
 
 ## 3. Roadmap and phase gates
 
@@ -81,13 +87,13 @@ All phases below are planned unless explicitly recorded as accepted. Version num
 
 Four delivery waves: Foundation & core (0–1); hosting essentials (2–5); network services (6–7); portability & commercial readiness (8–9). Each wave must pass its exit gate before the next. Each individual phase also requires its own acceptance gate. Public release requires authentication, TLS trust, TOTP and hardening; features alone do not authorize public exposure.
 
-## 4. Phase 1 breakdown (next, after Phase 0 acceptance)
+## 4. Phase 1 breakdown (implementation started; release gated)
 
 Target series: v0.3.x, subject to acceptance.
 
 ### 1.1 — Authentication and persistent state
 
-- [ ] SQLite database, migrations, data directory and permissions; future MariaDB compatibility considered.
+- [ ] SQLite database, migrations, data directory and permissions; future MariaDB compatibility considered. Initial migration/connection layer added; isolated driver integration tests, root dependency lock, service provisioning and runtime integration remain pending.
 - [ ] Secure first-admin bootstrap (no default password or password in source); login, logout and session lifecycle, Argon2id hashing, rate limits, secure cookies and CSRF.
 - [ ] Authentication UI matching existing design, i18n and access controls; unauthenticated API requests denied except explicitly public endpoints.
 - [ ] Test persistence across restart, login failure, session fixation/rotation, expiry, logout, CSRF, origin checks, bootstrap reuse and concurrent requests.
@@ -128,7 +134,7 @@ Target series: v0.3.x, subject to acceptance.
 | UI | React + TypeScript + Vite + Tailwind + Lucide — confirmed |
 | Panel data | SQLite first, migration path to MariaDB — planned in 1.1 |
 | Panel HTTPS port | 8443 by default, configurable — implemented in phase 0 |
-| HTTP routing, SQLite driver, migration tooling, queue | Select reviewed dependencies when needed; record ADRs in phase 1 |
+| HTTP routing, SQLite driver, migration tooling, queue | `database/sql` and embedded SQL migrations; modernc.org/sqlite v1.64.0 proposed for isolated tests; production lock and toolchain/security review pending (ADR 0004) |
 | Web server | Nginx first; Apache independent driver in phase 8 |
 | ACME | Certbot or lego; choose in phase 2 |
 | DNS | PowerDNS or BIND; choose in phase 6 |
