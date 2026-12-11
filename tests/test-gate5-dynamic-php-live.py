@@ -15,6 +15,7 @@ import secrets
 import ssl
 import subprocess
 import sys
+import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ENABLE_PHP = ROOT / "installer" / "enable-account-php.py"
@@ -174,8 +175,13 @@ echo json_encode([
 
         # 5. Restart FPM -> verify HTTP 200 and cgroup slice membership
         subprocess.run(["systemctl", "start", svc_a], check=True)
-        code_up, _ = curl_https(domain, "/app.php")
-        assert code_up == 200
+        code_up, body_up = 0, ""
+        for _ in range(30):
+            code_up, body_up = curl_https(domain, "/app.php")
+            if code_up == 200:
+                break
+            time.sleep(0.1)
+        assert code_up == 200, f"Expected 200 after FPM restart, got {code_up}: {body_up}"
         cg = subprocess.run(["systemctl", "show", "-p", "ControlGroup", "--value", svc_a], capture_output=True, text=True, check=True).stdout.strip()
         assert f"bluecloude-acct-{uid_a}.slice" in cg, f"FPM not in account slice: {cg!r}"
 
