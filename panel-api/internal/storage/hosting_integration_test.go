@@ -184,21 +184,23 @@ func TestHostingPackages(t *testing.T) {
 		t.Fatal(v)
 	}
 	// Resource limits validation and transactional package propagation
-	bad := HostingResourceLimits{CPUQuotaPercent: 5, MemoryMaxMB: 128, TasksMax: 32}
+	bad := HostingResourceLimits{CPUQuotaPercent: 5, MemoryMaxMB: 128, TasksMax: 32, DiskQuotaMB: 1024, InodeQuota: 25000}
 	check(s.PutHostingPackageLimits(ctx, d, "pro", 5, bad, false, now), ErrHostingInput)
-	pro := HostingResourceLimits{CPUQuotaPercent: 150, MemoryMaxMB: 512, TasksMax: 96}
+	badDisk := HostingResourceLimits{CPUQuotaPercent: 50, MemoryMaxMB: 128, TasksMax: 32, DiskQuotaMB: 10, InodeQuota: 25000}
+	check(s.PutHostingPackageLimits(ctx, d, "pro", 5, badDisk, false, now), ErrHostingInput)
+	pro := HostingResourceLimits{CPUQuotaPercent: 150, MemoryMaxMB: 512, TasksMax: 96, DiskQuotaMB: 4096, InodeQuota: 50000}
 	check(s.PutHostingPackageLimits(ctx, d, "pro", 5, pro, false, now), nil)
 	check(s.PutHostingAccountPackage(ctx, d, "package-tenant", 0, "pro", now), nil)
 	v, e = s.HostingInventory(ctx, d, true, now)
 	check(e, nil)
-	if len(v.Accounts) != 1 || v.Accounts[0].CPUQuotaPercent != 150 || v.Accounts[0].MemoryMaxMB != 512 || v.Accounts[0].TasksMax != 96 {
+	if len(v.Accounts) != 1 || v.Accounts[0].CPUQuotaPercent != 150 || v.Accounts[0].MemoryMaxMB != 512 || v.Accounts[0].TasksMax != 96 || v.Accounts[0].DiskQuotaMB != 4096 || v.Accounts[0].InodeQuota != 50000 {
 		t.Fatalf("package limits not applied: %+v", v.Accounts)
 	}
-	pro2 := HostingResourceLimits{CPUQuotaPercent: 200, MemoryMaxMB: 1024, TasksMax: 128}
+	pro2 := HostingResourceLimits{CPUQuotaPercent: 200, MemoryMaxMB: 1024, TasksMax: 128, DiskQuotaMB: 8192, InodeQuota: 100000}
 	check(s.PutHostingPackageLimits(ctx, d, "pro", 5, pro2, false, now), nil)
 	v, e = s.HostingInventory(ctx, ud, false, now)
 	check(e, nil)
-	if len(v.Accounts) != 1 || v.Accounts[0].CPUQuotaPercent != 200 || v.Accounts[0].MemoryMaxMB != 1024 || v.Accounts[0].TasksMax != 128 {
+	if len(v.Accounts) != 1 || v.Accounts[0].CPUQuotaPercent != 200 || v.Accounts[0].MemoryMaxMB != 1024 || v.Accounts[0].TasksMax != 128 || v.Accounts[0].DiskQuotaMB != 8192 || v.Accounts[0].InodeQuota != 100000 {
 		t.Fatalf("package limits not propagated: %+v", v.Accounts)
 	}
 }

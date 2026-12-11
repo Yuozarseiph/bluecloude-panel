@@ -48,7 +48,7 @@
   "cronDescription": "Schedule recurring jobs",
   "usersDescription": "Accounts and permissions",
   "settingsDescription": "Panel configuration",
-  "phaseNote": "Phase 1 · 0.5.19",
+  "phaseNote": "Phase 1 · 0.5.20",
   "signIn": "Sign in",
   "signOut": "Sign out",
   "login": "Username",
@@ -416,5 +416,10 @@
   "hosting_tasks_limit": "Max tasks",
   "hosting_tasks_limit_help": "Enter a whole number from 8 to 4096 tasks.",
   "hosting_resources": "CPU / Memory / Tasks",
-  "runtime_account_slice": "Account cgroup v2 slice (enforced kernel aggregate)"
+  "runtime_account_slice": "Account cgroup v2 slice (enforced kernel aggregate)",
+  "hosting_disk_limit": "Disk quota (MiB)",
+  "hosting_disk_limit_help": "Enter a whole number from 64 to 1048576 MiB.",
+  "hosting_inode_limit": "Inode quota",
+  "hosting_inode_limit_help": "Enter a whole number from 500 to 10000000 inodes.",
+  "hosting_storage": "Disk / Inodes"
 }

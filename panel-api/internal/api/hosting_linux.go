@@ -222,6 +222,8 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 			CPUQuotaPercent *int   `json:"cpu_quota_percent"`
 			MemoryMaxMB     *int   `json:"memory_max_mb"`
 			TasksMax        *int   `json:"tasks_max"`
+			DiskQuotaMB     *int   `json:"disk_quota_mb"`
+			InodeQuota      *int   `json:"inode_quota"`
 		}
 		if !readJSON(w, r, &x) {
 			return true
@@ -248,6 +250,12 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 		if x.TasksMax != nil {
 			limits.TasksMax = *x.TasksMax
 		}
+		if x.DiskQuotaMB != nil {
+			limits.DiskQuotaMB = *x.DiskQuotaMB
+		}
+		if x.InodeQuota != nil {
+			limits.InodeQuota = *x.InodeQuota
+		}
 		if e = m.store.PutHostingAccountPackageLimits(ctx, d, login, max, x.PackageName, limits, time.Now()); e != nil {
 			return fail(e)
 		}
@@ -261,6 +269,8 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 			CPUQuotaPercent *int   `json:"cpu_quota_percent"`
 			MemoryMaxMB     *int   `json:"memory_max_mb"`
 			TasksMax        *int   `json:"tasks_max"`
+			DiskQuotaMB     *int   `json:"disk_quota_mb"`
+			InodeQuota      *int   `json:"inode_quota"`
 		}
 		if !readJSON(w, r, &x) {
 			return true
@@ -282,6 +292,12 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 		}
 		if x.TasksMax != nil {
 			limits.TasksMax = *x.TasksMax
+		}
+		if x.DiskQuotaMB != nil {
+			limits.DiskQuotaMB = *x.DiskQuotaMB
+		}
+		if x.InodeQuota != nil {
+			limits.InodeQuota = *x.InodeQuota
 		}
 		if e = m.store.PutHostingPackageLimits(ctx, d, x.Name, max, limits, remove, time.Now()); e != nil {
 			return fail(e)
