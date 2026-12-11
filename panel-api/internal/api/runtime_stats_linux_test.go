@@ -109,3 +109,34 @@ func TestRuntimeIO(t *testing.T) {
 		t.Fatal("empty kernel accounting should be real zero")
 	}
 }
+
+func TestAccountSliceRuntimeStatistics(t *testing.T) {
+	root := t.TempDir()
+	sliceDir := accountSliceCgroup(root, 42)
+	siteDir := filepath.Join(sliceDir, runtimeUnitName("acct.test"))
+	for _, dir := range []string{sliceDir, siteDir} {
+		if e := os.MkdirAll(dir, 0755); e != nil {
+			t.Fatal(e)
+		}
+		for n, v := range map[string]string{
+			"cpu.stat": "usage_usec 5000\nnr_throttled 1\n", "cpu.max": "150000 100000",
+			"memory.current": "65536", "memory.max": "268435456",
+			"pids.current": "4", "pids.max": "64",
+			"memory.events": "oom_kill 0", "pids.events": "max 0", "cgroup.events": "populated 1",
+		} {
+			if e := os.WriteFile(filepath.Join(dir, n), []byte(v), 0644); e != nil {
+				t.Fatal(e)
+			}
+		}
+	}
+	out, e := collectRuntimeStats(context.Background(), root, []PreviewSite{{Domain: "acct.test", PHPPreview: true}}, map[string]int64{"acct.test": 42}, time.Millisecond)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if len(out.Sites) != 1 || out.Sites[0].State != "active" || out.Sites[0].Metrics == nil || *out.Sites[0].Metrics.CPULimitPercent != 150 {
+		t.Fatalf("attached site not discovered in account slice: %+v", out.Sites)
+	}
+	if len(out.Accounts) != 1 || out.Accounts[0].UserID != 42 || out.Accounts[0].State != "active" || out.Accounts[0].Metrics == nil || *out.Accounts[0].Metrics.MemoryLimitBytes != 268435456 || *out.Accounts[0].Metrics.TaskLimit != 64 {
+		t.Fatalf("account aggregate slice not collected: %+v", out.Accounts)
+	}
+}

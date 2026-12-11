@@ -36,10 +36,17 @@ type RuntimeValues struct {
 	IO                  *RuntimeIO `json:"io,omitempty"`
 }
 
+type AccountRuntimeSample struct {
+	UserID  int64          `json:"user_id"`
+	State   string         `json:"state"`
+	Metrics *RuntimeValues `json:"metrics,omitempty"`
+}
+
 type RuntimeStatistics struct {
-	Scope     string          `json:"scope"`
-	SampledAt time.Time       `json:"sampled_at"`
-	Sites     []RuntimeSample `json:"sites"`
+	Scope     string                 `json:"scope"`
+	SampledAt time.Time              `json:"sampled_at"`
+	Sites     []RuntimeSample        `json:"sites"`
+	Accounts  []AccountRuntimeSample `json:"accounts,omitempty"`
 }
 
 // Block-device accounting is optional; missing controller/counters are not zero.
@@ -130,9 +137,24 @@ type runtimeReading struct {
 	io     *ioReading
 }
 
-func runtimeCgroup(root, domain string) string {
+func accountSliceCgroup(root string, userID int64) string {
+	return filepath.Join(root, "bluecloude.slice", "bluecloude-acct.slice", fmt.Sprintf("bluecloude-acct-%d.slice", userID))
+}
+func runtimeUnitName(domain string) string {
 	hash := sha256.Sum256([]byte(domain))
-	return filepath.Join(root, "system.slice", `system-bluecloude\x2dphp\x2dpreview.slice`, fmt.Sprintf("bluecloude-php-preview@bcphp-%x.service", hash[:10]))
+	return fmt.Sprintf("bluecloude-php-preview@bcphp-%x.service", hash[:10])
+}
+func runtimeCgroup(root, domain string) string {
+	return filepath.Join(root, "system.slice", `system-bluecloude\x2dphp\x2dpreview.slice`, runtimeUnitName(domain))
+}
+func runtimeCgroupForSite(root, domain string, userID int64) string {
+	if userID > 0 {
+		attached := filepath.Join(accountSliceCgroup(root, userID), runtimeUnitName(domain))
+		if st, err := os.Lstat(attached); err == nil && st.IsDir() {
+			return attached
+		}
+	}
+	return runtimeCgroup(root, domain)
 }
 func readRuntimeText(dir, name string) (string, error) {
 	b, e := os.ReadFile(filepath.Join(dir, name))
@@ -251,10 +273,14 @@ func readRuntime(dir string) (r runtimeReading, e error) {
 }
 
 // Caller supplies only its already-authorized inventory. The same sampling
-// window is used for all running sites; no per-site sleep or unbounded goroutine.
+// window is used for all running sites and active account slices; no per-site
+// sleep or unbounded goroutine.
 func collectRuntimeStats(ctx context.Context, root string, sites []PreviewSite, owners map[string]int64, window time.Duration) (RuntimeStatistics, error) {
 	out := RuntimeStatistics{Scope: "php_preview_per_site", Sites: make([]RuntimeSample, 0, len(sites))}
 	first := map[int]runtimeReading{}
+	siteDirs := map[int]string{}
+	seenAccounts := map[int64]bool{}
+	accountFirst := map[int]runtimeReading{}
 	for _, s := range sites {
 		if err := ctx.Err(); err != nil {
 			return out, err
@@ -262,16 +288,28 @@ func collectRuntimeStats(ctx context.Context, root string, sites []PreviewSite, 
 		if !validPreviewDomain(s.Domain) {
 			return out, fmt.Errorf("invalid inventory domain")
 		}
-		item := RuntimeSample{Domain: s.Domain, UserID: owners[s.Domain], State: "static"}
+		uid := owners[s.Domain]
+		item := RuntimeSample{Domain: s.Domain, UserID: uid, State: "static"}
 		if s.PHPPreview {
 			item.State = "unavailable"
-			if r, e := readRuntime(runtimeCgroup(root, s.Domain)); e == nil {
-				first[len(out.Sites)] = r
+			dir := runtimeCgroupForSite(root, s.Domain, uid)
+			if r, e := readRuntime(dir); e == nil {
+				idx := len(out.Sites)
+				first[idx] = r
+				siteDirs[idx] = dir
 			}
 		}
 		out.Sites = append(out.Sites, item)
+		if uid > 0 && !seenAccounts[uid] {
+			seenAccounts[uid] = true
+			if r, e := readRuntime(accountSliceCgroup(root, uid)); e == nil {
+				idx := len(out.Accounts)
+				accountFirst[idx] = r
+				out.Accounts = append(out.Accounts, AccountRuntimeSample{UserID: uid, State: "inactive"})
+			}
+		}
 	}
-	if len(first) > 0 {
+	if len(first) > 0 || len(accountFirst) > 0 {
 		timer := time.NewTimer(window)
 		defer timer.Stop()
 		select {
@@ -285,7 +323,7 @@ func collectRuntimeStats(ctx context.Context, root string, sites []PreviewSite, 
 			return out, err
 		}
 		item := out.Sites[i]
-		b, e := readRuntime(runtimeCgroup(root, item.Domain))
+		b, e := readRuntime(siteDirs[i])
 		if e != nil || !os.SameFile(a.stat, b.stat) || b.cpu < a.cpu {
 			continue
 		}
@@ -300,6 +338,27 @@ func collectRuntimeStats(ctx context.Context, root string, sites []PreviewSite, 
 		b.sample.IO = ioRate(a.io, b.io)
 		item.Metrics = &b.sample
 		out.Sites[i] = item
+	}
+	for i, a := range accountFirst {
+		if err := ctx.Err(); err != nil {
+			return out, err
+		}
+		acct := out.Accounts[i]
+		b, e := readRuntime(accountSliceCgroup(root, acct.UserID))
+		if e != nil || !os.SameFile(a.stat, b.stat) || b.cpu < a.cpu {
+			continue
+		}
+		elapsed := b.at.Sub(a.at)
+		if elapsed.Microseconds() <= 0 {
+			continue
+		}
+		pct := 100 * float64(b.cpu-a.cpu) / float64(elapsed.Microseconds())
+		acct.State = "active"
+		b.sample.CPUPercent = pct
+		b.sample.SampleMS = elapsed.Milliseconds()
+		b.sample.IO = ioRate(a.io, b.io)
+		acct.Metrics = &b.sample
+		out.Accounts[i] = acct
 	}
 	out.SampledAt = time.Now().UTC()
 	return out, nil

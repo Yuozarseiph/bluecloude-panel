@@ -48,7 +48,7 @@
   "cronDescription": "Schedule recurring jobs",
   "usersDescription": "Accounts and permissions",
   "settingsDescription": "Panel configuration",
-  "phaseNote": "Phase 1 · 0.5.18",
+  "phaseNote": "Phase 1 · 0.5.19",
   "signIn": "Sign in",
   "signOut": "Sign out",
   "login": "Username",
@@ -415,5 +415,6 @@
   "hosting_memory_limit_help": "Enter a whole number from 32 to 65536 MiB.",
   "hosting_tasks_limit": "Max tasks",
   "hosting_tasks_limit_help": "Enter a whole number from 8 to 4096 tasks.",
-  "hosting_resources": "CPU / Memory / Tasks"
+  "hosting_resources": "CPU / Memory / Tasks",
+  "runtime_account_slice": "Account cgroup v2 slice (enforced kernel aggregate)"
 }

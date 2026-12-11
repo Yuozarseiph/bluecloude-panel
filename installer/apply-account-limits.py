@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Apply and verify a real systemd cgroup v2 slice for a hosting account."""
 import argparse
+import hashlib
 import json
 import os
 import pathlib
@@ -10,6 +11,7 @@ import sys
 import tempfile
 
 DEFAULT_DB = pathlib.Path("/var/lib/hosting-panel/panel.sqlite3")
+PHP_REGISTRY = pathlib.Path("/etc/hosting-panel/preview-php-enabled")
 SYSTEMD_DIR = pathlib.Path("/etc/systemd/system")
 CGROUP_ROOT = pathlib.Path("/sys/fs/cgroup")
 
@@ -42,6 +44,73 @@ def read_account_limits(db_path: pathlib.Path, account_id: int) -> tuple[int, in
 
 def slice_name(account_id: int) -> str:
     return f"bluecloude-acct-{account_id}.slice"
+
+
+def php_unit_for_domain(domain: str) -> str:
+    digest = hashlib.sha256(domain.encode("utf-8")).hexdigest()[:20]
+    return f"bluecloude-php-preview@bcphp-{digest}.service"
+
+
+def read_owned_php_units(db_path: pathlib.Path, account_id: int) -> list[str]:
+    if not PHP_REGISTRY.is_dir():
+        return []
+    uri = db_path.resolve().as_uri() + "?mode=ro"
+    with sqlite3.connect(uri, uri=True) as conn:
+        has_owners = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='hosting_site_owners'"
+        ).fetchone()
+        if not has_owners:
+            return []
+        rows = conn.execute(
+            "SELECT domain FROM hosting_site_owners WHERE user_id = ? ORDER BY domain",
+            (account_id,),
+        ).fetchall()
+    units = []
+    for (domain,) in rows:
+        marker = PHP_REGISTRY / domain
+        if marker.is_file() and not marker.is_symlink():
+            units.append(php_unit_for_domain(domain))
+    return units
+
+
+def attach_php_units(unit: str, php_units: list[str]) -> list[str]:
+    attached = []
+    dropin_text = f"[Service]\nSlice={unit}\n"
+    changed = []
+    for svc in php_units:
+        dropin_dir = SYSTEMD_DIR / f"{svc}.d"
+        dropin_dir.mkdir(mode=0o755, exist_ok=True)
+        dropin = dropin_dir / "10-account-slice.conf"
+        if not dropin.is_file() or dropin.read_text(encoding="utf-8") != dropin_text:
+            dropin.write_text(dropin_text, encoding="utf-8")
+            os.chmod(dropin, 0o644)
+            changed.append(svc)
+        attached.append(svc)
+    if changed:
+        run(["systemctl", "daemon-reload"])
+        for svc in changed:
+            if subprocess.run(["systemctl", "is-active", "--quiet", svc], check=False).returncode == 0:
+                run(["systemctl", "restart", svc])
+    return attached
+
+
+def detach_php_units(unit: str) -> None:
+    needle = f"Slice={unit}"
+    restarted = []
+    for dropin in SYSTEMD_DIR.glob("bluecloude-php-preview@bcphp-*.service.d/10-account-slice.conf"):
+        if dropin.is_file() and not dropin.is_symlink() and needle in dropin.read_text(encoding="utf-8"):
+            svc = dropin.parent.name[:-2]
+            dropin.unlink()
+            try:
+                dropin.parent.rmdir()
+            except OSError:
+                pass
+            restarted.append(svc)
+    if restarted:
+        run(["systemctl", "daemon-reload"])
+        for svc in restarted:
+            if subprocess.run(["systemctl", "is-active", "--quiet", svc], check=False).returncode == 0:
+                run(["systemctl", "restart", svc])
 
 
 def run(cmd: list[str]) -> None:
@@ -123,6 +192,7 @@ def main() -> int:
     unit_path = SYSTEMD_DIR / unit
 
     if args.remove:
+        detach_php_units(unit)
         subprocess.run(["systemctl", "stop", unit], check=False, capture_output=True)
         if unit_path.exists() and not unit_path.is_symlink():
             unit_path.unlink()
@@ -156,7 +226,9 @@ def main() -> int:
 
     run(["systemctl", "daemon-reload"])
     run(["systemctl", "start", unit])
+    attached = attach_php_units(unit, read_owned_php_units(args.db, args.account_id))
     verified = verify_slice_config(unit, cpu, mem_mb, tasks)
+    verified["attached_php_units"] = attached
     print(json.dumps(verified))
     return 0
 
