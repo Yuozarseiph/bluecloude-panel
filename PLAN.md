@@ -343,3 +343,8 @@ Next action:
 - After the socket change, the original ZIP rejection returned HTTP 400 as expected. A later suite failure exposed test-local port shadowing. The live test now uses a separate preview port and trusts the generated site's certificate explicitly. The negative login assertion uses the synthetic account to conserve the operator's login allowance.
 - The next run reached ownership assignment after File Manager and multi-PHP isolation passed. The root-owned shared lock was mode 0600; the API service account could not read it, producing HTTP 503. Management provisioning now creates the lock with mode 0644 and reconciles an existing root-owned 0600 lock while holding the same inode. Applied this reconciliation on the VM and verified the API service account can read the lock.
 - Local Bash syntax and release consistency checks passed (exit 0).
+
+#### v0.5.12 — File Manager context menu
+
+- The v0.5.11 corrected VM run passed authenticated API checks, shared-lock ownership transfer, eight concurrent edits with exactly one successful revision, and peer PHP-FPM isolation. Chromium reached the File Manager, then timed out when the context menu disappeared between right-click and selecting Edit.
+- v0.5.12 prevents programmatic focus from scrolling the workspace. Its context menu still dismisses on outside pointer input, outside wheel input, or viewport resize. Retain the existing Chromium right-click and editor assertions. Schema v3 is retained and direct upgrade from v0.5.11 is supported.

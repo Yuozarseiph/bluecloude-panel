@@ -52,7 +52,7 @@ for name in (
 
 for name in ("installer/update.sh", "installer/deploy-management.sh"):
     source = read(name)
-    if "0.5.7|0.5.8|0.5.9|0.5.10)" not in source:
+    if "0.5.7|0.5.8|0.5.9|0.5.10|0.5.11)" not in source:
         raise SystemExit(f"FAIL: {name}: missing supported upgrade path")
     if name.endswith("update.sh"):
         guard = f'[[ $(build/panel-api --version) == {expected} && $(build/panel-cli version) == {expected} ]]'
