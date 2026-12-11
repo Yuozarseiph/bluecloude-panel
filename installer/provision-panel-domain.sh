@@ -13,8 +13,19 @@ base=/etc/hosting-panel; tls=$base/tls; config=$base/panel-domain
 [[ -f $tls/key.pem && ! -L $tls/key.pem && $(stat -c '%U:%G:%a:%h' "$tls/key.pem") == root:hosting-panel-api:640:1 ]] || fail 'Unsafe panel key.'
 [[ -f $tls/cert.pem && ! -L $tls/cert.pem && $(stat -c '%u:%a:%h' "$tls/cert.pem") == 0:644:1 ]] || fail 'Unsafe panel certificate.'
 port=$(cat "$base/port"); [[ $port =~ ^[0-9]{4,5}$ ]] || fail 'Invalid panel port.'
-exec 9>/run/lock/bluecloude-preview-sites.lock
+lock=/run/lock/bluecloude-preview-sites.lock
+if [[ ! -e $lock && ! -L $lock ]]; then
+ (umask 022; set -o noclobber; : > "$lock") || fail 'Cannot create the hosting lock.'
+fi
+[[ -f $lock && ! -L $lock ]] || fail 'Unsafe hosting lock.'
+case $(stat -c '%u:%g:%a:%h' -- "$lock") in
+ 0:0:600:1|0:0:644:1) ;;
+ *) fail 'Unsafe hosting lock permissions.' ;;
+esac
+exec 9<>"$lock"
 flock -n 9 || fail 'Another hosting operation is running.'
+# The API opens this same inode read-only for ownership transfers.
+chmod 0644 -- "/proc/$$/fd/9"
 reserved_ok(){
  local d=$1 f
  preview_domain_valid "$d" || return 1

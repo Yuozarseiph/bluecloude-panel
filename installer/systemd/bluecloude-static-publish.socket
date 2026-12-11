@@ -8,8 +8,9 @@ SocketGroup=hosting-panel-api
 SocketMode=0660
 DirectoryMode=0755
 Accept=yes
-MaxConnections=1
-Backlog=2
+# Allow a retiring worker and the 16-request acceptance burst. The worker lock serializes operations.
+MaxConnections=17
+Backlog=17
 RemoveOnStop=yes
 
 [Install]

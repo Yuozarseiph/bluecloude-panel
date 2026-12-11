@@ -18,7 +18,17 @@ if [[ ! -e $backup && ! -L $backup ]]; then mkdir -m 0700 -- "$backup"; fi
 for f in bluecloude-site-create.socket bluecloude-site-create@.service bluecloude-static-publish.socket bluecloude-static-publish@.service; do
     target="/etc/systemd/system/$f"
     if [[ -e $target || -L $target ]]; then
-        [[ -f $target && ! -L $target && $(stat -c '%u:%a:%h' "$target") == 0:644:1 ]] && cmp -s "$ROOT/installer/systemd/$f" "$target" || { echo "Unexpected existing worker unit: $target" >&2; exit 1; }
+        [[ -f $target && ! -L $target && $(stat -c '%u:%a:%h' "$target") == 0:644:1 ]] || { echo "Unexpected existing worker unit: $target" >&2; exit 1; }
+        if cmp -s "$ROOT/installer/systemd/$f" "$target"; then
+            continue
+        fi
+        if [[ $f == bluecloude-static-publish.socket ]] &&
+            sed -e '/^# Allow a retiring worker /d' -e 's/^MaxConnections=17$/MaxConnections=1/' -e 's/^Backlog=17$/Backlog=2/' "$ROOT/installer/systemd/$f" | cmp -s - "$target"; then
+            install -m 0644 "$ROOT/installer/systemd/$f" "$target"
+        else
+            echo "Unexpected existing worker unit: $target" >&2
+            exit 1
+        fi
     else
         install -m 0644 "$ROOT/installer/systemd/$f" "$target"
     fi

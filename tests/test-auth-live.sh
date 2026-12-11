@@ -73,7 +73,6 @@ with open('/dev/tty', 'r') as tty: login = tty.readline().strip() or 'admin'
 password = getpass.getpass('Administrator password (hidden): ')
 expect(call('GET','agent/ping'),401,'anonymous agent access denied')
 expect(call('POST','auth/login',{'login':login,'password':password},origin_header='https://invalid.example'),403,'foreign origin denied')
-expect(call('POST','auth/login',{'login':login,'password':'incorrect synthetic test password'}),401,'incorrect password denied')
 r = expect(call('POST','auth/login',{'login':login,'password':password}),200,'real administrator login')
 header = r[2] or ''
 assert header.startswith('__Host-bluecloude_session=') and all(x in header.lower() for x in ('secure','httponly','samesite=lax','path=/'))
@@ -113,6 +112,7 @@ try:
     runtime_fixture=None
     runtime_enabled=False
     try:
+        expect(call('POST','auth/login',{'login':fixture,'password':'incorrect synthetic test password'}),401,'incorrect password denied')
         u=expect(call('POST','auth/login',{'login':fixture,'password':fixture_password}),200,'real normal-user login')
         uc=u[2].split(';',1)[0]
         us=expect(call('GET','auth/session',cookie=uc),200,'normal-user session')[1]
@@ -197,11 +197,14 @@ try:
         got=expect(call('POST',read_path,cmd('read','assets/.env'),cookie=cookie,csrf=csrf),200,'read private environment file')[1]
         assert base64.b64decode(got['content'])==b'KEY=dummy'
         expect(call('POST',edit_path,cmd('move','assets/.env',destination='assets/exposed.txt'),cookie=cookie,csrf=csrf),400,'reject publishing private file by rename')
+        preview_cert = os.path.join(os.path.dirname(credential_file), 'qa-preview.pem')
+        with open(preview_cert, 'wb') as pem:
+            subprocess.run(['sudo','cat',f'/etc/hosting-panel/preview-tls/{qa_domain}/cert.pem'],stdout=pem,check=True)
         for route in ('/assets/.env','/assets/%2eenv'):
-            for scheme,port in [('http',8080),('https',8444)]:
-                args=['curl','--noproxy','*','-sS','--max-time','5','-o','/dev/null','-w','%{http_code}','--resolve',f'{qa_domain}:{port}:127.0.0.1']
-                if scheme=='https': args+=['-k'] # TLS trust is independently checked by preview acceptance.
-                assert subprocess.check_output(args+[f'{scheme}://{qa_domain}:{port}{route}'])==b'404'
+            for scheme,preview_port in [('http',8080),('https',8444)]:
+                args=['curl','--noproxy','*','-sS','--max-time','5','-o','/dev/null','-w','%{http_code}','--resolve',f'{qa_domain}:{preview_port}:127.0.0.1']
+                if scheme=='https': args+=['--cacert',preview_cert]
+                assert subprocess.check_output(args+[f'{scheme}://{qa_domain}:{preview_port}{route}'])==b'404'
         m=expect(call('POST',edit_path,cmd('create','assets/.htaccess',content=base64.b64encode(b'RewriteEngine On').decode()),cookie=cookie,csrf=csrf),200,'store Apache metadata without executing it')[1]
         hidden=expect(call('POST',read_path,cmd('read','assets/.htaccess'),cookie=cookie,csrf=csrf),200,'read hidden configuration via authenticated file API')[1]
         assert base64.b64decode(hidden['content'])==b'RewriteEngine On'
