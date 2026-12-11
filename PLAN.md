@@ -410,7 +410,7 @@ Initial inventory: the static worker and API currently derive paths from the leg
 | --- | --- | --- |
 | Review saved ownership, staging journal and deployed configuration | Passed | Confirm staged and active revisions match. Inventory every listener and file consumer. |
 | Integrate the active path and recovery | Installed in v0.5.15 | Nginx HTTP/TLS, File Manager path and inventory must agree. Keep the existing PHP service isolated and guard ownership transfer. |
-| Apply to the VM and drill rollback | Completed targeted drill; full regression in progress | Exercise the live site over HTTP/TLS, fixed PHP runtime and a reversible File Manager edit. Verify a return to the old route and then the intended final route. |
+| Apply to the VM and drill rollback | Passed for bluecloude.test | Exercise the live site over HTTP/TLS, fixed PHP runtime and a reversible File Manager edit. Verify a return to the old route and then the intended final route. |
 
 The tested disposable design mounts the account directory, so an atomic exchange of a child document root remains visible. The installed service must use the same boundary. Mounting the document-root inode itself would break File Manager atomic edits.
 
@@ -422,3 +422,6 @@ The tested disposable design mounts the account directory, so an atomic exchange
 
 - Installed target drill for the live preview site passed. The administrator API reported `/home/bcacct-1/public_html`. A reversible File Manager probe was created there, remained readable over HTTP and through File Manager after rollback to the legacy path, and was removed after reactivating the account root. The test confirmed the removed probe returned 404 on the active site.
 - The full installed Nginx suite and the independent installed PHP-FPM suite passed, as did `bash tests/test-local.sh` (all exit 0). The PHP diagnostic remains the fixed isolated pilot. The live Linux mount identifies `/home/bcacct-1` as its source; API, Nginx and the static socket are active.
+
+- Full `bash tests/test-auth-live.sh` after the cutover passed on the Ubuntu VM against deployed build `5b39c10` (exit 0). It covered authenticated ownership, concurrent edits, two PHP-FPM runtimes and peer isolation, session survival across restart, installed Nginx HTTP/TLS checks and Chromium (1/1 in 11.0 s).
+- The hardened operator tool from `9d705f5` then passed a separate installed rollback and reactivation. The active journal points to a verified retained private rollback directory. The final live document root for bluecloude.test is `/home/bcacct-1/public_html`. The operator tool is limited to one primary domain and a direct-child root; bulk and nested-root cutovers remain open.
