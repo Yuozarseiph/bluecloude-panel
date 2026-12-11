@@ -1,0 +1,40 @@
+[Unit]
+Description=BlueCloude isolated account PHP-FPM runtime (%i)
+After=local-fs.target mariadb.service
+
+[Service]
+Type=simple
+User=%i
+Group=%i
+RuntimeDirectory=bluecloude-php-%i
+RuntimeDirectoryMode=0755
+ExecStart=/usr/sbin/php-fpm8.3 --nodaemonize --fpm-config /etc/bluecloude-php-accounts/%i/fpm.conf
+Restart=on-failure
+RestartSec=2
+TimeoutStopSec=15
+UMask=0027
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+SystemCallArchitectures=native
+ReadWritePaths=/home/%i
+InaccessiblePaths=-/etc/hosting-panel -/opt/hosting-panel -/var/lib/hosting-panel -/run/hosting-panel -/var/lib/bluecloude-preview-sites -/var/lib/bluecloude-php-preview -/var/lib/hosting-panel-homes
+LimitNOFILE=512
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

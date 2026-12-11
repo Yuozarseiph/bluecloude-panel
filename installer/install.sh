@@ -5,7 +5,7 @@ ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 BASE=/opt/hosting-panel
 ETC=/etc/hosting-panel
 PORT=${PANEL_PORT:-8443}
-readonly PANEL_RELEASE_VERSION=0.5.24
+readonly PANEL_RELEASE_VERSION=0.5.25
 readonly PANEL_NODE_VERSION=v22.24.0
 UNITS=(hosting-panel-agent.socket hosting-panel-agent.service hosting-panel-api.service)
 fail(){ printf 'ERROR: %s\n' "$*" >&2; exit 1; }
@@ -27,6 +27,7 @@ if [[ -f $ETC/phase0-installed && -L $BASE/current ]]; then
     bash "$ROOT/installer/provision-nginx.sh"
     bash "$ROOT/installer/install-site-worker.sh" "$BASE/releases/$PANEL_RELEASE_VERSION"
     bash "$ROOT/installer/provision-mariadb.sh"
+    bash "$ROOT/installer/provision-php-extensions.sh"
     if ! bash "$ROOT/installer/provision-php-preview.sh" setup; then
         systemctl enable --now bluecloude-site-create.socket bluecloude-static-publish.socket bluecloude-mariadb.socket
         fail 'PHP preview provisioning failed; the installed panel and static hosting remain available.'
@@ -152,7 +153,7 @@ printf '%s\n' "$PANEL_RELEASE_VERSION" > "$ETC/phase0-installed"
 rm -rf -- "$stage"
 stage=''
 trap - EXIT INT TERM
-printf '\nBlueCloude v0.5.24 installed: https://127.0.0.1:%s\nAdministrator configured. Keep access local.\n' "$PORT"
+printf '\nBlueCloude v0.5.25 installed: https://127.0.0.1:%s\nAdministrator configured. Keep access local.\n' "$PORT"
 
 bash "$ROOT/installer/provision-panel-domain.sh"
 if ! bash "$ROOT/installer/provision-nginx.sh"; then
@@ -162,6 +163,7 @@ fi
 
 bash "$ROOT/installer/install-site-worker.sh" "$release"
 bash "$ROOT/installer/provision-mariadb.sh"
+bash "$ROOT/installer/provision-php-extensions.sh"
 if ! bash "$ROOT/installer/provision-php-preview.sh" setup; then
     systemctl enable --now bluecloude-site-create.socket bluecloude-static-publish.socket bluecloude-mariadb.socket
     fail 'PHP preview provisioning failed; the installed panel and static hosting remain available.'

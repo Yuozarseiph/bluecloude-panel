@@ -57,6 +57,7 @@ TEMPLATE_UNITS=(
     bluecloude-static-publish@.service
     bluecloude-mariadb@.service
     bluecloude-account@.service
+    bluecloude-php-account@.service
     bluecloude-php-preview@.service
 )
 MANAGED_PATHS_BIN=(/opt/hosting-panel /run/hosting-panel)
@@ -67,12 +68,13 @@ MANAGED_PATHS_DATA=(
     /var/lib/bluecloude-preview-sites
     /var/lib/bluecloude-php-preview
     /etc/bluecloude-php-preview
+    /etc/bluecloude-php-accounts
     /run/bluecloude-preview-nginx
 )
 MARIADB_DROPIN=/etc/mysql/mariadb.conf.d/99-bluecloude-loopback.cnf
 
 collect_php_instances(){
-    systemctl list-units --all --type=service --no-legend --plain 'bluecloude-php-preview@bcphp-*.service' 2>/dev/null | awk '{print $1}' | grep -E '^bluecloude-php-preview@bcphp-[0-9a-f]{20}\.service$' || true
+    systemctl list-units --all --type=service --no-legend --plain 'bluecloude-php-preview@bcphp-*.service' 'bluecloude-php-account@bcacct-*.service' 2>/dev/null | awk '{print $1}' | grep -E '^bluecloude-php-(preview@bcphp-[0-9a-f]{20}|account@bcacct-[0-9]+)\.service$' || true
 }
 collect_acct_slices(){
     find /etc/systemd/system -maxdepth 1 -type f -name 'bluecloude-acct-*.slice' -printf '%f\n' 2>/dev/null | grep -E '^bluecloude-acct-[0-9]+\.slice$' || true
@@ -139,6 +141,7 @@ for u in "${CORE_UNITS[@]}" "${TEMPLATE_UNITS[@]}"; do
 done
 for dropin in \
     /etc/systemd/system/bluecloude-php-preview@bcphp-*.service.d/10-account-slice.conf \
+    /etc/systemd/system/bluecloude-php-account@bcacct-*.service.d/10-account-slice.conf \
     /etc/systemd/system/bluecloude-preview-nginx.service.d/60-home-bcacct-*.conf \
     /etc/systemd/system/bluecloude-static-publish@.service.d/60-home-bcacct-*.conf; do
     [[ -f $dropin && ! -L $dropin ]] || continue

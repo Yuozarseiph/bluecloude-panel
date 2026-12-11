@@ -48,7 +48,7 @@
   "cronDescription": "Schedule recurring jobs",
   "usersDescription": "Accounts and permissions",
   "settingsDescription": "Panel configuration",
-  "phaseNote": "Phase 1 · 0.5.24",
+  "phaseNote": "Phase 1 · 0.5.25",
   "signIn": "Sign in",
   "signOut": "Sign out",
   "login": "Username",
