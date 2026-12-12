@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Development candidate: 0.5.27 -> 0.6.0; 0.6.0 hosting-only reconciliation.
+# Development candidate: 0.5.27 -> 0.6.0; 0.6.0 committed development refresh.
 set -Eeuo pipefail
 [[ ${BLUECLOUDE_DEVELOPMENT_VM:-} == 1 ]] || { echo "Development candidate: use only on a disposable snapshot with BLUECLOUDE_DEVELOPMENT_VM=1; not a final release." >&2; exit 1; }
 [[ $EUID != 0 ]] || { echo 'Run as your regular SSH user, without sudo.' >&2; exit 1; }
@@ -11,9 +11,12 @@ installed=$(cat /etc/hosting-panel/phase0-installed)
 case $installed in
     0.5.27) upgrade=1 ;;
     0.6.0) upgrade=0 ;;
-    *) echo 'This updater supports 0.5.27 -> 0.6.0 or 0.6.0 hosting reconciliation only.' >&2; exit 1 ;;
+    *) echo 'This updater supports 0.5.27 -> 0.6.0 or 0.6.0 development refresh.' >&2; exit 1 ;;
 esac
 [[ $(cat /etc/hosting-panel/port) != 8080 && $(cat /etc/hosting-panel/port) != 8444 ]] || { echo "Panel port conflicts with reserved preview ports 8080/8444." >&2; exit 1; }
+installed_commit=$(cat /opt/hosting-panel/current/build-manifest/git-commit 2>/dev/null || true)
+rebuild=$upgrade
+if [[ $commit != "$installed_commit" ]]; then rebuild=1; fi
 work=$(mktemp -d)
 # Preserve the deployment status even if a temporary-file cleanup fails.
 cleanup_work(){
@@ -25,7 +28,7 @@ trap 'rc=$?; cleanup_work; exit "$rc"' EXIT
 mkdir "$work/source"
 git archive --format=tar "$commit" | tar -xf - -C "$work/source"
 cd "$work/source"
-if (( upgrade )); then
+if (( rebuild )); then
     printf '[update] Building committed source %s\n' "$commit"
     bash installer/build.sh
     # Do not stop hosting workers until both built artifacts match the deployment target.
@@ -35,17 +38,24 @@ fi
 paused=()
 restore_paused(){
     if [[ $(cat /etc/hosting-panel/phase0-installed) == "$installed" && $(readlink -f /opt/hosting-panel/current) == "/opt/hosting-panel/releases/$installed" ]] && systemctl is-active --quiet hosting-panel-api.service; then
-        if (( ${#paused[@]} )); then sudo systemctl start "${paused[@]}"; fi
+        # Do not reopen old workers against a new API after failed provisioning.
+        local active_commit
+        active_commit=$(cat /opt/hosting-panel/current/build-manifest/git-commit 2>/dev/null || true)
+        if [[ $active_commit == "$installed_commit" ]] || [[ $(cat /etc/hosting-panel/hosting-provision-commit 2>/dev/null || true) == "$active_commit" && -n $active_commit ]]; then
+            if (( ${#paused[@]} )); then sudo systemctl start "${paused[@]}"; fi
+        else
+            echo '[update] New API retained; retry provisioning before reopening paused workers.' >&2
+        fi
     fi
 }
 trap 'rc=$?; if (( rc )); then restore_paused || true; fi; cleanup_work; exit "$rc"' EXIT
-for socket in bluecloude-site-create.socket bluecloude-static-publish.socket bluecloude-mariadb.socket bluecloude-account.socket bluecloude-home-files.socket; do
+for socket in bluecloude-root-recovery.timer bluecloude-site-create.socket bluecloude-static-publish.socket bluecloude-mariadb.socket bluecloude-account.socket bluecloude-home-files.socket; do
     if systemctl is-active --quiet "$socket"; then
         paused+=("$socket")
         sudo systemctl stop "$socket"
     fi
 done
-if [[ -n $(systemctl list-units --type=service --state=running,activating 'bluecloude-site-create@*.service' 'bluecloude-static-publish@*.service' 'bluecloude-mariadb@*.service' 'bluecloude-account@*.service' 'bluecloude-home-files@*.service' --no-legend --plain) ]]; then
+if [[ -n $(systemctl list-units --type=service --state=running,activating 'bluecloude-site-create@*.service' 'bluecloude-static-publish@*.service' 'bluecloude-mariadb@*.service' 'bluecloude-account@*.service' 'bluecloude-home-files@*.service' 'bluecloude-root-recovery.service' --no-legend --plain) ]]; then
     echo 'A hosting operation is in progress; retry after it completes.' >&2; exit 1
 fi
 # Preflight and upgrade only the exact old dynamic vhosts. This runs before
@@ -57,11 +67,13 @@ if (( upgrade )); then
     if ! sudo bash installer/deploy-management.sh "$work/source/build" "$commit" "$work/source/installer/systemd/hosting-panel-api.service"; then
         exit 1
     fi
+elif (( rebuild )); then
+    sudo bash installer/deploy-refresh.sh "$work/source/build" "$commit" "$work/source/installer/systemd/hosting-panel-api.service" "$installed_commit"
 else
     sudo systemctl start hosting-panel-api.service
-    echo '[update] v0.6.0 already active; hosting-only setup, no panel rebuild.'
-    [[ -f /opt/hosting-panel/current/build-manifest/git-commit && $commit == "$(cat /opt/hosting-panel/current/build-manifest/git-commit)" ]] || echo '[update] Checkout differs from binary build; only hosting scripts are reconciled. Use a new release version for API/UI changes.'
+    echo '[update] Exact commit already deployed; reconciling hosting without rebuilding.'
 fi
+[[ $(cat /opt/hosting-panel/current/build-manifest/git-commit) == "$commit" ]] || { echo '[update] Deployed commit mismatch.' >&2; exit 1; }
 sudo bash installer/provision-panel-domain.sh
 if ! sudo bash installer/provision-nginx.sh; then
     echo '[update] Panel release retained. Nginx provisioning failed; retry update after resolving the reported issue.' >&2

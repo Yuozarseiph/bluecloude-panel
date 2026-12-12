@@ -35,7 +35,7 @@ Retain a disposable WordPress fixture and take an independent backup/checkpoint 
 BLUECLOUDE_DEVELOPMENT_VM=1 bash installer/update.sh
 ```
 
-This path builds the exact commit, verifies artifacts before stopping workers, and takes a cold SQLite snapshot before schema v8 to v9 activation. A running v0.6.0 supports hosting reconciliation only; it does not replace API/UI binaries with the same version. Restore a disposable pre-upgrade snapshot or use a clean VM to test a newer 0.6.0 source checkpoint. Never overwrite an installed database with an old snapshot as an automatic downgrade. See [the candidate VM runbook](docs/0.6.0-vm-acceptance.md).
+This path builds the exact commit, verifies artifacts before stopping workers, and takes a cold SQLite snapshot before schema v8 to v9 activation. A running v0.6.0 rebuilds and deploys a different committed revision without a version bump, provided its SQLite ledger is still schema v9. The identical deployed revision only reconciles hosting. Refresh retains the previous artifact directory and a cold database backup; use a disposable VM checkpoint before updating. Never overwrite an installed database with an old snapshot as an automatic downgrade. See [the candidate VM runbook](docs/0.6.0-vm-acceptance.md).
 
 ## Access
 
