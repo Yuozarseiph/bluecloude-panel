@@ -581,5 +581,8 @@
   "backup_delete": "Delete",
   "backup_delete_confirm": "Delete backup",
   "backup_deleted": "Backup deleted.",
-  "backup_error": "Backup operation failed."
+  "backup_error": "Backup operation failed.",
+  "db_pma_label": "phpMyAdmin",
+  "db_pma_open": "Open phpMyAdmin",
+  "db_pma_unavailable": "Unavailable"
 }

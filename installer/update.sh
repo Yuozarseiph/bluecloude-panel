@@ -81,6 +81,7 @@ if ! sudo bash installer/provision-nginx.sh; then
 fi
 sudo bash installer/install-site-worker.sh /opt/hosting-panel/releases/0.6.0
 sudo bash installer/provision-mariadb.sh
+sudo bash installer/provision-phpmyadmin.sh
 sudo bash installer/provision-php-extensions.sh
 if ! sudo bash installer/provision-php-preview.sh setup; then
     sudo systemctl enable --now bluecloude-site-create.socket bluecloude-static-publish.socket bluecloude-mariadb.socket bluecloude-account.socket bluecloude-home-files.socket

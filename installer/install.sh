@@ -28,6 +28,8 @@ if [[ -f $ETC/phase0-installed && -L $BASE/current ]]; then
     bash "$ROOT/installer/provision-nginx.sh"
     bash "$ROOT/installer/install-site-worker.sh" "$BASE/releases/$PANEL_RELEASE_VERSION"
     bash "$ROOT/installer/provision-mariadb.sh"
+bash "$ROOT/installer/provision-phpmyadmin.sh"
+    bash "$ROOT/installer/provision-phpmyadmin.sh"
     bash "$ROOT/installer/provision-php-extensions.sh"
     if ! bash "$ROOT/installer/provision-php-preview.sh" setup; then
         systemctl enable --now bluecloude-site-create.socket bluecloude-static-publish.socket bluecloude-mariadb.socket
@@ -166,6 +168,7 @@ fi
 
 bash "$ROOT/installer/install-site-worker.sh" "$release"
 bash "$ROOT/installer/provision-mariadb.sh"
+bash "$ROOT/installer/provision-phpmyadmin.sh"
 bash "$ROOT/installer/provision-php-extensions.sh"
 if ! bash "$ROOT/installer/provision-php-preview.sh" setup; then
     systemctl enable --now bluecloude-site-create.socket bluecloude-static-publish.socket bluecloude-mariadb.socket

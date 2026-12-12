@@ -10,6 +10,7 @@ import (
 	"hosting-panel/panel-api/internal/storage"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -326,7 +327,11 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 				"size_bytes": sz,
 			})
 		}
-		send(w, 200, map[string]any{"databases": enriched})
+		pmaActive := exec.CommandContext(ctx, "systemctl", "is-active", "--quiet", "bluecloude-phpmyadmin.service").Run() == nil
+		send(w, 200, map[string]any{
+			"databases":  enriched,
+			"phpmyadmin": map[string]any{"available": pmaActive, "url": "https://127.0.0.1:8445/"},
+		})
 		return true
 	case "/api/v1/admin/hosting/databases/create", "/api/v1/account/databases/create":
 		if !mutation(w, r, s) {

@@ -1,0 +1,26 @@
+[Unit]
+Description=BlueCloude isolated phpMyAdmin PHP-FPM runtime
+After=network.target mariadb.service
+
+[Service]
+Type=simple
+User=bluecloude-pma
+Group=bluecloude-pma
+RuntimeDirectory=bluecloude-phpmyadmin
+RuntimeDirectoryMode=0750
+ExecStart=/usr/sbin/php-fpm8.3 --nodaemonize --fpm-config /etc/bluecloude-phpmyadmin/fpm.conf
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/bluecloude-phpmyadmin/tmp /run/bluecloude-phpmyadmin
+RestrictAddressFamilies=AF_UNIX AF_INET
+MemoryMax=256M
+TasksMax=32
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

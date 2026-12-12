@@ -55,6 +55,7 @@ CORE_UNITS=(
     bluecloude-limits-reconcile.service
     bluecloude-backup.timer
     bluecloude-backup.service
+    bluecloude-phpmyadmin.service
     bluecloude-preview-nginx.service
 )
 TEMPLATE_UNITS=(

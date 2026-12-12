@@ -30,6 +30,7 @@ export function DatabasesPanel({
   onChanged: () => void;
 }) {
   const [rows, setRows] = useState<DatabaseRow[]>([]);
+  const [pma, setPma] = useState<{ available: boolean; url: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [selectedUser, setSelectedUser] = useState('');
@@ -60,10 +61,13 @@ export function DatabasesPanel({
     fetch(basePath, { credentials: 'same-origin', cache: 'no-store', signal: c.signal })
       .then((r) => {
         if (!r.ok) throw Error();
-        return r.json() as Promise<{ databases: DatabaseRow[] }>;
+        return r.json() as Promise<{ databases: DatabaseRow[]; phpmyadmin?: { available: boolean; url: string } }>;
       })
       .then((v) => {
-        if (!c.signal.aborted) setRows(Array.isArray(v.databases) ? v.databases : []);
+        if (!c.signal.aborted) {
+          setRows(Array.isArray(v.databases) ? v.databases : []);
+          setPma(v.phpmyadmin ?? null);
+        }
       })
       .catch(() => {
         if (!c.signal.aborted) setLoadError(t.db_load_error);
@@ -274,8 +278,24 @@ export function DatabasesPanel({
 
   return (
     <section className="mt-6 rounded-xl border border-border bg-surface p-5">
-      <h2 className="font-semibold">{t.db_title}</h2>
-      <p className="mt-1 text-sm text-muted">{t.db_scope}</p>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="font-semibold">{t.db_title}</h2>
+          <p className="mt-1 text-sm text-muted">{t.db_scope}</p>
+        </div>
+        {pma && (
+          <div className="text-xs text-muted">
+            {t.db_pma_label}:{' '}
+            {pma.available ? (
+              <a href={pma.url} target="_blank" rel="noopener noreferrer" className="underline text-ink">
+                {t.db_pma_open}
+              </a>
+            ) : (
+              <span>{t.db_pma_unavailable}</span>
+            )}
+          </div>
+        )}
+      </div>
       <div className="mt-4 grid gap-5 xl:grid-cols-2">
         <form noValidate onSubmit={createDB} className="space-y-4">
           {admin && (
