@@ -19,9 +19,7 @@ func TestPHPSettingsDefaultsAndCaps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SetHostingAccount(ctx, adminID, acctID, 3, "", 0, 0, HostingResourceLimits{
-		CPUQuotaPercent: 100, MemoryMaxMB: 256, TasksMax: 16, DiskQuotaMB: 1024, InodeQuota: 25000, MaxDatabases: 1,
-	}); err != nil {
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO hosting_accounts(user_id, max_sites, cpu_quota_percent, memory_max_mb, tasks_max, disk_quota_mb, inode_quota, max_databases) VALUES (?, 3, 100, 256, 16, 1024, 25000, 1)`, acctID); err != nil {
 		t.Fatal(err)
 	}
 
