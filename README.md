@@ -2,7 +2,7 @@
 
 A lightweight, self-hosted web hosting control panel built with Go and React.
 
-**Current release:** v0.5.26 — Gate 1–6 multi-tenant hosting milestone: isolated Linux accounts (`bcacct-<id>`), shared systemd cgroup v2 resource limits, MariaDB loopback isolation & self-service databases, Native Account File Manager directly on `/home/bcacct-<id>`, isolated dynamic PHP 8.3 FPM hosting, and uninstaller (`installer/uninstall.sh`). See `PLAN.md` for verified VM test evidence.
+**Development target:** v0.6.0 (not release-ready). Last owner-reported installed candidate: v0.5.27, with the full acceptance gate still open. The 0.6.0 source includes native domain lifecycle, interrupted-operation recovery and retirement of unused shared account PHP runtimes. See `PLAN.md` for evidence and [the candidate VM runbook](docs/0.6.0-vm-acceptance.md) for the applicable install, upgrade and test commands.
 
 The unprivileged Go HTTPS API embeds a React interface and communicates with a separate privileged Go agent using a Unix socket. SQLite stores identity state outside the release directory. No PHP, Laravel, Composer, Nginx or Apache is required for the panel itself.
 
@@ -17,26 +17,25 @@ The preview implements first-administrator setup, Argon2id passwords, login/logo
 - Internet access for dependencies; a clean VM checkpoint or backup before deployment
 - Reviewed `panel-ui/package-lock.json` in the committed checkout
 
-## Fresh installation
+## Fresh installation (disposable Ubuntu 24.04 VM only)
+
+Use a clean committed development checkout; do not install on the working VM.
 
 ```bash
-git clone https://github.com/Yuozarseiph/bluecloude-panel.git
-cd bluecloude-panel
-sudo bash installer/install.sh
+sudo env BLUECLOUDE_DEVELOPMENT_VM=1 bash installer/install.sh
 ```
 
-The installer builds unprivileged, uses Node v22.24.0 and Go 1.27.5, checks the frontend lock and verified Go checksum manifest, creates a private SQLite directory and asks for the first administrator username (default `admin`), password and confirmation. Choose a password at least 15 characters long and no more than 256 UTF-8 bytes. Input is hidden, never passed as a command argument or saved to Git. The default HTTPS port is 8443; `sudo PANEL_PORT=9443 bash installer/install.sh` selects another port for initial installation. Installation failure attempts to remove newly created panel files and accounts; APT packages can remain.
+The installer builds unprivileged with pinned Go 1.27.5 and Node v22.24.0, initializes SQLite schema v9 and asks for the first administrator username and password. Choose a password at least 15 characters long and no more than 256 UTF-8 bytes. The default HTTPS port is 8443. Keep the panel loopback-only.
 
-## Upgrade from v0.5.6 or reconcile v0.5.7
+## Upgrade from v0.5.27 (disposable clone only)
 
-From the regular SSH user, on the development VM only:
+Retain a disposable WordPress fixture and take an independent backup/checkpoint first. From the regular SSH user, on a clean committed development checkout:
 
 ```bash
-git pull --ff-only origin main
-bash installer/update.sh
+BLUECLOUDE_DEVELOPMENT_VM=1 bash installer/update.sh
 ```
 
-The updater builds the committed revision in a temporary directory, stops the hosting request socket, retains the existing ping agent and its schemas, and snapshots SQLite while the API is stopped. Schema v3 is unchanged. Failed binary activation restores the previous release only if schema v3 can be verified; otherwise the new release and current database are retained and the API is stopped for reviewed recovery. The first management-host setup prompts for a separate lowercase `.test` name (default `panel.bluecloude.test`), verifies it does not collide with existing site files or descendants, and issues a new panel-only self-signed certificate with localhost and 127.0.0.1 SANs. The previous panel TLS pair is retained in a root-only directory. Hosted website certificates, administrator accounts and site contents are preserved. Re-run update to reconcile an incomplete hosting/management-domain setup. Active v0.5.7 reconciliation does not rebuild binaries. Take a checkpoint before updating. Successful-release automatic downgrade remains disabled. The hosting-provision commit is tracked separately from the deployed build commit.
+This path builds the exact commit, verifies artifacts before stopping workers, and takes a cold SQLite snapshot before schema v8 to v9 activation. A running v0.6.0 supports hosting reconciliation only; it does not replace API/UI binaries with the same version. Restore a disposable pre-upgrade snapshot or use a clean VM to test a newer 0.6.0 source checkpoint. Never overwrite an installed database with an old snapshot as an automatic downgrade. See [the candidate VM runbook](docs/0.6.0-vm-acceptance.md).
 
 ## Access
 
@@ -233,8 +232,8 @@ Existing owned, non-preview static domains may be explicitly switched to account
 
 Native account domains add a desired-state database and privileged route journal,
 with a separate owner/admin UI, safe local `.test` routes, primary/root selection,
-static/PHP mode switching, suspend/resume, removal retaining content and explicit
-retry. Existing previews are preserved. This is a source checkpoint on the path
+static/PHP mode switching, suspend/resume, removal retaining content,
+automatic recovery of stale pending generations and explicit failed-operation retry. When the last native PHP route is suspended, deleted or switched to static, its account runtime is stopped and disabled if no other native or legacy route depends on it. Existing previews are preserved. This is a source checkpoint on the path
 to the complete account/domain management gate, not a released upgrade. The
 remaining work and evidence are recorded in PLAN.md. Do not run install/update
 on the working VM. A disposable clone can opt in using

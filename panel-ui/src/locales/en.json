@@ -473,6 +473,7 @@
   "native_domains_active": "Active",
   "native_domains_suspended": "Suspended",
   "native_domains_pending": "Pending reconciliation",
+  "native_domains_recovery_pending": "Operation may still be running. Pending operations are checked automatically; refresh or retry later.",
   "native_domains_failed": "Failed — retry required",
   "native_domains_resume": "Resume",
   "native_domains_suspend": "Suspend",

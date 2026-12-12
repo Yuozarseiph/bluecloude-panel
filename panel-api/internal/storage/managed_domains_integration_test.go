@@ -5,6 +5,7 @@ package storage
 import (
 	"errors"
 	"testing"
+	"time"
 )
 
 func TestManagedDomainLifecycle(t *testing.T) {
@@ -88,5 +89,82 @@ func TestManagedDomainLifecycle(t *testing.T) {
 	check(e, nil)
 	if len(domains) != 1 || domains[0].Domain != other.Domain {
 		t.Fatal(domains)
+	}
+}
+
+func TestManagedDomainRecoveryClaim(t *testing.T) {
+	ctx := testContext(t)
+	s := testOpen(t, privateTempDir(t))
+	c, admin, csrf, now := fixtureSession(t, s)
+	if e := s.IssueSession(ctx, c, admin, csrf, now); e != nil {
+		t.Fatal(e)
+	}
+	a, e := s.CreateAccount(ctx, admin, "recovery-user", "user", "hash", now)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = s.PutHostingAccount(ctx, admin, "recovery-user", 4, now); e != nil {
+		t.Fatal(e)
+	}
+	b, e := s.CreateAccount(ctx, admin, "recovery-other", "user", "hash", now)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = s.PutHostingAccount(ctx, admin, "recovery-other", 4, now); e != nil {
+		t.Fatal(e)
+	}
+	create := func(owner int64, domain string) ManagedDomain {
+		t.Helper()
+		v, e := s.BeginManagedDomain(ctx, admin, true, "create", ManagedDomain{Domain: domain, UserID: owner, RelativeRoot: domain, Mode: "static"}, now)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return v
+	}
+	active := create(a, "active.test")
+	if e = s.FinishManagedDomain(ctx, active, true, now); e != nil {
+		t.Fatal(e)
+	}
+	failed := create(b, "failed.test")
+	if e = s.FinishManagedDomain(ctx, failed, false, now); e != nil {
+		t.Fatal(e)
+	}
+	pending := create(a, "pending.test")
+	claim := func(at time.Time, want bool) ManagedDomain {
+		t.Helper()
+		v, found, e := s.ClaimStaleManagedDomain(ctx, at)
+		if e != nil || found != want {
+			t.Fatalf("claim: %+v %v %v", v, found, e)
+		}
+		return v
+	}
+	if _, e = s.BeginManagedDomain(ctx, admin, true, "retry", pending, now.Add(119*time.Second)); !errors.Is(e, ErrManagedDomainPending) {
+		t.Fatalf("early manual retry: %v", e)
+	}
+	claim(now.Add(119*time.Second), false)
+	recovered := claim(now.Add(120*time.Second), true)
+	if recovered != pending {
+		t.Fatalf("changed intent: %+v vs %+v", recovered, pending)
+	}
+	claim(now.Add(121*time.Second), false)
+	recovered = claim(now.Add(240*time.Second), true)
+	if recovered != pending {
+		t.Fatal(recovered)
+	}
+	stale := recovered
+	stale.Generation++
+	if e = s.FinishManagedDomain(ctx, stale, true, now.Add(241*time.Second)); !errors.Is(e, ErrAccountConflict) {
+		t.Fatal(e)
+	}
+	if e = s.FinishManagedDomain(ctx, recovered, false, now.Add(241*time.Second)); e != nil {
+		t.Fatal(e)
+	}
+	claim(now.Add(10*time.Minute), false)
+	var requests, failures int
+	if e = s.db.QueryRowContext(ctx, `SELECT count(*) FROM audit_events WHERE event_code='hosting.domain.recovery.requested' AND actor_user_id IS NULL AND target_user_id=?`, a).Scan(&requests); e != nil || requests != 2 {
+		t.Fatalf("claims: %d %v", requests, e)
+	}
+	if e = s.db.QueryRowContext(ctx, `SELECT count(*) FROM audit_events WHERE event_code='hosting.domain.apply.completed' AND outcome='failure' AND actor_user_id IS NULL AND target_user_id=?`, a).Scan(&failures); e != nil || failures != 1 {
+		t.Fatalf("failures: %d %v", failures, e)
 	}
 }

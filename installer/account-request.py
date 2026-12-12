@@ -57,7 +57,7 @@ def main() -> None:
         if not isinstance(domain, str) or type(generation) is not int or not 1 <= generation <= 2147483647:
             respond({"status": "error", "error": "invalid_request"})
             return
-        result = run_tool("managed-domain-request.py", [domain, str(generation)])
+        result = run_tool("managed-domain-request.py", [domain, str(generation), aid])
         if result.returncode:
             print(result.stderr, file=sys.stderr)
             respond({"status": "error", "error": "domain_operation_failed"})

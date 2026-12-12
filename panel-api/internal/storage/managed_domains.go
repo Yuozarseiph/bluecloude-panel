@@ -11,6 +11,12 @@ import (
 	"time"
 )
 
+// The root worker's systemd runtime limit is 110 seconds. Allow it to
+// retire before replaying a pending generation after an API restart.
+const ManagedDomainRecoveryGrace = 2 * time.Minute
+
+var ErrManagedDomainPending = errors.New("domain operation may still be running")
+
 var managedRootSegment = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,62}[a-z0-9]$|^[a-z0-9]$`)
 
 type ManagedDomain struct {
@@ -123,6 +129,15 @@ func (s *Store) BeginManagedDomain(ctx context.Context, d [32]byte, admin bool, 
 		}
 		if old.State == "active" || old.Generation != v.Generation {
 			return v, ErrAccountConflict
+		}
+		if old.State == "pending" {
+			var updated int64
+			if e = tx.QueryRowContext(ctx, `SELECT updated_at FROM hosting_managed_domains WHERE domain=?`, old.Domain).Scan(&updated); e != nil {
+				return v, e
+			}
+			if updated > now.Add(-ManagedDomainRecoveryGrace).Unix() {
+				return v, ErrManagedDomainPending
+			}
 		}
 		v = old
 	} else if action == "create" {
@@ -237,6 +252,44 @@ func (s *Store) BeginManagedDomain(ctx context.Context, d [32]byte, admin bool, 
 	return v, tx.Commit()
 }
 
+// ClaimStaleManagedDomain reserves one previously authorized, interrupted
+// operation for recovery. The caller serializes with live domain mutations.
+// A fresh timestamp prevents another recovery attempt while the worker may
+// still be running. Failed operations require an explicit owner/admin retry.
+func (s *Store) ClaimStaleManagedDomain(ctx context.Context, now time.Time) (ManagedDomain, bool, error) {
+	var v ManagedDomain
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return v, false, e
+	}
+	defer tx.Rollback()
+	v, e = scanManaged(tx.QueryRowContext(ctx, `SELECT `+managedColumns+` FROM hosting_managed_domains WHERE state='pending' AND updated_at<=? ORDER BY updated_at,domain LIMIT 1`, now.Add(-ManagedDomainRecoveryGrace).Unix()))
+	if errors.Is(e, sql.ErrNoRows) {
+		return v, false, nil
+	}
+	if e != nil {
+		return v, false, e
+	}
+	result, e := tx.ExecContext(ctx, `UPDATE hosting_managed_domains SET updated_at=? WHERE domain=? AND user_id=? AND generation=? AND state='pending' AND updated_at<=?`, now.Unix(), v.Domain, v.UserID, v.Generation, now.Add(-ManagedDomainRecoveryGrace).Unix())
+	if e != nil {
+		return v, false, e
+	}
+	n, e := result.RowsAffected()
+	if e != nil {
+		return v, false, e
+	}
+	if n != 1 {
+		return v, false, ErrAccountConflict
+	}
+	if _, e = tx.ExecContext(ctx, `INSERT INTO audit_events(actor_user_id,target_user_id,event_code,outcome,created_at) VALUES(NULL,?,'hosting.domain.recovery.requested','success',?)`, v.UserID, now.Unix()); e != nil {
+		return v, false, e
+	}
+	if e = tx.Commit(); e != nil {
+		return v, false, e
+	}
+	return v, true, nil
+}
+
 // The result is tied to a generation. A timeout is not a successful delete.
 // This internal method does not depend on the HTTP session still being live.
 func (s *Store) FinishManagedDomain(ctx context.Context, v ManagedDomain, success bool, now time.Time) error {
@@ -264,6 +317,13 @@ func (s *Store) FinishManagedDomain(ctx context.Context, v ManagedDomain, succes
 			return e
 		}
 	} else if _, e = tx.ExecContext(ctx, `UPDATE hosting_managed_domains SET state=?,updated_at=? WHERE domain=?`, state, now.Unix(), v.Domain); e != nil {
+		return e
+	}
+	outcome := "failure"
+	if success {
+		outcome = "success"
+	}
+	if _, e = tx.ExecContext(ctx, `INSERT INTO audit_events(actor_user_id,target_user_id,event_code,outcome,created_at) VALUES(NULL,?,?,?,?)`, old.UserID, "hosting.domain."+old.Operation+".completed", outcome, now.Unix()); e != nil {
 		return e
 	}
 	return tx.Commit()

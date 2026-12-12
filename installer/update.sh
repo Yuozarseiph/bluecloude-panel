@@ -15,7 +15,13 @@ case $installed in
 esac
 [[ $(cat /etc/hosting-panel/port) != 8080 && $(cat /etc/hosting-panel/port) != 8444 ]] || { echo "Panel port conflicts with reserved preview ports 8080/8444." >&2; exit 1; }
 work=$(mktemp -d)
-trap 'rm -rf -- "$work"' EXIT
+# Preserve the deployment status even if a temporary-file cleanup fails.
+cleanup_work(){
+    if ! rm -rf -- "$work"; then
+        printf '[update] WARNING: temporary files remain in %s; remove them after inspecting the path.\n' "$work" >&2
+    fi
+}
+trap 'rc=$?; cleanup_work; exit "$rc"' EXIT
 mkdir "$work/source"
 git archive --format=tar "$commit" | tar -xf - -C "$work/source"
 cd "$work/source"
@@ -32,7 +38,7 @@ restore_paused(){
         if (( ${#paused[@]} )); then sudo systemctl start "${paused[@]}"; fi
     fi
 }
-trap 'rc=$?; if (( rc )); then restore_paused || true; fi; rm -rf -- "$work"; exit "$rc"' EXIT
+trap 'rc=$?; if (( rc )); then restore_paused || true; fi; cleanup_work; exit "$rc"' EXIT
 for socket in bluecloude-site-create.socket bluecloude-static-publish.socket bluecloude-mariadb.socket bluecloude-account.socket bluecloude-home-files.socket; do
     if systemctl is-active --quiet "$socket"; then
         paused+=("$socket")
@@ -44,8 +50,8 @@ if [[ -n $(systemctl list-units --type=service --state=running,activating 'bluec
 fi
 # Preflight and upgrade only the exact old dynamic vhosts. This runs before
 # deployment so a stale mapping cannot cause a half-activated panel release.
-sudo python3 -I "$work/source/installer/managed-domain-request.py" --verify-all
-sudo python3 -I "$work/source/installer/enable-account-php.py" --harden
+sudo python3 -I -B "$work/source/installer/managed-domain-request.py" --verify-all
+sudo python3 -I -B "$work/source/installer/enable-account-php.py" --harden
 if (( upgrade )); then
     # The existing root agent binary and contracts are deliberately retained.
     if ! sudo bash installer/deploy-management.sh "$work/source/build" "$commit" "$work/source/installer/systemd/hosting-panel-api.service"; then

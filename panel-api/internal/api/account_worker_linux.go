@@ -46,11 +46,16 @@ func callAccountWorkerPayload(ctx context.Context, payload map[string]any) error
 		return err
 	}
 	defer conn.Close()
-	timeout := 55 * time.Second
+	deadline := time.Now().Add(55 * time.Second)
 	if payload["action"] == "managed_domain" {
-		timeout = 105 * time.Second
+		stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+		defer stop()
+		deadline = time.Now().Add(105 * time.Second)
+		if limit, ok := ctx.Deadline(); ok && limit.Before(deadline) {
+			deadline = limit
+		}
 	}
-	_ = conn.SetDeadline(time.Now().Add(timeout))
+	_ = conn.SetDeadline(deadline)
 	req, err := json.Marshal(payload)
 	if err != nil {
 		return err

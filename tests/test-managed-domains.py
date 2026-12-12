@@ -67,21 +67,81 @@ class Journal(unittest.TestCase):
     def test_durable_retry_and_remove(self):
         first=value();next_=value(suspended=True)
         with patch.object(m,'desired_from_db',return_value=(first,42)),patch.object(m.php,'run'),patch.object(m.php,'hosting_lock',side_effect=contextlib.nullcontext),patch.object(m,'ensure_certificate'),patch.object(m,'ensure_runtime'),patch.object(m,'reload_nginx'),patch.object(m,'verify_route'):
-            m.apply('native.test',1);self.assertEqual(m.inspect('native.test'),'managed')
+            m.apply('native.test',1,42);self.assertEqual(m.inspect('native.test'),'managed')
         old=m.pair('native.test')
         with patch.object(m,'desired_from_db',return_value=(next_,42)),patch.object(m.php,'hosting_lock',side_effect=contextlib.nullcontext),patch.object(m,'ensure_certificate'),patch.object(m,'reload_nginx',side_effect=[RuntimeError('injected reload failure'),None]),patch.object(m,'verify_route'):
-            with self.assertRaises(RuntimeError):m.apply('native.test',2)
+            with self.assertRaises(RuntimeError):m.apply('native.test',2,42)
         self.assertEqual(m.pair('native.test'),old)
         self.assertTrue(m.load_record('native.test')['pending'])
         with self.assertRaises(ValueError):m.inspect('native.test')
         # Simulate a process death after one of the next vhost files was written.
         m.put(m.php.vhost_paths('native.test')[0],m.render(next_)[0])
         with patch.object(m,'desired_from_db',return_value=(next_,42)),patch.object(m.php,'hosting_lock',side_effect=contextlib.nullcontext),patch.object(m,'ensure_certificate'),patch.object(m,'reload_nginx'),patch.object(m,'verify_route'):
-            m.apply('native.test',2);m.apply('native.test',2)
+            m.apply('native.test',2,42);m.apply('native.test',2,42)
         self.assertEqual(m.pair('native.test'),m.render(next_));self.assertFalse(m.load_record('native.test')['pending'])
         with patch.object(m,'desired_from_db',return_value=(None,42)),patch.object(m.php,'hosting_lock',side_effect=contextlib.nullcontext),patch.object(m,'reload_nginx'),patch.object(m,'verify_route'):
-            m.apply('native.test',3);m.apply('native.test',3)
+            m.apply('native.test',3,42);m.apply('native.test',3,42)
         self.assertEqual(m.pair('native.test'),(None,None));self.assertIsNone(m.load_record('native.test'))
+
+    def test_reject_stale_worker_account(self):
+        first=value()
+        with patch.object(m,'desired_from_db',return_value=(first,42)),patch.object(m.php,'run') as run:
+            with self.assertRaisesRegex(ValueError,'account differs'):
+                m.apply('native.test',1,43)
+            run.assert_not_called()
+        with patch.object(m,'desired_from_db',side_effect=[(first,42),(value(uid=43),43)]),patch.object(m.php,'run'),patch.object(m.php,'hosting_lock',side_effect=contextlib.nullcontext):
+            with self.assertRaisesRegex(ValueError,'account differs'):
+                m.apply('native.test',1,42)
+        self.assertIsNone(m.load_record('native.test'))
+        self.assertEqual(m.pair('native.test'),(None,None))
+
+    def test_retire_php_only_without_other_consumers(self):
+        sibling=value('sibling.test',42,'sibling',mode='php')
+        peer=value('peer.test',43,'public_html',mode='php')
+        m.store_record('peer.test',dict(generation=1,current=peer,next=None,pending=False))
+        suspended=value('sibling.test',42,'sibling',mode='php',suspended=True)
+        for record in (dict(generation=1,current=sibling,next=None,pending=False),
+                       dict(generation=2,current=sibling,next=suspended,pending=True),
+                       dict(generation=2,current=suspended,next=sibling,pending=True)):
+            m.store_record('sibling.test',record)
+            with patch.object(m,'run') as command:
+                m.retire_unused_php(42,'native.test');command.assert_not_called()
+        m.remove(m.REGISTRY/'sibling.test')
+        # A legacy consumer, even with only its TLS config present, prevents
+        # stopping PHP. Account 43 is not a consumer of account 42's socket.
+        legacy=m.php.NGINX_TLS_DIR/'legacy.test.conf'
+        m.put(legacy,b'fastcgi_pass unix:/run/bluecloude-php-bcacct-42/fpm.sock;')
+        with patch.object(m,'run') as command:
+            m.retire_unused_php(42,'native.test');command.assert_not_called()
+        m.remove(legacy)
+        m.put(m.php.NGINX_HTTP_DIR/'peer.test.conf',m.render(peer)[0])
+        service='bluecloude-php-account@bcacct-42.service'
+        with patch.object(m,'run',side_effect=[b'',b'inactive',b'disabled']) as command:
+            m.retire_unused_php(42,'native.test')
+            self.assertEqual([x.args for x in command.call_args_list],[
+                ('systemctl','disable','--now',service),
+                ('systemctl','show','--property=ActiveState','--value',service),
+                ('systemctl','show','--property=UnitFileState','--value',service)])
+        with patch.object(m,'run',side_effect=[b'',b'active']):
+            with self.assertRaisesRegex(ValueError,'did not become inactive'):
+                m.retire_unused_php(42,'native.test')
+
+    def test_retirement_failure_keeps_verified_route_pending(self):
+        first=value(mode='php'); next_=value(mode='php',suspended=True)
+        m.store_record('native.test',dict(generation=1,current=first,next=None,pending=False))
+        for path,data in zip(m.php.vhost_paths('native.test'),m.render(first)):m.put(path,data)
+        with patch.object(m,'desired_from_db',return_value=(next_,42)),patch.object(m.php,'hosting_lock',side_effect=contextlib.nullcontext),patch.object(m,'ensure_certificate'),patch.object(m,'reload_nginx'),patch.object(m,'verify_route'),patch.object(m,'retire_unused_php',side_effect=ValueError('cleanup failed')):
+            with self.assertRaisesRegex(ValueError,'cleanup failed'):m.apply('native.test',2,42)
+        self.assertTrue(m.load_record('native.test')['pending'])
+        self.assertEqual(m.pair('native.test'),m.render(next_))
+        with patch.object(m,'desired_from_db',return_value=(next_,42)),patch.object(m.php,'hosting_lock',side_effect=contextlib.nullcontext),patch.object(m,'ensure_certificate'),patch.object(m,'reload_nginx',side_effect=RuntimeError('reload failed')),patch.object(m,'verify_route',side_effect=ValueError('not verified')):
+            with self.assertRaisesRegex(RuntimeError,'reload failed'):m.apply('native.test',2,42)
+        self.assertTrue(m.load_record('native.test')['pending'])
+        self.assertEqual(m.pair('native.test'),m.render(next_))
+        with patch.object(m,'desired_from_db',return_value=(next_,42)),patch.object(m.php,'hosting_lock',side_effect=contextlib.nullcontext),patch.object(m,'ensure_certificate'),patch.object(m,'reload_nginx'),patch.object(m,'verify_route'),patch.object(m,'retire_unused_php') as cleanup:
+            m.apply('native.test',2,42)
+            cleanup.assert_called_once_with(42,'native.test')
+        self.assertFalse(m.load_record('native.test')['pending'])
 
     def test_certificate_and_php_probe(self):
         m.ensure_certificate('native.test');m.ensure_certificate('native.test')
@@ -100,7 +160,7 @@ class Journal(unittest.TestCase):
         path=m.php.vhost_paths('native.test')[0];m.put(path,b'unknown operator configuration\n')
         with self.assertRaises(ValueError):m.inspect('native.test')
         with patch.object(m,'desired_from_db',return_value=(value(suspended=True),42)),patch.object(m.php,'hosting_lock',side_effect=contextlib.nullcontext):
-            with self.assertRaises(ValueError):m.apply('native.test',2)
+            with self.assertRaises(ValueError):m.apply('native.test',2,42)
         self.assertEqual(path.read_bytes(),b'unknown operator configuration\n')
 
     @unittest.skipUnless(all(shutil.which(x) for x in ('nginx','curl','openssl')),'requires nginx, curl and openssl')

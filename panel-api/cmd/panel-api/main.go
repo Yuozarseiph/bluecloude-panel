@@ -67,9 +67,15 @@ func main() {
 		logger.Fatal(err)
 	}
 	defer store.Close()
-	srv := &http.Server{Addr: net.JoinHostPort("127.0.0.1", strconv.Itoa(*port)), Handler: api.NewAuthenticatedForHost(api.AgentClient{Socket: *socket, Contracts: c}, assets, logger, auth.NewLoginService(store), host, api.NewManagerForDomain(store, *state, domain), api.NewPreviewSitesForDomain(domain)), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 115 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
+	manager := api.NewManagerForDomain(store, *state, domain)
+	srv := &http.Server{Addr: net.JoinHostPort("127.0.0.1", strconv.Itoa(*port)), Handler: api.NewAuthenticatedForHost(api.AgentClient{Socket: *socket, Contracts: c}, assets, logger, auth.NewLoginService(store), host, manager, api.NewPreviewSitesForDomain(domain)), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 115 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	recoveryDone := make(chan struct{})
+	go func() {
+		defer close(recoveryDone)
+		manager.RunManagedDomainRecovery(ctx, logger)
+	}()
+	defer func() { stop(); <-recoveryDone }()
 	done := make(chan error, 1)
 	go func() {
 		done <- srv.ListenAndServeTLS(*cert, *key)

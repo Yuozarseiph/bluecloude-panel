@@ -241,6 +241,41 @@ def ensure_runtime(value):
         else:raise ValueError("PHP runtime socket is not ready")
 
 
+def retire_unused_php(account_id, domain):
+    """Stop only this account's runtime, after the replacement route is live.
+
+    Caller holds the hosting lock. Both journal sides are dependencies for
+    other pending operations, because recovery may restore either route.
+    Also preserve legacy consumers, including a TLS-only partial config.
+    """
+    if type(account_id) is not int or not 1 <= account_id <= 999999999 or not valid_domain(domain):
+        raise ValueError("Invalid PHP retirement scope")
+    if os.path.lexists(REGISTRY):
+        php.checked_dir(REGISTRY)
+        for path in REGISTRY.iterdir():
+            if path.name.startswith(".") or path.name == domain:
+                continue
+            record = load_record(path.name)
+            for route in (record["current"], record["next"]):
+                if (route and route["user_id"] == account_id and route["mode"] == "php"
+                        and not route["suspended"]):
+                    return
+    account = f"bcacct-{account_id}"
+    socket_prefix = f"/run/bluecloude-php-{account}/".encode("ascii")
+    for directory in (php.NGINX_HTTP_DIR, php.NGINX_TLS_DIR):
+        php.checked_dir(directory)
+        for path in directory.glob("*.conf"):
+            if socket_prefix in php.checked_file(path):
+                return
+    service = f"bluecloude-php-account@{account}.service"
+    # Disable as well as stop: a suspended account must not regain a dormant
+    # runtime merely because the VM rebooted. Keep its configuration and data.
+    run("systemctl", "disable", "--now", service)
+    if (run("systemctl", "show", "--property=ActiveState", "--value", service).strip() != b"inactive"
+            or run("systemctl", "show", "--property=UnitFileState", "--value", service).strip() != b"disabled"):
+        raise ValueError("Unused PHP runtime did not become inactive and disabled")
+
+
 def verify_route(domain, value):
     # Route-specific header proves that the new configuration, not the old
     # generation still serving during a reload, answered both probes.
@@ -269,15 +304,19 @@ def reload_nginx():
     php.run(["systemctl","reload","bluecloude-preview-nginx.service"])
 
 
-def apply(domain,generation):
-    if not valid_domain(domain) or type(generation) is not int or not 1<=generation<=2147483647:raise ValueError("Invalid domain generation")
+def apply(domain,generation,expected_aid):
+    if (not valid_domain(domain) or type(generation) is not int or not 1<=generation<=2147483647
+            or type(expected_aid) is not int or not 1<=expected_aid<=999999999):
+        raise ValueError("Invalid domain generation or account")
     # Provisioner takes its own lock. Validate the desired generation again
     # under the lifecycle lock before creating or altering any route.
     value,aid=desired_from_db(domain,generation)
+    if aid!=expected_aid:raise ValueError("Pending domain account differs")
     if value and not value["suspended"]:
         php.run([sys.executable,"-I",str(php.ROOT/"installer/provision-hosting-home.py"),str(aid)])
     with php.hosting_lock():
         value,aid=desired_from_db(domain,generation)
+        if aid!=expected_aid:raise ValueError("Pending domain account differs")
         panel=php.checked_file(php.PANEL_DIR/"panel-domain",256).decode("ascii").strip()
         if not valid_domain(panel) or domain==panel or domain.endswith("."+panel):raise ValueError("Reserved management domain")
         record=load_record(domain)
@@ -308,16 +347,34 @@ def apply(domain,generation):
             if not value["suspended"]:ensure_runtime(value)
         # The journal is durable before modifying either include.
         store_record(domain,dict(generation=generation,current=old,next=value,pending=True))
+        # A previous attempt may already have activated the replacement and
+        # reached runtime retirement. Do not reopen an old PHP route merely
+        # because a retry cannot reload/verify the already staged pair.
+        retiring = old and old["mode"] == "php" and (value is None or value["suspended"] or value["mode"] != "php")
+        staged_retirement = retiring and record and record["pending"] and before == new_pair
         try:
-            for path,data in zip(php.vhost_paths(domain),new_pair):
-                remove(path) if data is None else put(path,data)
-            reload_nginx();verify_route(domain,value)
+            if staged_retirement:
+                try:
+                    verify_route(domain,value)
+                except ValueError:
+                    reload_nginx();verify_route(domain,value)
+            else:
+                for path,data in zip(php.vhost_paths(domain),new_pair):
+                    remove(path) if data is None else put(path,data)
+                reload_nginx();verify_route(domain,value)
         except BaseException:
-            # Restore the previous committed pair, not a half-written pair.
-            for path,data in zip(php.vhost_paths(domain),old_pair):
-                remove(path) if data is None else put(path,data)
-            reload_nginx()
+            # Restore the previous committed pair, not a half-written pair,
+            # unless a retiring route was already staged by an earlier attempt.
+            if not staged_retirement:
+                for path,data in zip(php.vhost_paths(domain),old_pair):
+                    remove(path) if data is None else put(path,data)
+                reload_nginx()
             raise
+        # Do not roll back a verified blocked/static route if runtime cleanup
+        # fails. Keep the root journal pending, so retry repeats cleanup before
+        # committing the generation. Other routes still using PHP are preserved.
+        if retiring:
+            retire_unused_php(aid, domain)
         if value is None:remove(REGISTRY/domain)
         else:store_record(domain,dict(generation=generation,current=value,next=None,pending=False))
 
@@ -349,8 +406,8 @@ def main():
     if sys.argv[1:]==["--verify-all"]:
         verify_all()
         return
-    if len(sys.argv)!=3:raise ValueError("Usage: DOMAIN GENERATION")
-    apply(sys.argv[1],int(sys.argv[2]));print("Managed route verified")
+    if len(sys.argv)!=4:raise ValueError("Usage: DOMAIN GENERATION ACCOUNT_ID")
+    apply(sys.argv[1],int(sys.argv[2]),int(sys.argv[3]));print("Managed route verified")
 
 
 if __name__=="__main__":

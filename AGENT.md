@@ -45,7 +45,7 @@ All default UI, CLI, logs, errors, source comments, READMEs, ADRs, commit sugges
 2. Make the smallest coherent change, preserving folder structure and backward compatibility where possible. Document migrations, new dependencies and operational effects.
 3. Run relevant tests separately from the build. Include negative/security tests, and record actual commands, results and untested environments. Never claim a test, CI run or server deployment happened without evidence.
 4. Provide a root-relative ZIP of only the changed/new files for updates (full source only when requested), plus individually accessible changed files, exact copy paths, an English commit message, update instructions and rollback/recovery instructions. Do not overwrite unrelated local configuration.
-5. The owner extracts into the local Windows repository root, reviews changes and pushes to `main` on `https://github.com/Yuozarseiph/bluecloude-panel.git`. GitHub is the canonical source. The test server pulls via `git pull --ff-only origin main`; never force push, hard reset, or silently overwrite divergent work.
+5. The owner extracts into the local Windows repository root, reviews changes and pushes to `main` on `https://github.com/Yuozarseiph/bluecloude-panel.git`. GitHub is the canonical source. Until v1.0, commit coherent development increments directly to `main` as requested by the owner; do not require a separate development branch. A source commit is not release acceptance or deployment approval. The test server pulls via `git pull --ff-only origin main`; never force push, hard reset, or silently overwrite divergent work.
 6. Pulling source is not deployment. Use the explicit release-specific build/update procedure, keeping tests separate. Preserve existing TLS, config, data and user files. Privileged deployment must be narrow and explicit; build unprivileged. Do not treat `install.sh` as a general updater until implemented and tested.
 7. Update `PLAN.md` with completed work, exact verified commit/version where known, evidence, remaining failures and the next step. Advance only after the current gate passes and the owner confirms it. Keep failures and pending tests visible.
 
@@ -126,7 +126,10 @@ may request operations. Reserve ownership and quota in SQLite before contacting
 the fixed account worker. The worker must reread the exact pending generation,
 validate both old vhost templates, persist the root-owned journal before changes,
 and verify the new route-specific HTTP/TLS probe. Failed or pending generations
-are not active and must be explicitly reconciled. Legacy reassignment, static
+are not active. Reconcile only an already authorized pending generation after
+the 120-second worker grace period; use the same hosting lock, single site
+slot and independent root-side owner/generation validation. A failed operation
+requires explicit owner/admin retry. Never create new intent during recovery. Legacy reassignment, static
 publication and operator layout tools must not bypass native lifecycle guards.
 Root changes retain old files; they are not implicit file moves. No populated
 cross-account transfer or destructive account deletion is authorized by this

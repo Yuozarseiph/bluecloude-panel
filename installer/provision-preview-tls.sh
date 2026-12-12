@@ -64,9 +64,9 @@ for f in "${entries[@]}"; do
     domain=${f##*/}; domain=${domain%.conf}; preview_domain_valid "$domain" || fail 'Invalid inventory domain.'
     php_id=$(preview_php_registered "$domain" "$base/preview-php-enabled") || fail "Unsafe PHP runtime marker: $domain"
     root_file "$f" || fail "Unsafe site configuration: $f"
-    kind=$(python3 -I "$ROOT/installer/managed-domain-request.py" --inspect "$domain") || fail "Unsafe native domain configuration: $domain"
+    kind=$(python3 -I -B "$ROOT/installer/managed-domain-request.py" --inspect "$domain") || fail "Unsafe native domain configuration: $domain"
     if [[ $kind != managed ]]; then
-        kind=$(python3 -I "$ROOT/installer/enable-account-php.py" --inspect "$domain") || fail "Unsafe dynamic site configuration: $domain"
+        kind=$(python3 -I -B "$ROOT/installer/enable-account-php.py" --inspect "$domain") || fail "Unsafe dynamic site configuration: $domain"
     fi
     if [[ $kind == dynamic || $kind == managed ]]; then
         continue
@@ -101,9 +101,9 @@ for f in "${entries[@]}"; do
     [[ -f $dest/key.pem && ! -L $dest/key.pem && $(stat -c '%U:%G:%a:%h' "$dest/key.pem") == root:www-data:640:1 ]] || fail 'Unsafe private key.'
     openssl verify -CAfile "$dest/cert.pem" -purpose sslserver -verify_hostname "$domain" "$dest/cert.pem" >/dev/null || fail "Invalid or expired local certificate for $domain; inspect before renewal."
     cmp -s <(openssl x509 -in "$dest/cert.pem" -pubkey -noout) <(openssl pkey -in "$dest/key.pem" -pubout) || fail 'Certificate and key mismatch.'
-    kind=$(python3 -I "$ROOT/installer/managed-domain-request.py" --inspect "$domain") || fail "Unsafe native domain configuration: $domain"
+    kind=$(python3 -I -B "$ROOT/installer/managed-domain-request.py" --inspect "$domain") || fail "Unsafe native domain configuration: $domain"
     if [[ $kind != managed ]]; then
-        kind=$(python3 -I "$ROOT/installer/enable-account-php.py" --inspect "$domain") || fail "Unsafe dynamic site configuration: $domain"
+        kind=$(python3 -I -B "$ROOT/installer/enable-account-php.py" --inspect "$domain") || fail "Unsafe dynamic site configuration: $domain"
     fi
     if [[ $kind == dynamic || $kind == managed ]]; then
         # The exact TLS vhost pair was validated above; certificate and key
@@ -130,9 +130,9 @@ changed=1
 systemctl reload "$service"
 for f in "${entries[@]}"; do
     domain=${f##*/}; domain=${domain%.conf}; ok=0
-    kind=$(python3 -I "$ROOT/installer/managed-domain-request.py" --inspect "$domain") || fail "Unsafe native domain configuration: $domain"
+    kind=$(python3 -I -B "$ROOT/installer/managed-domain-request.py" --inspect "$domain") || fail "Unsafe native domain configuration: $domain"
     if [[ $kind != managed ]]; then
-        kind=$(python3 -I "$ROOT/installer/enable-account-php.py" --inspect "$domain") || fail "Unsafe dynamic site configuration: $domain"
+        kind=$(python3 -I -B "$ROOT/installer/enable-account-php.py" --inspect "$domain") || fail "Unsafe dynamic site configuration: $domain"
     fi
     if [[ $kind == dynamic || $kind == managed ]]; then
         # Never execute tenant PHP or read tenant files as root in provisioning.

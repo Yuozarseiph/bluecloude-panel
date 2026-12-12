@@ -29,6 +29,8 @@ func (m *Manager) serveManagedDomains(w http.ResponseWriter, r *http.Request, s 
 	}
 	fail := func(err error) bool {
 		switch {
+		case errors.Is(err, storage.ErrManagedDomainPending):
+			authStatus(w, 409, "domain_recovery_pending")
 		case errors.Is(err, storage.ErrHostingQuota):
 			authStatus(w, 409, "hosting_quota")
 		case errors.Is(err, storage.ErrHostingInput):

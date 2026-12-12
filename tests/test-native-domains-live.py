@@ -3,7 +3,9 @@
 No destructive cleanup of account files: route removal retains QA homes.
 Run separately from build. No internet or WordPress downloads required.
 """
+import argparse
 import getpass
+import http.client
 import importlib.util
 import os
 import pathlib
@@ -17,10 +19,17 @@ h=importlib.util.module_from_spec(spec);spec.loader.exec_module(h)
 
 
 def main():
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--test-recovery',action='store_true',help='On a disposable VM, stop the API and inject a lost completion for the newly created QA domain only.')
+    args=parser.parse_args()
     if os.geteuid()!=0:raise SystemExit('Run on the disposable VM with sudo.')
+    root=pathlib.Path(__file__).resolve().parents[1]
+    commit=subprocess.check_output(['git','-c',f'safe.directory={root}','-C',str(root),'rev-parse','HEAD'],text=True).strip()
+    deployed=pathlib.Path('/opt/hosting-panel/current/build-manifest/git-commit').read_text().strip()
+    if commit!=deployed:raise SystemExit('Native lifecycle test requires the matching deployed source commit.')
     etc=pathlib.Path('/etc/hosting-panel')
     if (etc/'phase0-installed').read_text().strip()!='0.6.0':raise SystemExit('Development candidate required.')
-    port=int((etc/'port').read_text());ctx=ssl.create_default_context(cafile=str(etc/'tls/cert.pem'));ctx.check_hostname=False
+    port=int((etc/'port').read_text());ctx=ssl.create_default_context(cafile=str(etc/'tls/cert.pem'))
     admin=h.login(port,ctx,input('Administrator username [admin]: ').strip() or 'admin',getpass.getpass('Administrator password (hidden): '))
     tag=secrets.token_hex(4);names=[f'qa-native-a-{tag}',f'qa-native-b-{tag}'];users=[];ids=[]
     domain=f'qa-native-{tag}.test';sub=f'sub.{domain}';created=[]
@@ -63,17 +72,64 @@ def main():
         call('POST','/account/domains',a,{'action':'create','domain':f'extra-{tag}.test','mode':'static'},409)
         call('POST','/account/home-files/op',a,{'action':'create','path':'public_html/index.html','content':'NATIVE_ACCOUNT_OK'})
         web(domain,text='NATIVE_ACCOUNT_OK')
+        if args.test_recovery:
+            # Simulate API death after the worker completed, but before SQLite
+            # recorded success. The only modified row is this new QA domain.
+            subprocess.run(['systemctl','stop','hosting-panel-api.service'],check=True)
+            try:
+                code="""import sqlite3,sys,time
+with sqlite3.connect('file:/var/lib/hosting-panel/panel.sqlite3?mode=rw',uri=True) as db:
+    c=db.execute('UPDATE hosting_managed_domains SET state=?,updated_at=? WHERE domain=? AND user_id=? AND generation=? AND state=? AND operation=?',('pending',int(time.time())-121,sys.argv[1],int(sys.argv[2]),int(sys.argv[3]),'active','apply'))
+    assert c.rowcount==1,'Unexpected QA route state'
+"""
+                subprocess.run(['runuser','-u','hosting-panel-api','--','python3','-I','-c',code,domain,str(ids[0]),str(first['generation'])],check=True)
+            finally:
+                subprocess.run(['systemctl','start','hosting-panel-api.service'],check=True)
+            deadline=time.monotonic()+180
+            while time.monotonic()<deadline:
+                try: current=row(a,domain)
+                except (OSError,http.client.HTTPException):time.sleep(2);continue
+                if current['state']=='active':
+                    assert current==first,('Recovered intent changed',current,first)
+                    break
+                assert current['state']=='pending',('Automatic recovery failed',current)
+                time.sleep(2)
+            else:raise AssertionError('Automatic recovery did not converge')
+            web(domain,text='NATIVE_ACCOUNT_OK')
+            print('PASS: recovered lost SQLite completion after API restart without changing route generation or content.')
         mutation(a,'suspend',domain,generation=first['generation']);web(domain,expect=503)
         generation=row(a,domain)['generation'];mutation(a,'resume',domain,generation=generation);web(domain,text='NATIVE_ACCOUNT_OK')
         generation=row(a,domain)['generation'];mutation(a,'configure',domain,generation=generation,relative_root='public_html',primary=True,mode='php')
         call('POST','/account/home-files/op',a,{'action':'create','path':'public_html/live.php','content':'<?php echo "NATIVE_PHP_OK"; ?>'})
         web(domain,'/live.php',text='NATIVE_PHP_OK')
+        service=f'bluecloude-php-account@bcacct-{ids[0]}.service'
+        def runtime(active):
+            for prop,expected in (('ActiveState','active' if active else 'inactive'),('UnitFileState','enabled' if active else 'disabled')):
+                actual=subprocess.check_output(['systemctl','show','--property='+prop,'--value',service],text=True).strip()
+                assert actual==expected,(service,prop,actual,expected)
+        def change(action,name,**kw):
+            mutation(a,action,name,generation=row(a,name)['generation'],**kw)
+        runtime(True)
+        change('configure',sub,relative_root=sub,primary=False,mode='php')
+        call('POST','/account/home-files/op',a,{'action':'create','path':sub+'/live.php','content':'<?php echo "SIBLING_PHP_OK"; ?>'})
+        web(sub,'/live.php',text='SIBLING_PHP_OK')
+        change('suspend',domain);web(domain,'/live.php',expect=503);runtime(True)
+        web(sub,'/live.php',text='SIBLING_PHP_OK')
+        change('suspend',sub);web(sub,'/live.php',expect=503);runtime(False)
+        change('resume',domain);runtime(True);web(domain,'/live.php',text='NATIVE_PHP_OK')
+        web(sub,'/live.php',expect=503)
+        change('configure',domain,relative_root='public_html',primary=True,mode='static');runtime(False)
+        web(domain,text='NATIVE_ACCOUNT_OK');web(domain,'/live.php',expect=404)
+        change('resume',sub);runtime(True);web(sub,'/live.php',text='SIBLING_PHP_OK')
+        print('PASS: shared PHP remains active for a sibling, stops and disables on last suspend/static switch, resumes without data loss.')
         call('POST','/admin/hosting/assign',admin,{'domain':domain,'user_id':ids[1]},409)
         call('POST','/account/domains',a,{'action':'delete','domain':domain,'generation':1},409)
         subprocess.run(['python3','-I',str(pathlib.Path(__file__).resolve().parents[1]/'installer/managed-domain-request.py'),'--verify-all'],check=True)
         for name in reversed(created.copy()):
             mutation(a,'delete',name,generation=row(a,name)['generation']);created.remove(name)
         assert not list_domains(a)
+        runtime(False)
+        assert (pathlib.Path('/home')/f'bcacct-{ids[0]}'/sub/'live.php').read_text()=='<?php echo "SIBLING_PHP_OK"; ?>'
         assert (pathlib.Path('/home')/f'bcacct-{ids[0]}'/'public_html/index.html').read_text()=='NATIVE_ACCOUNT_OK'
         print('PASS: native domains, quota, ownership, CSRF, roots, HTTP/TLS, suspend/resume, PHP switch, deletion with retained files.')
     finally:

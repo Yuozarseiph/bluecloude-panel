@@ -1031,7 +1031,7 @@ paths:
         '401': {description: Authentication required}
         '403': {description: Forbidden or CSRF denied}
         '404': {description: Account or domain not found}
-        '409': {description: Quota, generation, ownership, root or name conflict}
+        '409': {description: Quota, generation, ownership, root or name conflict; pending operations may still be running}
         '429': {description: Hosting operation busy}
         '503': {description: Operation unconfirmed; refresh inventory and retry recorded generation}
   /account/domains:
@@ -1072,7 +1072,7 @@ paths:
         '401': {description: Authentication required}
         '403': {description: Forbidden or CSRF denied}
         '404': {description: Account or domain not found}
-        '409': {description: Quota, generation, ownership, root or name conflict}
+        '409': {description: Quota, generation, ownership, root or name conflict; pending operations may still be running}
         '429': {description: Hosting operation busy}
         '503': {description: Operation unconfirmed; refresh inventory and retry recorded generation}
   /admin/hosting:
@@ -1481,7 +1481,7 @@ components:
         suspended: {type: boolean}
         operation: {type: string, enum: [apply, delete]}
         generation: {type: integer, minimum: 1}
-        state: {type: string, enum: [pending, active, failed]}
+        state: {type: string, enum: [pending, active, failed], description: Pending operations are eligible for automatic recovery after the worker grace period; failed operations require explicit retry.}
     ManagedDomainMutation:
       type: object
       additionalProperties: false
