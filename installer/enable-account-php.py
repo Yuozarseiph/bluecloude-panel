@@ -272,16 +272,16 @@ def write_fpm_config(account_name: str, home: pathlib.Path, db_path: pathlib.Pat
             os.fchmod(stream.fileno(), 0o644)
             os.fsync(stream.fileno())
         if os.path.exists("/usr/sbin/php-fpm8.3"):
-            res = subprocess.run(
-                ["/usr/sbin/php-fpm8.3", "-t", "-y", temp],
-                user=pw.pw_uid,
-                group=pw.pw_gid,
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            if res.returncode != 0:
-                die(f"PHP-FPM config validation failed: {res.stderr.strip() or res.stdout.strip()}")
+            # Validate syntax with error_log=/dev/null so php-fpm -t never creates a root-owned log in tenant home.
+            test_conf = fpm_conf.replace(f"error_log = {home}/.logs/php-fpm.log\n".encode("utf-8"), b"error_log = /dev/null\n", 1)
+            tfd, test_path = tempfile.mkstemp(prefix=".bluecloude-fpm-test-", dir=conf_dir)
+            try:
+                with os.fdopen(tfd, "wb") as tfh:
+                    tfh.write(test_conf)
+                run(["/usr/sbin/php-fpm8.3", "-t", "-y", test_path])
+            finally:
+                if os.path.exists(test_path):
+                    os.unlink(test_path)
         os.replace(temp, target)
     finally:
         if os.path.lexists(temp):
