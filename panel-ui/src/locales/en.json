@@ -464,6 +464,8 @@
   "native_domains_static": "Static",
   "native_domains_php": "PHP-FPM",
   "native_domains_primary": "Primary domain",
+  "native_domains_make_primary": "Make primary",
+  "native_domains_primary_warning": "Replace the primary designation only. Both domains keep their current document roots, content, runtime and availability.",
   "native_domains_root_warning": "Changing the root switches the website to that folder. Existing files are retained, not moved. Only one primary domain is allowed per account.",
   "native_domains_save": "Save domain",
   "native_domains_working": "Applying changes…",

@@ -174,6 +174,10 @@ func (s *Store) BeginManagedDomain(ctx context.Context, d [32]byte, admin bool, 
 		}
 		switch action {
 		case "configure":
+			// Primary replacement has its own atomic, generation-checked action.
+			if v.Primary != old.Primary {
+				return v, ErrAccountConflict
+			}
 			// Changing a document root is an explicit switch, not a file move.
 			v.Suspended = old.Suspended
 			v.Operation = "apply"

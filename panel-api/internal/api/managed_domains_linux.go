@@ -52,13 +52,15 @@ func (m *Manager) serveManagedDomains(w http.ResponseWriter, r *http.Request, s 
 		return true
 	}
 	var x *struct {
-		Action       string `json:"action"`
-		Domain       string `json:"domain"`
-		UserID       int64  `json:"user_id"`
-		RelativeRoot string `json:"relative_root"`
-		Primary      bool   `json:"primary"`
-		Mode         string `json:"mode"`
-		Generation   int64  `json:"generation"`
+		Action             string  `json:"action"`
+		Domain             string  `json:"domain"`
+		UserID             int64   `json:"user_id"`
+		RelativeRoot       string  `json:"relative_root"`
+		Primary            bool    `json:"primary"`
+		Mode               string  `json:"mode"`
+		Generation         int64   `json:"generation"`
+		PreviousPrimary    *string `json:"previous_primary"`
+		PreviousGeneration int64   `json:"previous_generation"`
 	}
 	if !readJSON(w, r, &x) {
 		return true
@@ -115,6 +117,22 @@ func (m *Manager) serveManagedDomains(w http.ResponseWriter, r *http.Request, s 
 				return true
 			}
 		}
+	}
+	if x.Action == "promote_primary" {
+		defer lock.Close()
+		if x.PreviousPrimary == nil || x.RelativeRoot != "" || x.Mode != "" || x.Primary {
+			return fail(storage.ErrHostingInput)
+		}
+		e = m.store.PromoteManagedDomain(r.Context(), d, admin, storage.ManagedDomain{Domain: x.Domain, UserID: x.UserID, Generation: x.Generation}, *x.PreviousPrimary, x.PreviousGeneration, time.Now())
+		if e != nil {
+			return fail(e)
+		}
+		authStatus(w, 200, "ok")
+		return true
+	}
+	if x.PreviousPrimary != nil || x.PreviousGeneration != 0 {
+		lock.Close()
+		return fail(storage.ErrHostingInput)
 	}
 	v, e := m.store.BeginManagedDomain(r.Context(), d, admin, x.Action, storage.ManagedDomain{Domain: x.Domain, UserID: x.UserID, RelativeRoot: x.RelativeRoot, Primary: x.Primary, Mode: x.Mode, Generation: x.Generation}, time.Now())
 	lock.Close()

@@ -1015,7 +1015,7 @@ paths:
         '503': {description: Inventory unavailable}
     post:
       operationId: mutateAdminManagedDomain
-      description: Administrator-selected account. Create, configure, suspend, resume, remove a route retaining files, or retry a recorded generation. Local .test only.
+      description: Administrator-selected account. Create, configure, suspend, resume, remove a route retaining files, promote a primary domain without moving files, or retry a recorded generation. Local .test only.
       security: [{sessionCookie: []}]
       parameters:
         - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
@@ -1056,7 +1056,7 @@ paths:
         '503': {description: Inventory unavailable}
     post:
       operationId: mutateAccountManagedDomain
-      description: Authenticated owner only. Create, configure, suspend, resume, remove a route retaining files, or retry a recorded generation. Local .test only.
+      description: Authenticated owner only. Create, configure, suspend, resume, remove a route retaining files, promote a primary domain without moving files, or retry a recorded generation. Local .test only.
       security: [{sessionCookie: []}]
       parameters:
         - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
@@ -1487,12 +1487,14 @@ components:
       additionalProperties: false
       required: [action, domain]
       properties:
-        action: {type: string, enum: [create, configure, suspend, resume, delete, retry]}
+        action: {type: string, enum: [create, configure, suspend, resume, delete, retry, promote_primary]}
         domain: {type: string, maxLength: 253}
         user_id: {type: integer, format: int64, description: Required for administrator; tenant scope is inferred.}
         relative_root: {type: string, maxLength: 240}
-        primary: {type: boolean}
+        primary: {type: boolean, description: Set at creation; configure must preserve the current designation. Use promote_primary to replace it.}
         mode: {type: string, enum: [static, php]}
+        previous_primary: {type: string, maxLength: 253, description: Required for promote_primary. Empty string if there is no primary.}
+        previous_generation: {type: integer, minimum: 0, description: Previous primary generation or zero if none.}
         generation: {type: integer, minimum: 0, description: Current recorded generation for existing routes.}
     StaticBundleManifest:
       type: object

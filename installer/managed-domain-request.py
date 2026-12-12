@@ -4,6 +4,7 @@ A root-owned journal is written before modifying either Nginx vhost. A retry
 reconciles an interrupted pair, never adopts an unrelated operator config.
 Tenant content is neither read nor changed by root (except safe mkdir helper).
 """
+import contextlib
 import grp
 import hashlib
 import importlib.util
@@ -147,7 +148,7 @@ def desired_from_db(domain, generation):
     info = php.DATABASE.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600:
         raise ValueError("Unsafe database")
-    with sqlite3.connect(php.DATABASE.as_uri() + "?mode=ro", uri=True) as db:
+    with contextlib.closing(sqlite3.connect(php.DATABASE.as_uri() + "?mode=ro", uri=True)) as db:
         row = db.execute("SELECT m.user_id,m.relative_root,m.mode,m.suspended,m.operation,m.generation,m.state,u.enabled FROM hosting_managed_domains m JOIN hosting_site_owners o ON o.domain=m.domain AND o.user_id=m.user_id JOIN users u ON u.id=m.user_id JOIN hosting_accounts h ON h.user_id=m.user_id WHERE m.domain=?", (domain,)).fetchone()
     if row is None or row[5] != generation or row[6] != "pending" or row[4] not in ("apply", "delete"):
         raise ValueError("No matching pending domain generation")
@@ -384,7 +385,7 @@ def verify_all():
     if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or stat.S_IMODE(info.st_mode)!=0o600:
         raise ValueError("Unsafe database")
     expected={}
-    with sqlite3.connect(php.DATABASE.as_uri()+"?mode=ro",uri=True) as db:
+    with contextlib.closing(sqlite3.connect(php.DATABASE.as_uri()+"?mode=ro",uri=True)) as db:
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hosting_managed_domains'").fetchone():
             for domain,aid,root,mode,suspended,op,gen,state in db.execute("SELECT domain,user_id,relative_root,mode,suspended,operation,generation,state FROM hosting_managed_domains"):
                 if state!="active" or op!="apply":raise ValueError(f"Reconcile pending domain before update: {domain}")

@@ -95,6 +95,41 @@ class Journal(unittest.TestCase):
         self.assertIsNone(m.load_record('native.test'))
         self.assertEqual(m.pair('native.test'),(None,None))
 
+    def test_primary_designation_does_not_change_serving_journal(self):
+        database=self.base/'panel.sqlite3'
+        self.addCleanup(database.unlink,missing_ok=True)
+        with contextlib.closing(sqlite3.connect(database)) as db, db:
+            db.execute('PRAGMA foreign_keys=ON')
+            for path in sorted((ROOT/'panel-api/internal/storage/migrations').glob('*.sql')):
+                db.executescript(path.read_text())
+            db.execute("INSERT INTO users(id,login_name,password_hash,role,enabled,created_at,updated_at) VALUES(42,'primary-fixture','hash','user',1,1,1)")
+            db.execute('INSERT INTO hosting_accounts(user_id,max_sites,updated_at) VALUES(42,4,1)')
+            routes=[value(),value('other.test',42,'other')]
+            for route,primary in zip(routes,(1,0)):
+                domain=route['domain']
+                db.execute('INSERT INTO hosting_site_owners VALUES(?,42,1)',(domain,))
+                db.execute("INSERT INTO hosting_managed_domains VALUES(?,42,?,?,'static',0,'apply',1,'active',1)",(domain,route['relative_root'],primary))
+                m.store_record(domain,dict(generation=1,current=route,next=None,pending=False))
+                for path,data in zip(m.php.vhost_paths(domain),m.render(route)):m.put(path,data)
+        database.chmod(0o600)
+        with patch.object(m.php,'DATABASE',database):
+            m.verify_all()
+            with contextlib.closing(sqlite3.connect(database)) as db, db:
+                db.execute("UPDATE hosting_managed_domains SET is_primary=0 WHERE domain='native.test'")
+                db.execute("UPDATE hosting_managed_domains SET is_primary=1 WHERE domain='other.test'")
+            m.verify_all()
+            # The next serving operation must still advance the journal by exactly one.
+            with contextlib.closing(sqlite3.connect(database)) as db, db:
+                db.execute("UPDATE hosting_managed_domains SET suspended=1,generation=2,state='pending' WHERE domain='other.test'")
+            with patch.object(m.php,'hosting_lock',side_effect=contextlib.nullcontext),patch.object(m,'ensure_certificate'),patch.object(m,'reload_nginx'),patch.object(m,'verify_route'):
+                m.apply('other.test',2,42)
+            with contextlib.closing(sqlite3.connect(database)) as db, db:
+                db.execute("UPDATE hosting_managed_domains SET state='active' WHERE domain='other.test'")
+            m.verify_all()
+            self.assertEqual(m.load_record('other.test')['generation'],2)
+            self.assertTrue(m.load_record('other.test')['current']['suspended'])
+            self.assertEqual(m.load_record('native.test')['current'],routes[0])
+
     def test_retire_php_only_without_other_consumers(self):
         sibling=value('sibling.test',42,'sibling',mode='php')
         peer=value('peer.test',43,'public_html',mode='php')

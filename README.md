@@ -233,7 +233,7 @@ Existing owned, non-preview static domains may be explicitly switched to account
 Native account domains add a desired-state database and privileged route journal,
 with a separate owner/admin UI, safe local `.test` routes, primary/root selection,
 static/PHP mode switching, suspend/resume, removal retaining content,
-automatic recovery of stale pending generations and explicit failed-operation retry. When the last native PHP route is suspended, deleted or switched to static, its account runtime is stopped and disabled if no other native or legacy route depends on it. Existing previews are preserved. This is a source checkpoint on the path
+automatic recovery of stale pending generations and explicit failed-operation retry. The Make primary action atomically replaces the primary designation among active native domains, preserving both document roots and route generations. Accounts with legacy routes or unresolved operations cannot use that action. When the last native PHP route is suspended, deleted or switched to static, its account runtime is stopped and disabled if no other native or legacy route depends on it. Existing previews are preserved. This is a source checkpoint on the path
 to the complete account/domain management gate, not a released upgrade. The
 remaining work and evidence are recorded in PLAN.md. Do not run install/update
 on the working VM. A disposable clone can opt in using

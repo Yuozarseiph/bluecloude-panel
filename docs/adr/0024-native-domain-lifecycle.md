@@ -43,6 +43,25 @@ A staged retirement retry does not restore the old route on reload failure.
 The normal PHP activation path enables/starts the instance again. No schema,
 wire contract or UI change is required.
 
+## Atomic primary designation replacement
+
+The owner or administrator may promote an existing active, unsuspended native
+route with `promote_primary`. Both the target and expected previous primary
+route generations are checked inside the same authorized SQLite transaction,
+under the common hosting mutation lock. Demotion and promotion commit together;
+there is no intermediate committed primary-less state. Accounts with legacy
+routes or unresolved domain operations are rejected. The unique partial index
+continues to enforce at most one primary. The ordinary configure action may
+not change the designation. The initial creation and explicit removal policies
+are unchanged; a primary-less native account may explicitly promote a route.
+
+This action preserves existing roots, content, TLS, PHP mode, suspension state
+and serving generation. Primary metadata is not part of the root worker's
+serving journal; changing a serving generation without a corresponding worker
+operation would break the journal sequence. The expected previous designation
+is compared explicitly, not via a new serving generation. Root moves/renames,
+legacy migration and full account suspension remain separate operations.
+
 ## Boundaries
 
 Local `.test`, loopback listeners and self-signed TLS only. No public hosting.

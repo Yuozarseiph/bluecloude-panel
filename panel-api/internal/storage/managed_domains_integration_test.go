@@ -168,3 +168,113 @@ func TestManagedDomainRecoveryClaim(t *testing.T) {
 		t.Fatalf("failures: %d %v", failures, e)
 	}
 }
+
+func TestAtomicPrimaryDesignation(t *testing.T) {
+	ctx := testContext(t)
+	s := testOpen(t, privateTempDir(t))
+	c, admin, csrf, now := fixtureSession(t, s)
+	check := func(err, want error) {
+		t.Helper()
+		if !errors.Is(err, want) {
+			t.Fatalf("got %v, want %v", err, want)
+		}
+	}
+	check(s.IssueSession(ctx, c, admin, csrf, now), nil)
+	a, err := s.CreateAccount(ctx, admin, "primary-owner", "user", "hash", now)
+	check(err, nil)
+	b, err := s.CreateAccount(ctx, admin, "primary-peer", "user", "hash", now)
+	check(err, nil)
+	ad, bd := [32]byte{51}, [32]byte{52}
+	check(s.IssueSession(ctx, Credential{a, "hash"}, ad, csrf, now), nil)
+	check(s.IssueSession(ctx, Credential{b, "hash"}, bd, csrf, now), nil)
+	check(s.PutHostingAccount(ctx, admin, "primary-owner", 4, now), nil)
+	check(s.PutHostingAccount(ctx, admin, "primary-peer", 2, now), nil)
+	create := func(domain, root string, primary bool) ManagedDomain {
+		t.Helper()
+		v, err := s.BeginManagedDomain(ctx, ad, false, "create", ManagedDomain{Domain: domain, RelativeRoot: root, Mode: "static", Primary: primary}, now)
+		check(err, nil)
+		check(s.FinishManagedDomain(ctx, v, true, now), nil)
+		v.State = "active"
+		return v
+	}
+	one := create("primary-one.test", "public_html", true)
+	two := create("primary-two.test", "secondary", false)
+	three := create("primary-three.test", "third", false)
+	promote := func(d [32]byte, admin bool, target, old ManagedDomain) error {
+		return s.PromoteManagedDomain(ctx, d, admin, target, old.Domain, old.Generation, now)
+	}
+	check(promote(bd, false, two, one), ErrForbidden)
+	check(promote(ad, true, two, one), ErrForbidden)
+	stale := one
+	stale.Generation++
+	check(promote(ad, false, two, stale), ErrAccountConflict)
+	stale = two
+	stale.Generation++
+	check(promote(ad, false, stale, one), ErrAccountConflict)
+	pending, err := s.BeginManagedDomain(ctx, ad, false, "suspend", three, now)
+	check(err, nil)
+	check(promote(ad, false, two, one), ErrAccountConflict)
+	check(s.FinishManagedDomain(ctx, pending, true, now), nil)
+	check(promote(ad, false, pending, one), ErrAccountConflict) // suspended target
+	// Force failure after demotion, proving transaction rollback of the old primary.
+	_, err = s.db.ExecContext(ctx, `CREATE TRIGGER test_fail_promote BEFORE UPDATE OF is_primary ON hosting_managed_domains WHEN NEW.is_primary=1 BEGIN SELECT RAISE(ABORT,'test failure'); END`)
+	check(err, nil)
+	if err = promote(ad, false, two, one); err == nil {
+		t.Fatal("injected failure accepted")
+	}
+	var name string
+	check(s.db.QueryRowContext(ctx, `SELECT domain FROM hosting_managed_domains WHERE user_id=? AND is_primary=1`, a).Scan(&name), nil)
+	if name != one.Domain {
+		t.Fatal("old primary lost", name)
+	}
+	_, err = s.db.ExecContext(ctx, `DROP TRIGGER test_fail_promote`)
+	check(err, nil)
+	check(promote(ad, false, two, one), nil)
+	// Resume the third route and reject a stale previous primary even when
+	// the proposed replacement is otherwise eligible.
+	third, err := s.BeginManagedDomain(ctx, ad, false, "resume", pending, now)
+	check(err, nil)
+	check(s.FinishManagedDomain(ctx, third, true, now), nil)
+	check(promote(ad, false, third, one), ErrAccountConflict)
+	list, err := s.ListManagedDomains(ctx, ad, false, now)
+	check(err, nil)
+	one.Primary = false
+	two.Primary = true
+	if len(list) != 3 {
+		t.Fatal(list)
+	}
+	for _, v := range list {
+		if v.Domain == one.Domain && v != one || v.Domain == two.Domain && v != two {
+			t.Fatal("serving state changed", v)
+		}
+	}
+	// Two concurrent requests expecting the same current primary: only one
+	// can change the designation. The store serializes SQLite transactions.
+	results := make(chan error, 2)
+	go func() { results <- promote(ad, false, one, two) }()
+	go func() { results <- promote(ad, false, third, two) }()
+	r1, r2 := <-results, <-results
+	if !((r1 == nil && errors.Is(r2, ErrAccountConflict)) || (r2 == nil && errors.Is(r1, ErrAccountConflict))) {
+		t.Fatalf("unexpected concurrent promotion results: %v, %v", r1, r2)
+	}
+	check(s.db.QueryRowContext(ctx, `SELECT domain FROM hosting_managed_domains WHERE user_id=? AND is_primary=1`, a).Scan(&name), nil)
+	winner := one
+	if name == third.Domain {
+		winner = third
+	} else if name != one.Domain {
+		t.Fatal(name)
+	}
+	check(promote(admin, true, two, winner), nil)
+
+	// The normal root worker must still receive the immediately next generation.
+	changed, err := s.BeginManagedDomain(ctx, ad, false, "suspend", two, now)
+	check(err, nil)
+	if changed.Generation != two.Generation+1 || !changed.Primary {
+		t.Fatal(changed)
+	}
+	check(s.FinishManagedDomain(ctx, changed, true, now), nil)
+	// Prevent configure from bypassing the atomic promotion action.
+	one.Primary = true
+	_, err = s.BeginManagedDomain(ctx, ad, false, "configure", one, now)
+	check(err, ErrAccountConflict)
+}
