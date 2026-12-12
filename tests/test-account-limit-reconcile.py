@@ -65,6 +65,25 @@ class ReconcileTest(unittest.TestCase):
             c.execute("DROP TABLE hosting_account_lifecycle")
         self.assertEqual([a[0] for a in rec.active_accounts(self.db)], [1, 2, 4, 5])
 
+    def test_skips_concurrently_disabled_account(self):
+        import contextlib
+        calls = []
+
+        @contextlib.contextmanager
+        def disable_during_lock():
+            with sqlite3.connect(self.db) as c:
+                c.execute("UPDATE users SET enabled=0 WHERE id=2")
+            yield
+
+        def apply_cmd(aid):
+            calls.append(aid)
+            return subprocess.CompletedProcess([], 0, "", "")
+
+        report = rec.reconcile(self.db, FakeApplier({"bluecloude-acct-1.slice", "bluecloude-acct-5.slice"}), apply_cmd, lock_fn=disable_during_lock)
+        self.assertEqual(calls, [])
+        self.assertEqual(report["failed"], [])
+        self.assertEqual(report["reapplied"], [])
+
 
 if __name__ == "__main__":
     unittest.main()

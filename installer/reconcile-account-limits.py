@@ -57,14 +57,37 @@ def in_sync(applier, account_id: int, cpu: int, mem_mb: int, tasks: int) -> bool
         return False
 
 
-def reconcile(db_path: pathlib.Path, applier, apply_cmd) -> dict:
-    report = {"checked": 0, "in_sync": [], "reapplied": [], "failed": []}
+@contextlib.contextmanager
+def try_lock():
+    fd = os.open(LOCK, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(fd)
+
+
+def reconcile(db_path: pathlib.Path, applier, apply_cmd, lock_fn=None) -> dict:
+    if lock_fn is None:
+        lock_fn = contextlib.nullcontext
+    report = {"checked": 0, "in_sync": [], "reapplied": [], "busy": [], "failed": []}
     for account_id, cpu, mem_mb, tasks in active_accounts(db_path):
         report["checked"] += 1
         if in_sync(applier, account_id, cpu, mem_mb, tasks):
             report["in_sync"].append(account_id)
             continue
-        res = apply_cmd(account_id)
+        try:
+            with lock_fn():
+                current = {a[0]: a[1:] for a in active_accounts(db_path)}
+                if account_id not in current:
+                    continue
+                if in_sync(applier, account_id, *current[account_id]):
+                    report["in_sync"].append(account_id)
+                    continue
+                res = apply_cmd(account_id)
+        except BlockingIOError:
+            report["busy"].append(account_id)
+            continue
         if res.returncode == 0:
             report["reapplied"].append(account_id)
         else:
@@ -80,25 +103,15 @@ def main() -> int:
     if not db_path.is_file() or db_path.is_symlink():
         print("No panel database; nothing to reconcile.")
         return 0
-    fd = os.open(LOCK, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
-    try:
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            # A hosting operation owns the lock; the timer retries on the next tick.
-            print(json.dumps({"status": "busy"}))
-            return 0
-        applier = load_applier()
+    applier = load_applier()
 
-        def apply_cmd(account_id: int):
-            return subprocess.run(
-                [sys.executable, "-I", str(HERE / "apply-account-limits.py"), str(account_id)],
-                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
-            )
+    def apply_cmd(account_id: int):
+        return subprocess.run(
+            [sys.executable, "-I", str(HERE / "apply-account-limits.py"), str(account_id)],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
+        )
 
-        report = reconcile(db_path, applier, apply_cmd)
-    finally:
-        os.close(fd)
+    report = reconcile(db_path, applier, apply_cmd, lock_fn=try_lock)
     print(json.dumps(report))
     return 1 if report["failed"] else 0
 
