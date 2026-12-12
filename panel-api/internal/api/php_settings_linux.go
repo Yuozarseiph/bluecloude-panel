@@ -86,7 +86,7 @@ func (m *Manager) servePHPSettings(w http.ResponseWriter, r *http.Request, s sto
 			return true
 		}
 		rt := inspectLocalPHPRuntime(ctx, accountID)
-		writeAuthJSON(w, 200, map[string]any{"status": "ok", "fpm_status": rt.FPMStatus})
+		send(w, 200, map[string]any{"status": "ok", "fpm_status": rt.FPMStatus})
 		return true
 	}
 
@@ -105,7 +105,7 @@ func (m *Manager) servePHPSettings(w http.ResponseWriter, r *http.Request, s sto
 		if err != nil {
 			return fail(err)
 		}
-		writeAuthJSON(w, 200, map[string]any{
+		send(w, 200, map[string]any{
 			"settings": settings,
 			"runtime":  inspectLocalPHPRuntime(ctx, accountID),
 		})
@@ -160,7 +160,7 @@ func (m *Manager) servePHPSettings(w http.ResponseWriter, r *http.Request, s sto
 		authStatus(w, 503, "php_settings_apply_failed")
 		return true
 	}
-	writeAuthJSON(w, 200, map[string]any{
+	send(w, 200, map[string]any{
 		"settings": saved,
 		"runtime":  inspectLocalPHPRuntime(ctx, accountID),
 	})
