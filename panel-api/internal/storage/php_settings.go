@@ -64,7 +64,7 @@ func (s *Store) GetPHPSettings(ctx context.Context, accountID int64) (PHPSetting
 		&memLimit, &uploadMax, &postMax, &execTime, &maxChildren, &dispErr, &updatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
-		return PHPSettings{}, ErrNotFound
+		return PHPSettings{}, ErrHostingInput
 	}
 	if err != nil {
 		return PHPSettings{}, err
@@ -112,7 +112,7 @@ func (s *Store) SetPHPSettings(ctx context.Context, actorID, accountID int64, in
 		JOIN users u ON u.id = h.user_id
 		WHERE h.user_id = ?`, accountID).Scan(&enabled, &memMax, &tasksMax)
 	if errors.Is(err, sql.ErrNoRows) {
-		return PHPSettings{}, ErrNotFound
+		return PHPSettings{}, ErrHostingInput
 	}
 	if err != nil {
 		return PHPSettings{}, err
@@ -160,7 +160,7 @@ func (s *Store) SetPHPSettings(ctx context.Context, actorID, accountID int64, in
 	); err != nil {
 		return PHPSettings{}, err
 	}
-	if err := recordAudit(ctx, tx, &actorID, "hosting.php.settings.updated", accountID, "hosting_account", now); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO audit_events(actor_user_id, target_user_id, event_code, outcome, created_at) VALUES (?, ?, 'hosting.php.settings.updated', 'success', ?)`, actorID, accountID, now); err != nil {
 		return PHPSettings{}, err
 	}
 	if err := tx.Commit(); err != nil {
