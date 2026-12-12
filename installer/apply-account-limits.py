@@ -21,7 +21,7 @@ def die(msg: str) -> None:
     raise SystemExit(1)
 
 
-def read_account_limits(db_path: pathlib.Path, account_id: int) -> tuple[int, int, int]:
+def read_account_limits(db_path: pathlib.Path, account_id: int, native_resume: bool = False) -> tuple[int, int, int]:
     if not db_path.is_file() or db_path.is_symlink():
         die(f"Invalid SQLite database path: {db_path}")
     uri = db_path.resolve().as_uri() + "?mode=ro"
@@ -32,10 +32,11 @@ def read_account_limits(db_path: pathlib.Path, account_id: int) -> tuple[int, in
             "WHERE h.user_id = ?",
             (account_id,),
         ).fetchone()
+        resume = native_resume and conn.execute("SELECT 1 FROM hosting_account_lifecycle l JOIN hosting_account_resume_domains r ON r.user_id=l.user_id JOIN hosting_managed_domains m ON m.domain=r.domain AND m.user_id=r.user_id WHERE l.user_id=? AND l.phase='resuming' AND m.state='pending' AND m.suspended=0 AND m.operation='apply'", (account_id,)).fetchone() is not None
     if row is None:
         die(f"Hosting account {account_id} not found.")
     enabled, cpu, mem_mb, tasks = row
-    if not enabled:
+    if not enabled and not resume:
         die(f"Hosting account {account_id} is disabled.")
     if not (10 <= cpu <= 800 and 32 <= mem_mb <= 65536 and 8 <= tasks <= 4096):
         die(f"Account {account_id} limits out of bounds: cpu={cpu} mem={mem_mb} tasks={tasks}")
@@ -184,6 +185,7 @@ def main() -> int:
     parser.add_argument("account_id", type=int)
     parser.add_argument("--db", type=pathlib.Path, default=DEFAULT_DB)
     parser.add_argument("--remove", action="store_true")
+    parser.add_argument("--native-resume", action="store_true")
     args = parser.parse_args()
     if args.account_id < 1 or args.account_id > 999999999:
         die("Account ID must be a positive integer.")
@@ -191,6 +193,8 @@ def main() -> int:
     unit = slice_name(args.account_id)
     unit_path = SYSTEMD_DIR / unit
 
+    if args.remove and args.native_resume:
+        die("Conflicting account limit operations.")
     if args.remove:
         detach_php_units(unit)
         subprocess.run(["systemctl", "stop", unit], check=False, capture_output=True)
@@ -200,7 +204,7 @@ def main() -> int:
         print(json.dumps({"slice": unit, "removed": True}))
         return 0
 
-    cpu, mem_mb, tasks = read_account_limits(args.db, args.account_id)
+    cpu, mem_mb, tasks = read_account_limits(args.db, args.account_id, args.native_resume)
     content = (
         "[Unit]\n"
         f"Description=BlueCloude hosting account resource slice (bcacct-{args.account_id})\n"

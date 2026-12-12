@@ -115,6 +115,13 @@ func (s *Store) BeginManagedDomain(ctx context.Context, d [32]byte, admin bool, 
 	if v.UserID < 1 || v.UserID > 999999999 {
 		return v, ErrHostingInput
 	}
+	phase, _, e := lifecycleState(ctx, tx, v.UserID)
+	if e != nil {
+		return v, e
+	}
+	if phase != "active" {
+		return v, ErrAccountConflict
+	}
 	old, e := scanManaged(tx.QueryRowContext(ctx, `SELECT `+managedColumns+` FROM hosting_managed_domains WHERE domain=?`, v.Domain))
 	if e != nil && !errors.Is(e, sql.ErrNoRows) {
 		return v, e
@@ -328,6 +335,9 @@ func (s *Store) FinishManagedDomain(ctx context.Context, v ManagedDomain, succes
 		outcome = "success"
 	}
 	if _, e = tx.ExecContext(ctx, `INSERT INTO audit_events(actor_user_id,target_user_id,event_code,outcome,created_at) VALUES(NULL,?,?,?,?)`, old.UserID, "hosting.domain."+old.Operation+".completed", outcome, now.Unix()); e != nil {
+		return e
+	}
+	if e = finishAccountLifecycle(ctx, tx, v.UserID, now.Unix()); e != nil {
 		return e
 	}
 	return tx.Commit()

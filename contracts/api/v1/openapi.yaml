@@ -1212,6 +1212,37 @@ paths:
         "403": {description: Administrator access and CSRF required}
         "404": {description: Enabled hosting account not found}
         "409": {description: Assigned domains changed or conflict with the management namespace}
+  /admin/hosting/lifecycle:
+    post:
+      operationId: changeHostingLifecycle
+      description: Administrator-only durable suspension, resumption or retry for native-only regular user accounts without databases. Revokes login and sessions; restores only the originally active domains. Queued work is not completion. Read lifecycle fields in hosting inventory. Legacy/database accounts are refused.
+      security: [{sessionCookie: []}]
+      parameters:
+        - in: header
+          name: X-CSRF-Token
+          required: true
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [user_id, revision, action]
+              properties:
+                user_id: {type: integer, minimum: 1, maximum: 999999999}
+                revision: {type: integer, minimum: 0, maximum: 2147483646}
+                action: {type: string, enum: [suspend, resume, retry]}
+      responses:
+        '202': {description: Durable intent accepted, inspect account state for completion}
+        '400': {description: Invalid request}
+        '401': {description: Authentication required}
+        '403': {description: Administrator or CSRF denied}
+        '404': {description: Account not found}
+        '409': {description: Stale revision, unsupported resources or account transition conflict}
+        '429': {description: Hosting busy}
+        '503': {description: Worker unavailable or result unknown}
   /admin/hosting/account:
     post:
       operationId: configureHostingAccount
@@ -1627,7 +1658,7 @@ components:
           type: array
           items:
             type: object
-            required: [user_id, login, enabled, max_sites, used_sites, package_name]
+            required: [user_id, login, enabled, max_sites, used_sites, package_name, lifecycle_state, lifecycle_revision, lifecycle_failed, lifecycle_eligible]
             properties:
               user_id: {type: integer, format: int64}
               login: {type: string}
@@ -1635,6 +1666,10 @@ components:
               max_sites: {type: integer, minimum: 0, maximum: 100}
               used_sites: {type: integer, minimum: 0, maximum: 100}
               package_name: {type: string, description: Empty for custom quotas}
+              lifecycle_state: {type: string, enum: [active, suspending, suspended, resuming]}
+              lifecycle_revision: {type: integer, minimum: 0}
+              lifecycle_failed: {type: integer, minimum: 0}
+              lifecycle_eligible: {type: boolean, description: Eligible to start a new suspension; server validates again on mutation}
         packages:
           type: array
           description: Administrator only; personal inventory returns an empty list

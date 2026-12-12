@@ -4,6 +4,8 @@ Validates account_id, verifies /home/bcacct-<id>, and immediately drops OS
 privileges to (bcacct-<id>, bcacct-<id>) before touching any tenant file.
 """
 import codecs
+import contextlib
+import sqlite3
 import datetime
 import fcntl
 import json
@@ -639,6 +641,34 @@ def enter_account_home(home: pathlib.Path, uid: int, gid: int):
     return pathlib.Path("/"), fd
 
 
+def lock_active_account(account_id, lock_path="/run/lock/bluecloude-preview-sites.lock", db_path="/var/lib/hosting-panel/panel.sqlite3"):
+    # Serialize suspension against in-flight file requests, including if the
+    # API disconnects before the privileged worker has exited.
+    fd = os.open(lock_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1 or info.st_mode & 0o022:
+            raise ValueError("unsafe hosting lifecycle lock")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            fail("file_busy")
+        path = pathlib.Path(db_path)
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600:
+            raise ValueError("unsafe hosting database")
+        with contextlib.closing(sqlite3.connect(path.as_uri()+"?mode=ro", uri=True)) as db:
+            row = db.execute("SELECT COALESCE(l.phase,'active') FROM hosting_accounts h LEFT JOIN hosting_account_lifecycle l ON l.user_id=h.user_id WHERE h.user_id=?", (account_id,)).fetchone()
+        if row is None:
+            fail("account_not_provisioned")
+        if row[0] != "active":
+            fail("account_suspended")
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
 def main() -> None:
     if os.geteuid() != 0:
         sys.exit(1)
@@ -662,6 +692,7 @@ def main() -> None:
     ):
         fail("invalid_request")
 
+    lifecycle_lock_fd = lock_active_account(account_id)
     acct = f"bcacct-{account_id}"
     try:
         pw = pwd.getpwnam(acct)

@@ -41,19 +41,23 @@ func validResourceLimits(r HostingResourceLimits) bool {
 }
 
 type HostingAccount struct {
-	UserID          int64  `json:"user_id"`
-	Login           string `json:"login"`
-	Enabled         bool   `json:"enabled"`
-	MaxSites        int    `json:"max_sites"`
-	UsedSites       int    `json:"used_sites"`
-	PackageName     string `json:"package_name"`
-	CPUQuotaPercent int    `json:"cpu_quota_percent"`
-	MemoryMaxMB     int    `json:"memory_max_mb"`
-	TasksMax        int    `json:"tasks_max"`
-	DiskQuotaMB     int    `json:"disk_quota_mb"`
-	InodeQuota      int    `json:"inode_quota"`
-	MaxDatabases    int    `json:"max_databases"`
-	UsedDatabases   int    `json:"used_databases"`
+	UserID            int64  `json:"user_id"`
+	Login             string `json:"login"`
+	Enabled           bool   `json:"enabled"`
+	MaxSites          int    `json:"max_sites"`
+	UsedSites         int    `json:"used_sites"`
+	PackageName       string `json:"package_name"`
+	CPUQuotaPercent   int    `json:"cpu_quota_percent"`
+	MemoryMaxMB       int    `json:"memory_max_mb"`
+	TasksMax          int    `json:"tasks_max"`
+	DiskQuotaMB       int    `json:"disk_quota_mb"`
+	InodeQuota        int    `json:"inode_quota"`
+	MaxDatabases      int    `json:"max_databases"`
+	UsedDatabases     int    `json:"used_databases"`
+	LifecycleState    string `json:"lifecycle_state"`
+	LifecycleRevision int64  `json:"lifecycle_revision"`
+	LifecycleFailed   int    `json:"lifecycle_failed"`
+	LifecycleEligible bool   `json:"lifecycle_eligible"`
 }
 type SiteOwner struct {
 	Domain string `json:"domain"`
@@ -150,13 +154,20 @@ func (s *Store) HostingInventory(ctx context.Context, d [32]byte, admin bool, no
 	if e != nil {
 		return out, e
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT u.id,u.login_name,u.enabled,h.max_sites,COALESCE(h.package_name,''),h.cpu_quota_percent,h.memory_max_mb,h.tasks_max,h.disk_quota_mb,h.inode_quota,h.max_databases,(SELECT count(*) FROM hosting_site_owners o WHERE o.user_id=u.id),(SELECT count(*) FROM hosting_databases db WHERE db.user_id=u.id) FROM hosting_accounts h JOIN users u ON u.id=h.user_id WHERE (? OR u.id=?) ORDER BY u.login_name LIMIT 101`, admin, a.ID)
+	rows, e := tx.QueryContext(ctx, `SELECT u.id,u.login_name,u.enabled,h.max_sites,COALESCE(h.package_name,''),h.cpu_quota_percent,h.memory_max_mb,h.tasks_max,h.disk_quota_mb,h.inode_quota,h.max_databases,(SELECT count(*) FROM hosting_site_owners o WHERE o.user_id=u.id),(SELECT count(*) FROM hosting_databases db WHERE db.user_id=u.id)  ,COALESCE(l.phase,'active'),COALESCE(l.revision,0),
+    (SELECT count(*) FROM hosting_account_resume_domains r JOIN hosting_managed_domains m ON m.domain=r.domain WHERE r.user_id=u.id AND m.state='failed'),
+    (u.enabled=1 AND u.role='user' AND NOT EXISTS(SELECT 1 FROM role_assignments WHERE user_id=u.id)
+     AND EXISTS(SELECT 1 FROM hosting_managed_domains WHERE user_id=u.id)
+     AND NOT EXISTS(SELECT 1 FROM hosting_site_owners o WHERE o.user_id=u.id AND NOT EXISTS(SELECT 1 FROM hosting_managed_domains m WHERE m.domain=o.domain AND m.user_id=o.user_id))
+     AND NOT EXISTS(SELECT 1 FROM hosting_databases WHERE user_id=u.id)
+     AND NOT EXISTS(SELECT 1 FROM hosting_managed_domains WHERE user_id=u.id AND (state<>'active' OR operation<>'apply' OR generation>=2147483646)))
+    FROM hosting_accounts h JOIN users u ON u.id=h.user_id LEFT JOIN hosting_account_lifecycle l ON l.user_id=u.id WHERE (? OR u.id=?) ORDER BY u.login_name LIMIT 101`, admin, a.ID)
 	if e != nil {
 		return out, e
 	}
 	for rows.Next() {
 		var v HostingAccount
-		if e = rows.Scan(&v.UserID, &v.Login, &v.Enabled, &v.MaxSites, &v.PackageName, &v.CPUQuotaPercent, &v.MemoryMaxMB, &v.TasksMax, &v.DiskQuotaMB, &v.InodeQuota, &v.MaxDatabases, &v.UsedSites, &v.UsedDatabases); e != nil {
+		if e = rows.Scan(&v.UserID, &v.Login, &v.Enabled, &v.MaxSites, &v.PackageName, &v.CPUQuotaPercent, &v.MemoryMaxMB, &v.TasksMax, &v.DiskQuotaMB, &v.InodeQuota, &v.MaxDatabases, &v.UsedSites, &v.UsedDatabases, &v.LifecycleState, &v.LifecycleRevision, &v.LifecycleFailed, &v.LifecycleEligible); e != nil {
 			rows.Close()
 			return out, e
 		}
@@ -366,6 +377,15 @@ func (s *Store) PutHostingPackageLimits(ctx context.Context, d [32]byte, name st
 	var count, exists, linked, over, overDB int
 	if e = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM hosting_packages),(SELECT count(*) FROM hosting_packages WHERE name=?),(SELECT count(*) FROM hosting_accounts WHERE package_name=?),(SELECT count(*) FROM hosting_accounts h WHERE h.package_name=? AND (SELECT count(*) FROM hosting_site_owners o WHERE o.user_id=h.user_id)>?),(SELECT count(*) FROM hosting_accounts h WHERE h.package_name=? AND (SELECT count(*) FROM hosting_databases db WHERE db.user_id=h.user_id)>?)`, name, name, name, max, name, limits.MaxDatabases).Scan(&count, &exists, &linked, &over, &overDB); e != nil {
 		return e
+	}
+	// Do not change desired limits while a linked account is suspended: the
+	// normal package worker deliberately skips login-disabled accounts.
+	var suspended int
+	if e = tx.QueryRowContext(ctx, `SELECT count(*) FROM hosting_account_lifecycle l JOIN hosting_accounts h ON h.user_id=l.user_id WHERE h.package_name=? AND l.phase<>'active'`, name).Scan(&suspended); e != nil {
+		return e
+	}
+	if suspended != 0 && !remove {
+		return ErrAccountConflict
 	}
 	code := "hosting.package.update"
 	if remove {

@@ -38,7 +38,7 @@ func beginHostingMutation(w http.ResponseWriter) *os.File {
 func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage.Session, token string) bool {
 	path := r.URL.Path
 	switch path {
-	case "/api/v1/admin/hosting/layout", "/api/v1/admin/hosting/plan", "/api/v1/admin/hosting", "/api/v1/admin/hosting/account", "/api/v1/admin/hosting/assign", "/api/v1/admin/hosting/package", "/api/v1/admin/hosting/package/delete", "/api/v1/account/sites", "/api/v1/admin/hosting/statistics", "/api/v1/account/statistics", "/api/v1/admin/hosting/databases", "/api/v1/account/databases", "/api/v1/admin/hosting/databases/create", "/api/v1/admin/hosting/databases/delete", "/api/v1/account/databases/create", "/api/v1/account/databases/delete", "/api/v1/admin/hosting/php/enable", "/api/v1/account/php/enable":
+	case "/api/v1/admin/hosting/lifecycle", "/api/v1/admin/hosting/layout", "/api/v1/admin/hosting/plan", "/api/v1/admin/hosting", "/api/v1/admin/hosting/account", "/api/v1/admin/hosting/assign", "/api/v1/admin/hosting/package", "/api/v1/admin/hosting/package/delete", "/api/v1/account/sites", "/api/v1/admin/hosting/statistics", "/api/v1/account/statistics", "/api/v1/admin/hosting/databases", "/api/v1/account/databases", "/api/v1/admin/hosting/databases/create", "/api/v1/admin/hosting/databases/delete", "/api/v1/account/databases/create", "/api/v1/account/databases/delete", "/api/v1/admin/hosting/php/enable", "/api/v1/account/php/enable":
 	default:
 		return false
 	}
@@ -55,6 +55,8 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 	}
 	fail := func(e error) bool {
 		switch {
+		case errors.Is(e, storage.ErrAccountLifecycleUnsupported):
+			authStatus(w, 409, "account_lifecycle_unsupported")
 		case errors.Is(e, storage.ErrHostingQuota):
 			authStatus(w, 409, "hosting_quota")
 		case errors.Is(e, storage.ErrHostingPackageInUse):
@@ -68,6 +70,35 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 	}
 	ctx := r.Context()
 	switch path {
+	case "/api/v1/admin/hosting/lifecycle":
+		if !mutation(w, r, s) {
+			return true
+		}
+		var x *struct {
+			UserID   int64  `json:"user_id"`
+			Revision *int64 `json:"revision"`
+			Action   string `json:"action"`
+		}
+		if !readJSON(w, r, &x) {
+			return true
+		}
+		if x == nil || x.Revision == nil {
+			return fail(storage.ErrHostingInput)
+		}
+		if info, err := os.Lstat(accountWorkerSocket); err != nil || info.Mode()&os.ModeSocket == 0 {
+			authStatus(w, 503, "hosting_result_unknown")
+			return true
+		}
+		lock := beginHostingMutation(w)
+		if lock == nil {
+			return true
+		}
+		defer lock.Close()
+		if e = m.store.BeginAccountLifecycle(ctx, d, x.UserID, *x.Revision, x.Action, time.Now()); e != nil {
+			return fail(e)
+		}
+		authStatus(w, 202, "pending")
+		return true
 	case "/api/v1/admin/hosting", "/api/v1/account/sites", "/api/v1/admin/hosting/statistics", "/api/v1/account/statistics":
 		if !requireMethod(w, r, http.MethodGet) {
 			return true

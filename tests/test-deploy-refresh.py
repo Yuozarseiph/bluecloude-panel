@@ -28,6 +28,9 @@ systemctl)
     stop) rm -f "$active";;
     start)
         touch "$active"
+        if [ "$(cat "$release/build-manifest/git-commit")" = bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ] && [ "$SCENARIO" != health-before-migration ]; then
+            python3 "$FAKE_ROOT/migrate.py" || exit 1
+        fi
         if [ "$SCENARIO" = schema-drift ] && [ "$(cat "$release/build-manifest/git-commit")" = bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ]; then
             python3 -c 'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute("update schema_migrations set checksum=? where version=9",("0"*64,)); c.commit()' "$FAKE_ROOT/var/lib/hosting-panel/panel.sqlite3"
         fi;;
@@ -43,7 +46,7 @@ stat)
 runuser) while [ "$1" != -- ]; do shift; done; shift; exec "$@";;
 curl)
     case "$*" in
-    */health) case "$SCENARIO" in health-fail|schema-drift) exit 22;; esac;;
+    */health) case "$SCENARIO" in health-fail|health-before-migration|schema-drift) exit 22;; esac;;
     *'%{http_code}'*) if [ "$SCENARIO" = auth-fail ]; then printf 200; else printf 401; fi;;
     esac;;
 sleep) :;;
@@ -86,10 +89,21 @@ class DeployRefresh(unittest.TestCase):
             (self.build/name).write_text('new dependency '+name)
         shutil.copytree(ROOT/'panel-api/internal/storage/migrations', self.repo/'panel-api/internal/storage/migrations')
         shutil.copytree(ROOT/'contracts/api',self.repo/'contracts/api')
+        migrations=sorted((ROOT/'panel-api/internal/storage/migrations').glob('*.sql'))
         with sqlite3.connect(self.db) as c:
-            c.execute('create table schema_migrations(version integer, checksum text)')
-            c.executemany('insert into schema_migrations values (?,?)', [(i,hashlib.sha256(p.read_bytes().replace(b'\r\n',b'\n')).hexdigest()) for i,p in enumerate(sorted((ROOT/'panel-api/internal/storage/migrations').glob('*.sql')),1)])
+            c.execute('create table schema_migrations(version integer primary key, checksum text, applied_at integer)')
+            for i,p in enumerate(migrations[:9],1):
+                c.executescript(p.read_text())
+                c.execute('insert into schema_migrations values (?,?,1)',(i,hashlib.sha256(p.read_bytes().replace(b'\r\n',b'\n')).hexdigest()))
             c.execute('create table fixture(value text)'); c.execute('insert into fixture values ("retained")')
+        (self.root/'migrate.py').write_text("""import sqlite3, pathlib, hashlib, os
+root=pathlib.Path(os.environ['FAKE_ROOT'])
+p=next((root/'repo/panel-api/internal/storage/migrations').glob('0010_*.sql'))
+with sqlite3.connect(root/'var/lib/hosting-panel/panel.sqlite3') as c:
+    if c.execute('select max(version) from schema_migrations').fetchone()==(9,):
+        c.executescript(p.read_text())
+        c.execute('insert into schema_migrations values (?,?,1)',(10,hashlib.sha256(p.read_bytes().replace(b'\\r\\n',b'\\n')).hexdigest()))
+""")
         self.db.chmod(0o600)
         self.original_db = self.db.read_bytes()
         # Relocate the production constants and waive only the root identity guard.
@@ -122,7 +136,10 @@ class DeployRefresh(unittest.TestCase):
         self.assertEqual((self.release/'bin/panel-api').read_bytes(),(self.build/'panel-api').read_bytes())
         self.assertEqual((self.release/'contracts/agent/v1/keep').read_text(),'old agent contract')
         self.assertEqual(self.unit.read_text(),'new unit')
-        self.assertEqual(self.db.read_bytes(),self.original_db)
+        with sqlite3.connect(self.db) as c:
+            self.assertEqual(c.execute('select max(version) from schema_migrations').fetchone(),(10,))
+            self.assertEqual(c.execute('select value from fixture').fetchone(),('retained',))
+        self.assertEqual((self.manifest/'schema-version').read_text().strip(),'10')
         self.assertEqual((self.manifest/'refresh-backup/panel.sqlite3').read_bytes(),self.original_db)
         self.assertEqual((self.manifest/'refresh-backup').stat().st_mode & 0o777,0o700)
         self.assertEqual((self.manifest/'migration-backup/panel.sqlite3').read_bytes(),b'old migration backup')
@@ -131,10 +148,29 @@ class DeployRefresh(unittest.TestCase):
         self.assertTrue((self.root/'api-active').exists())
 
     def test_health_failure_rolls_back_artifacts(self):
-        result=self.run_deploy('health-fail'); self.assertNotEqual(result.returncode,0)
+        result=self.run_deploy('health-before-migration'); self.assertNotEqual(result.returncode,0)
         self.assertIn('previous API retained',result.stderr); self.assert_old()
 
+    def upgrade_fixture(self):
+        subprocess.run(['python3',str(self.root/'migrate.py')],env=self.env,check=True)
+        (self.manifest/'schema-version').write_text('10\n')
+        self.original_db=self.db.read_bytes()
+
+    def test_same_schema_refresh(self):
+        self.upgrade_fixture()
+        result=self.run_deploy(); self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(self.db.read_bytes(),self.original_db)
+
+    def test_health_failure_after_migration_never_restores_old_api(self):
+        result=self.run_deploy('health-fail'); self.assertNotEqual(result.returncode,0)
+        self.assertIn('Automatic recovery incomplete',result.stderr)
+        self.assertEqual((self.manifest/'git-commit').read_text().strip(),NEW)
+        self.assertFalse((self.root/'api-active').exists())
+        with sqlite3.connect(self.db) as c: self.assertEqual(c.execute('select max(version) from schema_migrations').fetchone(),(10,))
+        self.assertEqual((self.manifest/'refresh-backup/panel.sqlite3').read_bytes(),self.original_db)
+
     def test_auth_failure_rolls_back_artifacts(self):
+        self.upgrade_fixture()
         result=self.run_deploy('auth-fail'); self.assertNotEqual(result.returncode,0)
         self.assertIn('Anonymous access is not denied',result.stderr); self.assert_old()
 

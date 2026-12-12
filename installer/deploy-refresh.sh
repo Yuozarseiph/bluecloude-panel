@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Replace only the schema-v9 management release, retaining its agent and old artifacts.
+# Refresh the management release, allowing the reviewed v9 -> v10 migration.
 # Called by update.sh after the hosting sockets and recovery timer are paused.
 set -Eeuo pipefail
 umask 022
@@ -17,6 +17,13 @@ flock -n 9 || fail 'Another deployment is running.'
 [[ -d $release && ! -L $release && $(stat -c '%U:%G' "$release") == root:root && -f $unit && ! -L $unit ]] || fail 'Invalid installed paths.'
 read_commit(){ cat "$1/build-manifest/git-commit" 2>/dev/null || true; }
 [[ $(read_commit "$release") == "$expected_old" ]] || fail 'Active revision changed; rerun update.'
+# Legacy v0.6.0 releases did not have this marker; their only schema was v9.
+previous_schema=9
+if [[ -e $release/build-manifest/schema-version ]]; then
+    previous_schema=$(cat "$release/build-manifest/schema-version")
+fi
+[[ $previous_schema == 9 || $previous_schema == 10 ]] || fail 'Unsupported installed schema marker.'
+target_schema=10
 [[ $(runuser -u hosting-panel-api -- "$release/bin/panel-api" --version) == 0.6.0 && $(runuser -u hosting-panel-api -- "$release/bin/panel-agent" --version) == 0.2.0 ]] || fail 'Unexpected existing binary version.'
 port=$(cat "$etc/port"); [[ $port =~ ^[0-9]{4,5}$ ]] && ((10#$port >= 1024 && 10#$port <= 65535)) || fail 'Invalid port.'
 # Allow retry if the API is stopped (e.g. following a failed health check), but
@@ -45,18 +52,18 @@ if rename(-100, os.fsencode(sys.argv[1]), -100, os.fsencode(sys.argv[2]), 2):
 PYEXCHANGE
 }
 verify_ledger(){
-    python3 -I -B - "$1" "$ROOT/panel-api/internal/storage/migrations" <<'PYLEDGER'
+    python3 -I -B - "$1" "$ROOT/panel-api/internal/storage/migrations" "$2" <<'PYLEDGER'
 import hashlib, pathlib, sqlite3, sys
 root = pathlib.Path(sys.argv[2])
 files = sorted(root.glob('*.sql'))
-if len(files) != 9 or [p.name[:4] for p in files] != [f'{i:04d}' for i in range(1,10)]:
-    raise SystemExit('Same-version refresh requires exactly schema v9; use a reviewed migration path.')
-expected = [(i, hashlib.sha256(p.read_bytes().replace(b'\r\n', b'\n')).hexdigest()) for i,p in enumerate(files,1)]
+if len(files) != 10 or [p.name[:4] for p in files] != [f'{i:04d}' for i in range(1,11)] or sys.argv[3] not in ('9','10'):
+    raise SystemExit('Only the reviewed schema v9/v10 path is supported.')
+expected = [(i, hashlib.sha256(p.read_bytes().replace(b'\r\n', b'\n')).hexdigest()) for i,p in enumerate(files[:int(sys.argv[3])],1)]
 with sqlite3.connect(pathlib.Path(sys.argv[1]).as_uri()+'?mode=ro', uri=True) as db:
     if db.execute('pragma quick_check').fetchall() != [('ok',)]:
         raise SystemExit('SQLite integrity check failed.')
     if db.execute('select version, checksum from schema_migrations order by version').fetchall() != expected:
-        raise SystemExit('SQLite ledger differs from the expected v9 schema; refusing refresh.')
+        raise SystemExit('SQLite ledger differs from the expected schema; refusing refresh.')
 PYLEDGER
 }
 check_state(){
@@ -75,7 +82,7 @@ cleanup(){
             systemctl stop hosting-panel-api.service || restored=0
             # Never restore a database snapshot automatically or run the old
             # API against an unverified schema. Keep both releases on failure.
-            if (( restored )) && check_state && verify_ledger "$state/panel.sqlite3" && [[ $(read_commit "$stage") == "$expected_old" ]]; then
+            if (( restored )) && check_state && verify_ledger "$state/panel.sqlite3" "$previous_schema" && [[ $(read_commit "$stage") == "$expected_old" ]]; then
                 exchange "$release" "$stage" || restored=0
             else
                 restored=0
@@ -106,6 +113,7 @@ install -m 0644 "$ROOT/contracts/api/v1/openapi.yaml" "$stage/contracts/api/v1/o
 install -m 0644 "$unit" "$stage/build-manifest/refresh-previous-api.service"
 install -m 0644 "$unit_source" "$stage/build-manifest/api.service"
 printf '%s\n' "$commit" > "$stage/build-manifest/git-commit"
+printf '%s\n' "$target_schema" > "$stage/build-manifest/schema-version"
 [[ $(runuser -u hosting-panel-api -- "$stage/bin/panel-api" --version) == 0.6.0 && $(runuser -u hosting-panel-api -- "$stage/bin/panel-cli" version) == 0.6.0 ]] || fail 'Wrong refreshed binary version.'
 # Stop the API before snapshotting. Replace only the staged refresh backup,
 # never the original v8 migration backup or the active release's backup.
@@ -116,7 +124,7 @@ rm -rf -- "$stage/build-manifest/refresh-backup"
 install -d -m 0700 "$stage/build-manifest/refresh-backup"
 runuser -u hosting-panel-api -- cat "$state/panel.sqlite3" > "$stage/build-manifest/refresh-backup/panel.sqlite3"
 chmod 0600 "$stage/build-manifest/refresh-backup/panel.sqlite3"
-verify_ledger "$stage/build-manifest/refresh-backup/panel.sqlite3"
+verify_ledger "$stage/build-manifest/refresh-backup/panel.sqlite3" "$previous_schema"
 exchange "$release" "$stage"
 unit_changed=1
 install -m 0644 "$release/build-manifest/api.service" "$unit"
@@ -133,5 +141,5 @@ for endpoint in agent/ping auth/session admin/users admin/preview-sites; do
 done
 [[ $(stat -c '%U:%G:%a' "$state/panel.sqlite3") == hosting-panel-api:hosting-panel-api:600 ]] || fail 'Invalid state file permissions.'
 [[ $(ss -H -ltn "sport = :$port" | awk '{print $4}') == "127.0.0.1:$port" ]] || fail 'Refreshed API must be loopback-only.'
-runuser -u hosting-panel-api -- python3 -I -B -c 'import sqlite3; c=sqlite3.connect("file:/var/lib/hosting-panel/panel.sqlite3?mode=ro",uri=True); assert c.execute("select max(version) from schema_migrations").fetchone()==(9,)'
+verify_ledger "$state/panel.sqlite3" "$target_schema"
 printf '[refresh] Active v0.6.0 commit %s; previous release retained at %s. Agent stays on 0.2.0.\n' "$commit" "$stage"

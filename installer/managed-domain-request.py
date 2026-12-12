@@ -149,12 +149,12 @@ def desired_from_db(domain, generation):
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600:
         raise ValueError("Unsafe database")
     with contextlib.closing(sqlite3.connect(php.DATABASE.as_uri() + "?mode=ro", uri=True)) as db:
-        row = db.execute("SELECT m.user_id,m.relative_root,m.mode,m.suspended,m.operation,m.generation,m.state,u.enabled FROM hosting_managed_domains m JOIN hosting_site_owners o ON o.domain=m.domain AND o.user_id=m.user_id JOIN users u ON u.id=m.user_id JOIN hosting_accounts h ON h.user_id=m.user_id WHERE m.domain=?", (domain,)).fetchone()
+        row = db.execute("SELECT m.user_id,m.relative_root,m.mode,m.suspended,m.operation,m.generation,m.state,u.enabled,EXISTS(SELECT 1 FROM hosting_account_resume_domains r JOIN hosting_account_lifecycle l ON l.user_id=r.user_id WHERE r.domain=m.domain AND r.user_id=m.user_id AND l.phase='resuming') FROM hosting_managed_domains m JOIN hosting_site_owners o ON o.domain=m.domain AND o.user_id=m.user_id JOIN users u ON u.id=m.user_id JOIN hosting_accounts h ON h.user_id=m.user_id WHERE m.domain=?", (domain,)).fetchone()
     if row is None or row[5] != generation or row[6] != "pending" or row[4] not in ("apply", "delete"):
         raise ValueError("No matching pending domain generation")
     if row[4] == "delete":
         return None, row[0]
-    if not row[7] and not row[3]:
+    if not row[7] and not row[3] and not row[8]:
         raise ValueError("Disabled hosting account")
     return validate(dict(domain=domain, user_id=row[0], relative_root=row[1], mode=row[2], suspended=bool(row[3])), domain), row[0]
 
@@ -227,7 +227,7 @@ def ensure_runtime(value):
     php.ensure_bind_mount(account,home)
     php.ensure_nginx_group_dropin(account)
     if value["mode"]=="php":
-        php.run([sys.executable,"-I",str(php.ROOT/"installer/apply-account-limits.py"),str(aid)])
+        php.run([sys.executable,"-I",str(php.ROOT/"installer/apply-account-limits.py"),str(aid),"--native-resume"])
         php.write_fpm_config(account,home)
         svc=f"bluecloude-php-account@{account}.service"
         drop=php.SYSTEMD_DIR/f"{svc}.d";drop.mkdir(mode=0o755,exist_ok=True)
@@ -314,7 +314,7 @@ def apply(domain,generation,expected_aid):
     value,aid=desired_from_db(domain,generation)
     if aid!=expected_aid:raise ValueError("Pending domain account differs")
     if value and not value["suspended"]:
-        php.run([sys.executable,"-I",str(php.ROOT/"installer/provision-hosting-home.py"),str(aid)])
+        php.run([sys.executable,"-I",str(php.ROOT/"installer/provision-hosting-home.py"),str(aid),"--native-resume"])
     with php.hosting_lock():
         value,aid=desired_from_db(domain,generation)
         if aid!=expected_aid:raise ValueError("Pending domain account differs")

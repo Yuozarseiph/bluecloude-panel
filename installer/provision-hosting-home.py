@@ -61,18 +61,20 @@ def write_state(record, state):
             os.unlink(temporary)
 
 
-def enabled_account(user_id):
+def enabled_account(user_id, native_resume=False):
     info = DATABASE.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600:
         raise ValueError("unsafe hosting database")
     with sqlite3.connect(DATABASE.as_uri() + "?mode=ro", uri=True) as db:
+        if native_resume and db.execute("SELECT 1 FROM hosting_account_lifecycle l JOIN hosting_account_resume_domains r ON r.user_id=l.user_id JOIN hosting_managed_domains m ON m.domain=r.domain AND m.user_id=r.user_id WHERE l.user_id=? AND l.phase='resuming' AND m.state='pending' AND m.suspended=0 AND m.operation='apply'", (user_id,)).fetchone():
+            return True
         return db.execute(
             "SELECT 1 FROM hosting_accounts h JOIN users u ON u.id=h.user_id "
             "WHERE h.user_id=? AND u.enabled=1", (user_id,)
         ).fetchone() is not None
 
 
-def provision(user_id):
+def provision(user_id, native_resume=False):
     if not isinstance(user_id, int) or not 1 <= user_id <= 9223372036854775807:
         raise ValueError("invalid account ID")
     checked_directory(HOMES)
@@ -87,7 +89,7 @@ def provision(user_id):
         if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1 or info.st_mode & 0o022:
             raise ValueError("unsafe hosting lock")
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        if not enabled_account(user_id):
+        if not enabled_account(user_id, native_resume):
             raise ValueError("enabled hosting account required")
         account = lookup(name)
         if os.path.lexists(record):
@@ -139,9 +141,9 @@ def provision(user_id):
 
 
 if __name__ == "__main__":
-    if os.geteuid() != 0 or len(sys.argv) != 2 or not re.fullmatch(r"[1-9][0-9]{0,18}", sys.argv[1]):
+    if os.geteuid() != 0 or len(sys.argv) not in (2,3) or (len(sys.argv)==3 and sys.argv[2]!="--native-resume") or not re.fullmatch(r"[1-9][0-9]{0,18}", sys.argv[1]):
         sys.exit("Usage: sudo python3 -I installer/provision-hosting-home.py ACCOUNT_ID")
     try:
-        print(json.dumps(provision(int(sys.argv[1]))))
+        print(json.dumps(provision(int(sys.argv[1]), len(sys.argv)==3)))
     except (OSError, ValueError, KeyError, sqlite3.Error, subprocess.SubprocessError) as err:
         sys.exit(f"Hosting home provisioning failed: {err}")

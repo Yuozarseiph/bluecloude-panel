@@ -30,7 +30,7 @@ func homeFilesErrorCode(errCode string) int {
 		return 429
 	case "not_found", "account_not_provisioned":
 		return 404
-	case "already_exists", "storage_quota_exceeded", "inode_quota_exceeded":
+	case "already_exists", "storage_quota_exceeded", "inode_quota_exceeded", "account_suspended":
 		return 409
 	case "file_too_large", "archive_too_large", "archive_too_many_files":
 		return 413
@@ -139,6 +139,10 @@ func (m *Manager) serveHomeFiles(w http.ResponseWriter, r *http.Request, s stora
 		return true
 	}
 
+	if acct.LifecycleState != "active" {
+		authStatus(w, 409, "account_suspended")
+		return true
+	}
 	conn, err := dialHomeFiles(ctx)
 	if err != nil {
 		authStatus(w, 503, "file_worker_unavailable")

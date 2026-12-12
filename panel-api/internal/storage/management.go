@@ -157,6 +157,13 @@ func (s *Store) ChangeAccount(ctx context.Context, digest [32]byte, id int64, ro
 		code = "user.reset_password"
 		_, e = tx.ExecContext(ctx, `UPDATE users SET password_hash=?,updated_at=MAX(updated_at,?) WHERE id=?`, newHash, t, id)
 	default:
+		phase, _, err := lifecycleState(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if phase != "active" {
+			return ErrAccountConflict
+		}
 		oldEffective, _, err := effectiveRole(ctx, tx, id, oldRole)
 		if err != nil {
 			return err

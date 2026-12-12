@@ -15,7 +15,7 @@ import (
 // interrupted API. It does not create intent or retry failed operations. The
 // root worker independently checks the generation, account and route journal.
 func (m *Manager) RunManagedDomainRecovery(ctx context.Context, logger *log.Logger) {
-	ticker := time.NewTicker(30 * time.Second)
+	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	for {
 		select {

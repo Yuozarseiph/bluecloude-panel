@@ -21,6 +21,7 @@ h=importlib.util.module_from_spec(spec);spec.loader.exec_module(h)
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--test-recovery',action='store_true',help='On a disposable VM, stop the API and inject a lost completion for the newly created QA domain only.')
+    parser.add_argument('--test-account-lifecycle',action='store_true',help='Suspend and restore the newly created native-only QA account.')
     args=parser.parse_args()
     if os.geteuid()!=0:raise SystemExit('Run on the disposable VM with sudo.')
     root=pathlib.Path(__file__).resolve().parents[1]
@@ -31,7 +32,7 @@ def main():
     if (etc/'phase0-installed').read_text().strip()!='0.6.0':raise SystemExit('Development candidate required.')
     port=int((etc/'port').read_text());ctx=ssl.create_default_context(cafile=str(etc/'tls/cert.pem'))
     admin=h.login(port,ctx,input('Administrator username [admin]: ').strip() or 'admin',getpass.getpass('Administrator password (hidden): '))
-    tag=secrets.token_hex(4);names=[f'qa-native-a-{tag}',f'qa-native-b-{tag}'];users=[];ids=[]
+    tag=secrets.token_hex(4);names=[f'qa-native-a-{tag}',f'qa-native-b-{tag}'];users=[];ids=[];passwords=[]
     domain=f'qa-native-{tag}.test';sub=f'sub.{domain}';created=[]
     def call(method,path,actor=None,body=None,expect=200,csrf=True):
         cookie,token=actor or ('','')
@@ -54,7 +55,7 @@ def main():
             else:raise AssertionError((name,path,code,expect,body[:100]))
     try:
         for name in names:
-            password=secrets.token_hex(16)
+            password=secrets.token_hex(16);passwords.append(password)
             u=call('POST','/admin/users/create',admin,{'login':name,'password':password,'role':'user'},201);ids.append(u['id'])
             call('POST','/admin/hosting/account',admin,{'login':name,'max_sites':2})
             users.append(h.login(port,ctx,name,password))
@@ -138,6 +139,42 @@ with sqlite3.connect('file:/var/lib/hosting-panel/panel.sqlite3?mode=rw',uri=Tru
         web(domain,text='NATIVE_ACCOUNT_OK');web(domain,'/live.php',expect=404)
         change('resume',sub);runtime(True);web(sub,'/live.php',text='SIBLING_PHP_OK')
         print('PASS: shared PHP remains active for a sibling, stops and disables on last suspend/static switch, resumes without data loss.')
+        if args.test_account_lifecycle:
+            # Keep one domain independently suspended across the account cycle.
+            change('suspend',domain)
+            def account():
+                return next(v for v in call('GET','/admin/hosting',admin)['accounts'] if v['user_id']==ids[0])
+            def transition(action,revision):
+                return dict(user_id=ids[0],revision=revision,action=action)
+            def await_phase(expected):
+                deadline=time.monotonic()+240
+                while time.monotonic()<deadline:
+                    current=account()
+                    assert not current['lifecycle_failed'],current
+                    if current['lifecycle_state']==expected:return current
+                    time.sleep(2)
+                raise AssertionError(('account lifecycle timeout',expected,current))
+            initial=account();assert initial['lifecycle_eligible'] and initial['lifecycle_state']=='active'
+            request=transition('suspend',initial['lifecycle_revision'])
+            call('POST','/admin/hosting/lifecycle',b,request,403)
+            call('POST','/admin/hosting/lifecycle',admin,request,403,csrf=False)
+            call('POST','/admin/hosting/lifecycle',admin,transition('suspend',initial['lifecycle_revision']+1),409)
+            call('POST','/admin/hosting/lifecycle',admin,request,202)
+            suspended=await_phase('suspended');assert not suspended['enabled']
+            web(domain,expect=503);web(sub,'/live.php',expect=503);runtime(False)
+            call('GET','/auth/session',a,expect=401)
+            call('GET','/account/home-files/list?path=',a,expect=401)
+            call('GET',f'/admin/hosting/home-files/list?account_id={ids[0]}',admin,expect=409)
+            call('POST','/auth/login',None,dict(login=names[0],password=passwords[0]),401)
+            call('POST','/admin/users/update',admin,dict(id=ids[0],role='user',enabled=True),409)
+            call('POST','/admin/hosting/lifecycle',admin,transition('resume',suspended['lifecycle_revision']),202)
+            restored=await_phase('active');assert restored['enabled']
+            call('GET','/auth/session',a,expect=401)
+            a=h.login(port,ctx,names[0],passwords[0])
+            assert row(a,domain)['suspended'] and not row(a,sub)['suspended']
+            web(domain,expect=503);web(sub,'/live.php',text='SIBLING_PHP_OK');runtime(True)
+            change('resume',domain);web(domain,text='NATIVE_ACCOUNT_OK')
+            print('PASS: account lifecycle blocks login and home files, stops PHP, and restores only previously active domains.')
         call('POST','/admin/hosting/assign',admin,{'domain':domain,'user_id':ids[1]},409)
         call('POST','/account/domains',a,{'action':'delete','domain':domain,'generation':1},409)
         subprocess.run(['python3','-I',str(pathlib.Path(__file__).resolve().parents[1]/'installer/managed-domain-request.py'),'--verify-all'],check=True)

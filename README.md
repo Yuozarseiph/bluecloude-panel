@@ -25,7 +25,7 @@ Use a clean committed development checkout; do not install on the working VM.
 sudo env BLUECLOUDE_DEVELOPMENT_VM=1 bash installer/install.sh
 ```
 
-The installer builds unprivileged with pinned Go 1.27.5 and Node v22.24.0, initializes SQLite schema v9 and asks for the first administrator username and password. Choose a password at least 15 characters long and no more than 256 UTF-8 bytes. The default HTTPS port is 8443. Keep the panel loopback-only.
+The installer builds unprivileged with pinned Go 1.27.5 and Node v22.24.0, initializes SQLite schema v10 and asks for the first administrator username and password. Choose a password at least 15 characters long and no more than 256 UTF-8 bytes. The default HTTPS port is 8443. Keep the panel loopback-only.
 
 ## Upgrade from v0.5.27 (disposable clone only)
 
@@ -35,7 +35,7 @@ Retain a disposable WordPress fixture and take an independent backup/checkpoint 
 BLUECLOUDE_DEVELOPMENT_VM=1 bash installer/update.sh
 ```
 
-This path builds the exact commit, verifies artifacts before stopping workers, and takes a cold SQLite snapshot before schema v8 to v9 activation. A running v0.6.0 rebuilds and deploys a different committed revision without a version bump, provided its SQLite ledger is still schema v9. The identical deployed revision only reconciles hosting. Refresh retains the previous artifact directory and a cold database backup; use a disposable VM checkpoint before updating. Never overwrite an installed database with an old snapshot as an automatic downgrade. See [the candidate VM runbook](docs/0.6.0-vm-acceptance.md).
+This path builds the exact commit, verifies artifacts before stopping workers, and takes a cold SQLite snapshot before schema v8 to v10 activation. A running v0.6.0 rebuilds and deploys a different committed revision without a version bump, with the reviewed v9-to-v10 or v10-to-v10 ledger path. The identical deployed revision only reconciles hosting. Refresh retains the previous artifact directory and a cold database backup; use a disposable VM checkpoint before updating. Never overwrite an installed database with an old snapshot as an automatic downgrade. See [the candidate VM runbook](docs/0.6.0-vm-acceptance.md).
 
 ## Access
 
@@ -238,3 +238,7 @@ to the complete account/domain management gate, not a released upgrade. The
 remaining work and evidence are recorded in PLAN.md. Do not run install/update
 on the working VM. A disposable clone can opt in using
 `BLUECLOUDE_DEVELOPMENT_VM=1` after a snapshot; acceptance is still required.
+
+### Native account suspension (development candidate)
+
+The administrator Hosting accounts table supports durable Suspend hosting / Resume hosting / Retry hosting operation for enabled regular-user accounts with native managed routes only and no databases. Login and Home File Manager access are blocked immediately; routes converge asynchronously through the existing generation-checked worker. Resume restores only the originally active domains. Mixed legacy, custom-role and database-bearing accounts are intentionally unsupported. This is not completion of the v0.6.0 or v0.7.0 release gates. See [ADR 0025](docs/adr/0025-native-account-suspension.md).
