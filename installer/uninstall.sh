@@ -53,6 +53,8 @@ CORE_UNITS=(
     bluecloude-root-recovery.service
     bluecloude-limits-reconcile.timer
     bluecloude-limits-reconcile.service
+    bluecloude-backup.timer
+    bluecloude-backup.service
     bluecloude-preview-nginx.service
 )
 TEMPLATE_UNITS=(

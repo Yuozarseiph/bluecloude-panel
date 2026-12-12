@@ -1,0 +1,9 @@
+[Unit]
+Description=Scheduled BlueCloude per-account backups
+
+[Service]
+Type=oneshot
+User=root
+UMask=0077
+TimeoutStartSec=900
+ExecStart=/usr/bin/python3 -I /opt/hosting-panel/current/hosting-tools/installer/manage-backups.py scheduled

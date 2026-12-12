@@ -49,13 +49,13 @@ restore_paused(){
     fi
 }
 trap 'rc=$?; if (( rc )); then restore_paused || true; fi; cleanup_work; exit "$rc"' EXIT
-for socket in bluecloude-root-recovery.timer bluecloude-limits-reconcile.timer bluecloude-site-create.socket bluecloude-static-publish.socket bluecloude-mariadb.socket bluecloude-account.socket bluecloude-home-files.socket; do
+for socket in bluecloude-root-recovery.timer bluecloude-limits-reconcile.timer bluecloude-backup.timer bluecloude-site-create.socket bluecloude-static-publish.socket bluecloude-mariadb.socket bluecloude-account.socket bluecloude-home-files.socket; do
     if systemctl is-active --quiet "$socket"; then
         paused+=("$socket")
         sudo systemctl stop "$socket"
     fi
 done
-if [[ -n $(systemctl list-units --type=service --state=running,activating 'bluecloude-site-create@*.service' 'bluecloude-static-publish@*.service' 'bluecloude-mariadb@*.service' 'bluecloude-account@*.service' 'bluecloude-home-files@*.service' 'bluecloude-root-recovery.service' 'bluecloude-limits-reconcile.service' --no-legend --plain) ]]; then
+if [[ -n $(systemctl list-units --type=service --state=running,activating 'bluecloude-site-create@*.service' 'bluecloude-static-publish@*.service' 'bluecloude-mariadb@*.service' 'bluecloude-account@*.service' 'bluecloude-home-files@*.service' 'bluecloude-root-recovery.service' 'bluecloude-limits-reconcile.service' 'bluecloude-backup.service' --no-legend --plain) ]]; then
     echo 'A hosting operation is in progress; retry after it completes.' >&2; exit 1
 fi
 # Preflight and upgrade only the exact old dynamic vhosts. This runs before
@@ -84,12 +84,12 @@ sudo bash installer/provision-mariadb.sh
 sudo bash installer/provision-php-extensions.sh
 if ! sudo bash installer/provision-php-preview.sh setup; then
     sudo systemctl enable --now bluecloude-site-create.socket bluecloude-static-publish.socket bluecloude-mariadb.socket bluecloude-account.socket bluecloude-home-files.socket
-sudo systemctl start bluecloude-limits-reconcile.timer
+sudo systemctl start bluecloude-limits-reconcile.timer bluecloude-backup.timer
     echo '[update] Panel and static hosting retained; PHP preview provisioning failed. Retry update after resolving the reported issue.' >&2
     exit 1
 fi
 sudo systemctl enable --now bluecloude-site-create.socket bluecloude-static-publish.socket bluecloude-mariadb.socket bluecloude-account.socket bluecloude-home-files.socket
-sudo systemctl start bluecloude-limits-reconcile.timer
+sudo systemctl start bluecloude-limits-reconcile.timer bluecloude-backup.timer
 # Record infrastructure reconciliation independently of the binary build revision.
 printf '%s\n' "$commit" | sudo tee /etc/hosting-panel/hosting-provision-commit >/dev/null
 printf '\n[update] v0.6.0 active. Existing accounts retained. Open the existing SSH-forwarded HTTPS URL; run tests/test-auth-live.sh separately.\n'

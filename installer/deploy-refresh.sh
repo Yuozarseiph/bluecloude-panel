@@ -33,10 +33,10 @@ if systemctl is-active --quiet hosting-panel-api.service; then
 fi
 systemctl is-active --quiet hosting-panel-agent.socket
 [[ -d $state && ! -L $state && $(stat -c '%U:%G:%a' "$state") == hosting-panel-api:hosting-panel-api:700 ]] || fail 'Unexpected persistent state directory.'
-for worker in bluecloude-root-recovery.timer bluecloude-limits-reconcile.timer bluecloude-site-create.socket bluecloude-static-publish.socket bluecloude-mariadb.socket bluecloude-account.socket bluecloude-home-files.socket; do
+for worker in bluecloude-root-recovery.timer bluecloude-limits-reconcile.timer bluecloude-backup.timer bluecloude-site-create.socket bluecloude-static-publish.socket bluecloude-mariadb.socket bluecloude-account.socket bluecloude-home-files.socket; do
     if systemctl is-active --quiet "$worker"; then fail 'Hosting workers must be paused by the updater.'; fi
 done
-[[ -z $(systemctl list-units --type=service --state=running,activating 'bluecloude-site-create@*.service' 'bluecloude-static-publish@*.service' 'bluecloude-mariadb@*.service' 'bluecloude-account@*.service' 'bluecloude-home-files@*.service' 'bluecloude-root-recovery.service' 'bluecloude-limits-reconcile.service' --no-legend --plain) ]] || fail 'Hosting worker still running.'
+[[ -z $(systemctl list-units --type=service --state=running,activating 'bluecloude-site-create@*.service' 'bluecloude-static-publish@*.service' 'bluecloude-mariadb@*.service' 'bluecloude-account@*.service' 'bluecloude-home-files@*.service' 'bluecloude-root-recovery.service' 'bluecloude-limits-reconcile.service' 'bluecloude-backup.service' --no-legend --plain) ]] || fail 'Hosting worker still running.'
 # Keep both directory names on the same filesystem and use a single Linux
 # RENAME_EXCHANGE. The canonical release path is never absent, even on failure.
 exchange(){

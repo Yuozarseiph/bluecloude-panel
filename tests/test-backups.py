@@ -30,6 +30,11 @@ class BackupValidationTest(unittest.TestCase):
         self.assertIsNotNone(mod.BACKUP_ID_RE.match("20261212-204500-deadbeef"))
         self.assertIsNone(mod.BACKUP_ID_RE.match("../20261212-204500-deadbeef"))
 
+    def test_scheduled_unit_and_function(self):
+        self.assertTrue(callable(mod.run_scheduled))
+        self.assertTrue((ROOT / "installer" / "systemd" / "bluecloude-backup.timer").is_file())
+        self.assertTrue((ROOT / "installer" / "systemd" / "bluecloude-backup.service").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

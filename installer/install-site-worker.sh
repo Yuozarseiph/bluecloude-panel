@@ -18,7 +18,7 @@ if [[ ! -e $backup && ! -L $backup ]]; then mkdir -m 0700 -- "$backup"; fi
 acct_backup=/var/lib/bluecloude-backups
 if [[ ! -e $acct_backup && ! -L $acct_backup ]]; then mkdir -m 0700 -- "$acct_backup"; fi
 [[ -d $acct_backup && ! -L $acct_backup && $(stat -c '%u:%g:%a' "$acct_backup") == 0:0:700 ]] || { echo 'Unsafe account backup directory.' >&2; exit 1; }
-for f in bluecloude-site-create.socket bluecloude-site-create@.service bluecloude-static-publish.socket bluecloude-static-publish@.service bluecloude-mariadb.socket bluecloude-mariadb@.service bluecloude-account.socket bluecloude-account@.service bluecloude-home-files.socket bluecloude-home-files@.service bluecloude-php-account@.service bluecloude-root-recovery.service bluecloude-root-recovery.timer bluecloude-limits-reconcile.service bluecloude-limits-reconcile.timer; do
+for f in bluecloude-site-create.socket bluecloude-site-create@.service bluecloude-static-publish.socket bluecloude-static-publish@.service bluecloude-mariadb.socket bluecloude-mariadb@.service bluecloude-account.socket bluecloude-account@.service bluecloude-home-files.socket bluecloude-home-files@.service bluecloude-php-account@.service bluecloude-root-recovery.service bluecloude-root-recovery.timer bluecloude-limits-reconcile.service bluecloude-limits-reconcile.timer bluecloude-backup.service bluecloude-backup.timer; do
     target="/etc/systemd/system/$f"
     if [[ -e $target || -L $target ]]; then
         [[ -f $target && ! -L $target && $(stat -c '%u:%a:%h' "$target") == 0:644:1 ]] || { echo "Unexpected existing worker unit: $target" >&2; exit 1; }
@@ -42,5 +42,5 @@ install -m 0644 "$ROOT/installer/systemd/bluecloude-panel.tmpfiles" /etc/tmpfile
 systemd-tmpfiles --create /etc/tmpfiles.d/bluecloude-panel.conf
 systemctl daemon-reload
 # Started only after the whole update/install succeeds; its first run would take the hosting lock.
-systemctl enable bluecloude-limits-reconcile.timer
+systemctl enable bluecloude-limits-reconcile.timer bluecloude-backup.timer
 systemctl enable --now bluecloude-root-recovery.timer bluecloude-mariadb.socket bluecloude-account.socket bluecloude-home-files.socket

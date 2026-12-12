@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Create, list, restore, and delete per-account backups (.tar.gz + SHA-256 manifest)."""
 import argparse
+import fcntl
 import hashlib
 import io
 import json
@@ -18,6 +19,7 @@ import time
 
 BACKUP_BASE = pathlib.Path("/var/lib/bluecloude-backups")
 DATABASE = pathlib.Path("/var/lib/hosting-panel/panel.sqlite3")
+LOCK = pathlib.Path("/run/lock/bluecloude-preview-sites.lock")
 BACKUP_ID_RE = re.compile(r"^[0-9]{8}-[0-9]{6}-[a-f0-9]{8}$")
 MAX_FILES = 10000
 MAX_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
@@ -309,14 +311,44 @@ def delete_backup(account_id: int, backup_id: str) -> dict:
     return {"deleted": True, "backup_id": backup_id}
 
 
+def run_scheduled(db_path: pathlib.Path = DATABASE) -> dict:
+    if not db_path.is_file() or db_path.is_symlink():
+        return {"backed_up": [], "busy": [], "failed": []}
+    with sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True) as conn:
+        has_lc = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hosting_account_lifecycle'").fetchone()
+        lc_sql = " AND NOT EXISTS(SELECT 1 FROM hosting_account_lifecycle l WHERE l.user_id=h.user_id AND l.phase<>'active')" if has_lc else ""
+        aids = [int(r[0]) for r in conn.execute("SELECT h.user_id FROM hosting_accounts h JOIN users u ON u.id=h.user_id WHERE u.enabled=1" + lc_sql + " ORDER BY h.user_id").fetchall()]
+    report = {"backed_up": [], "busy": [], "failed": []}
+    for aid in aids:
+        fd = os.open(LOCK, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                report["busy"].append(aid)
+                continue
+            try:
+                create_backup(aid)
+                report["backed_up"].append(aid)
+            except (Exception, SystemExit) as exc:
+                report["failed"].append({"account_id": aid, "error": str(exc)})
+        finally:
+            os.close(fd)
+    return report
+
+
 def main() -> int:
     if os.geteuid() != 0:
         die("Run as root.")
     parser = argparse.ArgumentParser(description="Manage per-account backups.")
-    parser.add_argument("action", choices=("list", "create", "restore", "delete"))
-    parser.add_argument("account_id", type=int)
+    parser.add_argument("action", choices=("list", "create", "restore", "delete", "scheduled"))
+    parser.add_argument("account_id", nargs="?", type=int, default=0)
     parser.add_argument("backup_id", nargs="?", default="")
     args = parser.parse_args()
+    if args.action == "scheduled":
+        rep = run_scheduled()
+        print(json.dumps(rep))
+        return 1 if rep["failed"] else 0
     if not 1 <= args.account_id <= 999999999:
         die("Invalid account ID.")
     if args.action == "list":

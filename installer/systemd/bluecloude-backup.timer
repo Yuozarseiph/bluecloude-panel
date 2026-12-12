@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily scheduled BlueCloude per-account backups
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+RandomizedDelaySec=15min
+Unit=bluecloude-backup.service
+
+[Install]
+WantedBy=timers.target
