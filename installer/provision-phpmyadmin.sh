@@ -91,7 +91,7 @@ systemctl daemon-reload
 systemctl enable --now bluecloude-phpmyadmin.service
 systemctl restart bluecloude-phpmyadmin.service
 
-cat >/etc/hosting-panel/phpmyadmin-nginx.conf <<'NGINX'
+cat >/etc/hosting-panel/preview-tls-conf/phpmyadmin.conf <<'NGINX'
 server {
     listen 127.0.0.1:8445 ssl;
     server_name _;
@@ -119,19 +119,7 @@ server {
     }
 }
 NGINX
-chmod 0644 /etc/hosting-panel/phpmyadmin-nginx.conf
-
-if [[ -f /etc/hosting-panel/preview-nginx.conf ]] && ! grep -q '/etc/hosting-panel/phpmyadmin-nginx.conf' /etc/hosting-panel/preview-nginx.conf; then
-    python3 - <<'PY'
-import pathlib
-p = pathlib.Path('/etc/hosting-panel/preview-nginx.conf')
-txt = p.read_text(encoding='utf-8')
-idx = txt.rfind('}')
-if idx == -1:
-    raise SystemExit('Invalid preview-nginx.conf')
-p.write_text(txt[:idx] + "    include /etc/hosting-panel/phpmyadmin-nginx.conf;\n" + txt[idx:], encoding='utf-8')
-PY
-fi
+chmod 0644 /etc/hosting-panel/preview-tls-conf/phpmyadmin.conf
 
 nginx -t -c /etc/hosting-panel/preview-nginx.conf >/dev/null
 systemctl reload bluecloude-preview-nginx.service
