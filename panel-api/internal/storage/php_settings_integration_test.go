@@ -34,28 +34,28 @@ func TestPHPSettingsDefaultsAndCaps(t *testing.T) {
 	}
 
 	// Reject memory_limit_mb > capMemory (256)
-	if _, err := s.SetPHPSettings(ctx, adminID, acctID, PHPSettingsInput{
+	if _, err := s.SetPHPSettings(ctx, 1, acctID, PHPSettingsInput{
 		MemoryLimitMB: 512, UploadMaxFilesizeMB: 32, PostMaxSizeMB: 32, MaxExecutionTime: 30, PMMaxChildren: 4,
 	}); !errors.Is(err, ErrHostingInput) {
 		t.Fatalf("expected ErrHostingInput for memory cap, got %v", err)
 	}
 
 	// Reject pm_max_children > tasks_max/2 (8)
-	if _, err := s.SetPHPSettings(ctx, adminID, acctID, PHPSettingsInput{
+	if _, err := s.SetPHPSettings(ctx, 1, acctID, PHPSettingsInput{
 		MemoryLimitMB: 128, UploadMaxFilesizeMB: 32, PostMaxSizeMB: 32, MaxExecutionTime: 30, PMMaxChildren: 12,
 	}); !errors.Is(err, ErrHostingInput) {
 		t.Fatalf("expected ErrHostingInput for children cap, got %v", err)
 	}
 
 	// Reject post_max_size_mb < upload_max_filesize_mb
-	if _, err := s.SetPHPSettings(ctx, adminID, acctID, PHPSettingsInput{
+	if _, err := s.SetPHPSettings(ctx, 1, acctID, PHPSettingsInput{
 		MemoryLimitMB: 128, UploadMaxFilesizeMB: 64, PostMaxSizeMB: 32, MaxExecutionTime: 30, PMMaxChildren: 4,
 	}); !errors.Is(err, ErrHostingInput) {
 		t.Fatalf("expected ErrHostingInput for post < upload, got %v", err)
 	}
 
 	// Valid update
-	saved, err := s.SetPHPSettings(ctx, adminID, acctID, PHPSettingsInput{
+	saved, err := s.SetPHPSettings(ctx, 1, acctID, PHPSettingsInput{
 		MemoryLimitMB: 192, UploadMaxFilesizeMB: 48, PostMaxSizeMB: 64, MaxExecutionTime: 60, PMMaxChildren: 6, DisplayErrors: true,
 	});
 	if err != nil {
@@ -66,10 +66,10 @@ func TestPHPSettingsDefaultsAndCaps(t *testing.T) {
 	}
 
 	// Disabled account rejected
-	if err := s.SetAccountEnabled(ctx, adminID, acctID, false); err != nil {
+	if _, err := s.db.ExecContext(ctx, `UPDATE users SET enabled = 0 WHERE id = ?`, acctID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SetPHPSettings(ctx, adminID, acctID, PHPSettingsInput{
+	if _, err := s.SetPHPSettings(ctx, 1, acctID, PHPSettingsInput{
 		MemoryLimitMB: 128, UploadMaxFilesizeMB: 32, PostMaxSizeMB: 32, MaxExecutionTime: 30, PMMaxChildren: 4,
 	}); !errors.Is(err, ErrHostingInput) {
 		t.Fatalf("expected ErrHostingInput for disabled account, got %v", err)
