@@ -176,6 +176,36 @@ sys.stdout.buffer.write(out.getvalue())`]);
   await fm.getByRole('button',{name:'Trash',exact:true}).click();
   await tenant.getByRole('dialog').getByRole('button',{name:'Confirm',exact:true}).click();
   await expect(fm.getByRole('button',{name:'tenant-check.txt',exact:true})).toHaveCount(0,{timeout:30000});
+  // The account inventory must search the complete authorized dataset and load
+  // the exact selected account into the existing edit form.
+  await page.getByRole('navigation').getByRole('button',{name:'Hosting accounts',exact:true}).click();
+  const inventory=page.getByRole('region',{name:'Hosting accounts',exact:true});
+  const search=inventory.getByLabel('Search accounts by username, ID or package',{exact:true});
+  await search.fill(tenantLogin.toUpperCase());
+  const accountRow=inventory.getByRole('row').filter({has:inventory.getByRole('cell',{name:tenantLogin,exact:true})});
+  await expect(accountRow).toBeVisible();
+  await inventory.getByRole('button',{name:'Panel login status All login statuses',exact:true}).click();
+  await inventory.getByRole('option',{name:'Disabled',exact:true}).click();
+  await expect(inventory.getByText('No accounts match your filters.',{exact:true})).toBeVisible();
+  await inventory.getByRole('button',{name:'Panel login status Disabled',exact:true}).click();
+  await inventory.getByRole('option',{name:'All login statuses',exact:true}).click();
+  await accountRow.getByRole('button',{name:'Edit account',exact:true}).click();
+  const accountLogin=page.getByLabel('Account username',{exact:true});
+  await expect(accountLogin).toHaveValue(tenantLogin);
+  await expect(accountLogin).toBeDisabled();
+  const accountLimit=page.getByLabel('Maximum websites',{exact:true});
+  await expect(accountLimit).toHaveValue('1');
+  await accountLimit.fill('0');
+  await page.getByRole('button',{name:'Save hosting account',exact:true}).click();
+  await expect(accountLimit.locator('..').getByRole('alert')).toHaveText('Editing requires at least one website. Account removal is a separate operation.');
+  await accountLimit.fill('2');
+  await page.getByRole('button',{name:'Save hosting account',exact:true}).click();
+  await expect(page.getByText('Hosting account saved.',{exact:true})).toBeVisible({timeout:120000});
+  await expect(accountRow.getByRole('cell',{name:'1 / 2',exact:true})).toBeVisible();
+  await page.getByRole('button',{name:'Clear account form',exact:true}).click();
+  await expect(accountLogin).toHaveValue('');
+  await expect(accountLogin).toBeEnabled();
+  await page.getByRole('navigation').getByRole('button',{name:'Dashboard',exact:true}).click();
  }finally{
   await tenantContext.close();
   await adminPost('hosting/assign',{domain:qaDomain,user_id:0});

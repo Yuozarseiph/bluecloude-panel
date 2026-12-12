@@ -2,7 +2,7 @@
 
 A lightweight, self-hosted web hosting control panel built with Go and React.
 
-**Development target:** v0.6.0 (not release-ready). Last owner-reported installed candidate: v0.5.27, with the full acceptance gate still open. The 0.6.0 source includes native domain lifecycle, interrupted-operation recovery and retirement of unused shared account PHP runtimes. See `PLAN.md` for evidence and [the candidate VM runbook](docs/0.6.0-vm-acceptance.md) for the applicable install, upgrade and test commands.
+**Development target:** v0.6.0 (not release-ready). Last revision-confirmed owner-reported installation: v0.6.0 at `f1c064e`, with the full acceptance gate still open. The 0.6.0 source includes native domain lifecycle, interrupted-operation recovery and retirement of unused shared account PHP runtimes. The administrator account table supports search, login-status filtering, ten-row pagination and loading existing account settings into the edit form. Login status is not hosting suspension. See `PLAN.md` for evidence and [the candidate VM runbook](docs/0.6.0-vm-acceptance.md) for the applicable install, upgrade and test commands.
 
 The unprivileged Go HTTPS API embeds a React interface and communicates with a separate privileged Go agent using a Unix socket. SQLite stores identity state outside the release directory. No PHP, Laravel, Composer, Nginx or Apache is required for the panel itself.
 
