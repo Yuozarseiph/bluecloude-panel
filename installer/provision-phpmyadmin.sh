@@ -89,6 +89,7 @@ chmod 0644 /etc/bluecloude-phpmyadmin/fpm.conf
 
 install -m 0644 "$ROOT/installer/systemd/bluecloude-phpmyadmin.service" /etc/systemd/system/bluecloude-phpmyadmin.service
 systemctl daemon-reload
+systemctl reset-failed bluecloude-phpmyadmin.service >/dev/null 2>&1 || true
 systemctl enable --now bluecloude-phpmyadmin.service
 systemctl restart bluecloude-phpmyadmin.service
 
