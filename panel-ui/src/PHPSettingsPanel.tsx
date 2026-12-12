@@ -88,7 +88,7 @@ export function PHPSettingsPanel({session,admin,accounts,revision}:{session:Iden
     <Field label={t.php_settings_exec} value={execTime} onChange={setExecTime} disabled={busy}/>
     <Field label={t.php_settings_children} value={children} onChange={setChildren} help={t.php_settings_children_help.replace('{cap}',String(settings.cap_pm_max_children))} disabled={busy}/>
    </div>}
-   <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={dispErr} onChange={e=>setDispErr(e.target.checked)} disabled={busy}/><span>{t.php_settings_display_errors}</span></label>
+   <div><button type="button" role="switch" aria-checked={dispErr} className={secondaryClass} disabled={busy} onClick={()=>setDispErr(v=>!v)}>{t.php_settings_display_errors}: {dispErr?'On':'Off'}</button></div>
    <div className="flex flex-wrap gap-2">
     <button type="submit" className={primaryClass} disabled={busy||!settings}>{t.php_settings_save}</button>
     <button type="button" className={secondaryClass} disabled={busy||!settings} onClick={()=>void reloadFpm()}>{t.php_settings_reload}</button>
