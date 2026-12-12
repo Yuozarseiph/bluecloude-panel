@@ -281,7 +281,7 @@
   "hosting_choose": "Choose a website",
   "hosting_packages": "Hosting packages",
   "hosting_package": "Hosting package",
-  "hosting_package_scope": "Reusable website limits. Updating a package updates every linked account. Disk and traffic quotas are not enforced in this preview.",
+  "hosting_package_scope": "Reusable website limits. Updating a package updates every linked account. File Manager checks disk and inode quotas; kernel-wide disk/inode and traffic enforcement are not available in this preview.",
   "hosting_package_name": "Package name",
   "hosting_package_name_help": "Use 3–32 lowercase letters, digits or hyphens; start and end with a letter or digit.",
   "hosting_package_limit": "Package website limit",
@@ -297,7 +297,7 @@
   "hosting_manual_quota": "Custom website limit",
   "hosting_actions": "Actions",
   "runtime_title": "Runtime statistics",
-  "runtime_scope": "Live PHP-FPM and account-slice cgroup samples. CPU, memory and task cap readback covers the local account slice only; disk, databases, Nginx and network usage are not included.",
+  "runtime_scope": "Live PHP-FPM and account-slice cgroup samples. CPU, memory and task cap readback covers the local account slice only. Home storage is measured separately on demand. Database, Nginx and network usage are not included.",
   "runtime_sampled": "per-domain PHP samples",
   "runtime_sum_scope": "Combined measurements and sum of configured per-site limits; not an account-level limit.",
   "runtime_cpu": "CPU (one core = 100%)",
@@ -585,5 +585,12 @@
   "backup_error": "Backup operation failed.",
   "db_pma_label": "phpMyAdmin",
   "db_pma_open": "Open phpMyAdmin",
-  "db_pma_unavailable": "Unavailable"
+  "db_pma_unavailable": "Unavailable",
+  "storage_usage_title": "Account home storage",
+  "storage_usage_measure": "Measure usage",
+  "storage_usage_scope": "Home files including Trash only; excludes database and backup storage. Best-effort measurement, not an atomic snapshot. Kernel-wide quota enforcement is unavailable.",
+  "storage_usage_logical": "Logical disk usage",
+  "storage_usage_inodes": "Inodes used",
+  "storage_usage_allocated": "Allocated disk space",
+  "storage_usage_error": "Storage measurement unavailable: the account may be busy, inaccessible or exceed the scan limit."
 }

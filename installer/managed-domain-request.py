@@ -404,6 +404,13 @@ def verify_all():
 def main():
     if os.geteuid()!=0:raise ValueError("Root required")
     if len(sys.argv)==3 and sys.argv[1]=="--inspect":print(inspect(sys.argv[2]));return
+    if len(sys.argv)==3 and sys.argv[1]=="--verify-route":
+        domain=sys.argv[2]
+        if inspect(domain)!="managed":raise ValueError("Managed domain required")
+        record=load_record(domain)
+        verify_route(domain,record["current"])
+        print("suspended" if record["current"]["suspended"] else record["current"]["mode"])
+        return
     if sys.argv[1:]==["--verify-all"]:
         verify_all()
         return

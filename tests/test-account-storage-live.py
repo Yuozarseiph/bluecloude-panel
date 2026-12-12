@@ -74,7 +74,8 @@ def main() -> int:
         assert out1["inodes_used"] == 4, out1
         assert out1["over_disk_quota"] is False
         assert out1["over_inode_quota"] is False
-        assert isinstance(out1["kernel_quota_enforced"], bool)
+        assert out1["kernel_quota_enforced"] is False
+        assert isinstance(out1["filesystem_quota_option_present"], bool)
         print(
             f"PASS: account storage accounting verified (allocated={out1['allocated_bytes']}B, "
             f"logical={out1['logical_bytes']}B, inodes={out1['inodes_used']}, "

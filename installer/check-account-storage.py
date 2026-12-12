@@ -5,8 +5,10 @@ import json
 import os
 import pathlib
 import sqlite3
+import stat
 import subprocess
 import sys
+import time
 
 DEFAULT_DB = pathlib.Path("/var/lib/hosting-panel/panel.sqlite3")
 DEFAULT_HOME_BASE = pathlib.Path("/home")
@@ -51,34 +53,66 @@ def detect_fs_quota_support(path: pathlib.Path) -> bool:
     return bool(opts & {"usrquota", "usrjquota", "grpquota", "prjquota", "quota"})
 
 
-def measure_tree(root: pathlib.Path) -> tuple[int, int, int]:
-    """Return (allocated_bytes, logical_bytes, inode_count) without following symlinks or crossing mounts."""
-    st_root = os.lstat(root)
-    if not os.path.isdir(root) or os.path.islink(root):
-        die(f"Invalid home directory: {root}")
-    root_dev = st_root.st_dev
-    seen_inodes: set[tuple[int, int]] = {(st_root.st_dev, st_root.st_ino)}
-    allocated = st_root.st_blocks * 512
-    logical = 0
-    stack = [root]
+DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+MAX_SCAN_ENTRIES = 1_000_000
+MAX_SCAN_SECONDS = 20
+MAX_SCAN_DEPTH = 64
 
-    while stack:
-        current = stack.pop()
-        with os.scandir(current) as it:
-            for entry in it:
-                st = entry.stat(follow_symlinks=False)
-                if st.st_dev != root_dev:
-                    continue
-                key = (st.st_dev, st.st_ino)
-                if key not in seen_inodes:
-                    seen_inodes.add(key)
-                    allocated += st.st_blocks * 512
-                    if entry.is_file(follow_symlinks=False):
-                        logical += st.st_size
-                if entry.is_dir(follow_symlinks=False):
-                    stack.append(pathlib.Path(entry.path))
 
-    return allocated, logical, len(seen_inodes)
+def measure_tree(root: pathlib.Path, *, deduplicate=True, reject_mounts=False) -> tuple[int, int, int]:
+    """Count allocated/logical bytes and inodes with pinned no-follow directory FDs.
+
+    This is accounting, not kernel enforcement or an atomic snapshot. Refuse
+    partial scans on IO errors, concurrent directory replacement or scan limits.
+    """
+    root_fd = os.open(root, DIR_FLAGS)
+    try:
+        initial = os.fstat(root_fd)
+        seen = {(initial.st_dev, initial.st_ino)}
+        allocated, logical, inodes = initial.st_blocks * 512, 0, 1
+        visited = 1
+        deadline = time.monotonic() + MAX_SCAN_SECONDS
+
+        def visit(fd, depth):
+            nonlocal allocated, logical, inodes, visited
+            if depth > MAX_SCAN_DEPTH:
+                raise ValueError("Storage scan depth exceeded")
+            with os.scandir(fd) as entries:
+                for entry in entries:
+                    visited += 1
+                    if visited % 256 == 0 and time.monotonic() > deadline:
+                        raise ValueError("Storage scan time limit exceeded")
+                    if visited > MAX_SCAN_ENTRIES:
+                        raise ValueError("Storage scan entry limit exceeded")
+                    info = os.stat(entry.name, dir_fd=fd, follow_symlinks=False)
+                    if info.st_dev != initial.st_dev:
+                        if reject_mounts:
+                            raise ValueError("Storage scan crosses filesystem")
+                        continue
+                    key = (info.st_dev, info.st_ino)
+                    if key not in seen or not deduplicate:
+                        allocated += info.st_blocks * 512
+                        inodes += 1
+                        if stat.S_ISREG(info.st_mode):
+                            logical += info.st_size
+                    if stat.S_ISDIR(info.st_mode):
+                        if key in seen:
+                            raise ValueError("Repeated storage directory")
+                        child = os.open(entry.name, DIR_FLAGS, dir_fd=fd)
+                        try:
+                            actual = os.fstat(child)
+                            if (actual.st_dev, actual.st_ino) != key:
+                                raise ValueError("Storage directory changed during scan")
+                            seen.add(key)
+                            visit(child, depth + 1)
+                        finally:
+                            os.close(child)
+                    elif deduplicate:
+                        seen.add(key)
+        visit(root_fd, 0)
+        return allocated, logical, inodes
+    finally:
+        os.close(root_fd)
 
 
 def main() -> int:
@@ -104,6 +138,7 @@ def main() -> int:
                     "disk_quota_bytes": disk_mb * 1024 * 1024,
                     "inode_quota": inode_quota,
                     "kernel_quota_enforced": False,
+                    "filesystem_quota_option_present": False,
                 }
             )
         )
@@ -124,7 +159,9 @@ def main() -> int:
                 "inode_quota": inode_quota,
                 "over_disk_quota": allocated > disk_quota_bytes,
                 "over_inode_quota": inodes > inode_quota,
-                "kernel_quota_enforced": detect_fs_quota_support(home),
+                "filesystem_quota_option_present": detect_fs_quota_support(home),
+                # No per-account kernel quota is installed or read back yet.
+                "kernel_quota_enforced": False,
             }
         )
     )

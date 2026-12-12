@@ -39,6 +39,7 @@ def main():
     uid = None
     route_created = False
     backup_ids = []
+    started_at = int(time.time())
 
     def call(method, path, session, body=None, expected=200, csrf=True):
         cookie, token = session or ('', '')
@@ -54,6 +55,12 @@ def main():
                 continue
             status = result.get('status') if isinstance(result, dict) else None
             safe_status = status if isinstance(status, str) and status.isascii() and status.replace('_', '').isalnum() and len(status) < 80 else 'unknown'
+            if path.startswith('/account/backups/') and code >= 500:
+                print('Recent backup worker diagnostics (private QA report):', flush=True)
+                try:
+                    subprocess.run(['/usr/bin/journalctl', '-u', 'bluecloude-account@*.service', '--since', f'@{started_at}', '-n', '100', '--no-pager'], check=False, timeout=15)
+                except (OSError, subprocess.SubprocessError):
+                    print('Unable to capture worker journal; run bluecloude logs backup.', flush=True)
             raise AssertionError(f'{method} {path}: HTTP {code}, expected {expected}; status={safe_status}. Inspect bluecloude logs backup.')
 
     def import_sql(sql):

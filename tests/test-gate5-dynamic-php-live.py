@@ -7,6 +7,7 @@ non-download of .php source when FPM is stopped (HTTP 502).
 """
 import getpass
 import http.client
+import importlib.util
 import json
 import os
 import pathlib
@@ -19,6 +20,9 @@ import time
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ENABLE_PHP = ROOT / "installer" / "enable-account-php.py"
+_login_spec = importlib.util.spec_from_file_location("qa_login", ROOT / "tests/test-gate4-home-files-live.py")
+_login = importlib.util.module_from_spec(_login_spec)
+_login_spec.loader.exec_module(_login)
 
 
 def api_req(port: int, ctx: ssl.SSLContext, method: str, path: str, cookie: str = "", csrf: str = "", body: dict | None = None):
@@ -76,12 +80,7 @@ def main() -> int:
     admin_user = input("Administrator username [admin]: ").strip() or "admin"
     admin_pw = getpass.getpass("Administrator password (hidden): ")
 
-    st, _, sc = api_req(port, ctx, "POST", "/api/v1/auth/login", body={"login": admin_user, "password": admin_pw})
-    assert st == 200, f"Login failed: {st}"
-    cookie = sc.split(";", 1)[0]
-    st, sess, _ = api_req(port, ctx, "GET", "/api/v1/auth/session", cookie)
-    assert st == 200
-    csrf = sess["csrf_token"]
+    cookie, csrf = _login.login(port, ctx, admin_user, admin_pw)
 
     tag = secrets.token_hex(4)
     domain = f"qa-dyn-{tag}.test"
@@ -145,8 +144,13 @@ def main() -> int:
         pw_a = pwd.getpwnam(acct_a)
         app_php = f"""<?php
 header('Content-Type: application/json');
+$stage = 'extensions';
+try {{
+if (!class_exists('mysqli') || !function_exists('posix_getuid')) {{ throw new RuntimeException('missing runtime extension'); }}
+$stage = 'connect';
 $mysqli = new mysqli('127.0.0.1', '{db_creds['db_user']}', '{db_creds['password']}', '{db_creds['db_name']}');
-if ($mysqli->connect_errno) {{ http_response_code(500); echo json_encode(['db_err' => $mysqli->connect_error]); exit; }}
+if ($mysqli->connect_errno) {{ throw new RuntimeException('database connection', $mysqli->connect_errno); }}
+$stage = 'query';
 $mysqli->query("CREATE TABLE IF NOT EXISTS g5 (v VARCHAR(32))");
 $mysqli->query("DELETE FROM g5");
 $mysqli->query("INSERT INTO g5 VALUES ('php-mariadb-ok')");
@@ -160,6 +164,10 @@ echo json_encode([
     'peer_access' => is_readable('/home/{acct_b}'),
     'exts' => $exts,
 ]);
+}} catch (Throwable $e) {{
+    http_response_code(500);
+    echo json_encode(['qa_stage' => $stage, 'qa_errno' => (int)$e->getCode()]);
+}}
 """
         index_php = "<?php echo 'REWRITE:' . ($_SERVER['REQUEST_URI'] ?? '');"
         (docroot / "app.php").write_text(app_php, encoding="utf-8")
@@ -171,7 +179,14 @@ echo json_encode([
 
         # 1. Verified HTTPS dynamic PHP + MariaDB CRUD + isolation + extensions
         code, body = curl_https(domain, "/app.php")
-        assert code == 200, f"Expected 200 from /app.php, got {code}: {body}"
+        if code != 200:
+            try:
+                diagnostic = json.loads(body)
+            except (ValueError, TypeError):
+                diagnostic = {}
+            if isinstance(diagnostic, dict) and diagnostic.get('qa_stage') in ('extensions', 'connect', 'query') and type(diagnostic.get('qa_errno')) is int:
+                print(f"Gate 5 PHP diagnostic: stage={diagnostic['qa_stage']} errno={diagnostic['qa_errno']}", flush=True)
+            raise AssertionError(f"Expected 200 from /app.php, got {code} (response body withheld)")
         parsed = json.loads(body)
         assert parsed["db"] == "php-mariadb-ok", parsed
         assert parsed["uid"] == pw_a.pw_uid, parsed
@@ -208,7 +223,7 @@ echo json_encode([
             if code_up == 200:
                 break
             time.sleep(0.1)
-        assert code_up == 200, f"Expected 200 after FPM restart, got {code_up}: {body_up}"
+        assert code_up == 200, f"Expected 200 after FPM restart, got {code_up} (response body withheld)"
         cg = subprocess.run(["systemctl", "show", "-p", "ControlGroup", "--value", svc_a], capture_output=True, text=True, check=True).stdout.strip()
         assert f"bluecloude-acct-{uid_a}.slice" in cg, f"FPM not in account slice: {cg!r}"
 

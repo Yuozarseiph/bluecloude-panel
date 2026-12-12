@@ -246,3 +246,5 @@ on the working VM. A disposable clone can opt in using
 ### Native account suspension (development candidate)
 
 The administrator Hosting accounts table supports durable Suspend hosting / Resume hosting / Retry hosting operation for enabled regular-user accounts with native managed routes only and no databases. Login and Home File Manager access are blocked immediately; routes converge asynchronously through the existing generation-checked worker. Resume restores only the originally active domains. Mixed legacy, custom-role and database-bearing accounts are intentionally unsupported. This is not completion of the v0.6.0 or v0.7.0 release gates. See [ADR 0025](docs/adr/0025-native-account-suspension.md).
+
+Resource Statistics supports on-demand tenant home storage measurement (logical bytes, allocated bytes and inodes). This is readback, not kernel quota enforcement. Database and backup sizes are excluded. The bounded scan may be unavailable for very large or concurrently changing homes. See DEVELOPMENT.md for QA and production limitations.

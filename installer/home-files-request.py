@@ -9,6 +9,7 @@ import sqlite3
 import datetime
 import fcntl
 import json
+import importlib.util
 import os
 import pathlib
 import pwd
@@ -20,6 +21,11 @@ import sys
 import tempfile
 import traceback
 import zipfile
+
+# Load only the fixed sibling helper before entering the tenant chroot.
+_usage_spec = importlib.util.spec_from_file_location("bluecloude_storage", pathlib.Path(__file__).with_name("check-account-storage.py"))
+_usage = importlib.util.module_from_spec(_usage_spec)
+_usage_spec.loader.exec_module(_usage)
 
 MAX_UPLOAD_BYTES = 64 * 1024 * 1024       # 64 MiB streaming upload
 MAX_DOWNLOAD_BYTES = 128 * 1024 * 1024    # 128 MiB streaming download
@@ -83,32 +89,20 @@ def resolve_inside(home: pathlib.Path, rel: str, allow_root: bool = False, allow
     return cur
 
 
-def measure_usage(home: pathlib.Path) -> tuple[int, int]:
-    seen_inodes: set[tuple[int, int]] = set()
-    total_bytes = 0
-    total_inodes = 0
-    stack = [str(home)]
-    while stack:
-        d = stack.pop()
-        try:
-            with os.scandir(d) as it:
-                for entry in it:
-                    try:
-                        st = entry.stat(follow_symlinks=False)
-                    except OSError:
-                        continue
-                    key = (st.st_dev, st.st_ino)
-                    if key in seen_inodes:
-                        continue
-                    seen_inodes.add(key)
-                    total_inodes += 1
-                    if stat.S_ISREG(st.st_mode):
-                        total_bytes += st.st_size
-                    elif stat.S_ISDIR(st.st_mode):
-                        stack.append(entry.path)
-        except OSError:
-            continue
-    return total_bytes, total_inodes
+def measure_usage(home: pathlib.Path, *, deduplicate=True) -> tuple[int, int]:
+    try:
+        _, logical, inodes = _usage.measure_tree(home, deduplicate=deduplicate, reject_mounts=True)
+        return logical, inodes
+    except (OSError, ValueError):
+        fail("storage_usage_unavailable")
+
+
+def op_usage(home: pathlib.Path) -> None:
+    try:
+        allocated, logical, inodes = _usage.measure_tree(home, reject_mounts=True)
+    except (OSError, ValueError):
+        fail("storage_usage_unavailable")
+    respond({"status": "ok", "allocated_bytes": allocated, "logical_bytes": logical, "inodes_used": inodes})
 
 
 def enforce_quota(home: pathlib.Path, disk_quota_mb: int, inode_quota: int, add_bytes: int = 0, add_inodes: int = 0) -> None:
@@ -375,7 +369,7 @@ def op_copy(home: pathlib.Path, req: dict, disk_mb: int, inode_q: int) -> None:
         fail("not_found")
     if src == dst or src in dst.parents:
         fail("invalid_destination")
-    add_b, add_i = (src.stat().st_size, 1) if src.is_file() else measure_usage(src)
+    add_b, add_i = (src.stat().st_size, 1) if src.is_file() else measure_usage(src, deduplicate=False)
     enforce_quota(home, disk_mb, inode_q, add_b, add_i)
     copy_tree_safe(src, dst)
     respond({"status": "ok"})
@@ -591,7 +585,7 @@ def op_extract(home: pathlib.Path, req: dict, disk_mb: int, inode_q: int) -> Non
     respond({"status": "ok"})
 
 
-def enter_account_home(home: pathlib.Path, uid: int, gid: int):
+def enter_account_home(home: pathlib.Path, uid: int, gid: int, *, prepare=True):
     """Pin a verified home inode, serialize File Manager operations, and chroot
     before dropping privileges. Tenant path races cannot reach the host FS.
     The lock is advisory for this worker only; PHP writes need kernel quotas.
@@ -611,7 +605,7 @@ def enter_account_home(home: pathlib.Path, uid: int, gid: int):
         fail("file_busy")
     # Only create missing immediate children under the non-writable parent.
     # Never follow or change metadata of an existing child as root.
-    for sub_name, sub_mode in (("public_html", 0o750), (TRASH_DIR, 0o700)):
+    for sub_name, sub_mode in ((("public_html", 0o750), (TRASH_DIR, 0o700)) if prepare else ()):
         created = False
         try:
             os.mkdir(sub_name, mode=0o700, dir_fd=fd)
@@ -701,9 +695,11 @@ def main() -> None:
     home = pathlib.Path(f"/home/{acct}")
     if not home.is_dir() or home.is_symlink():
         fail("account_not_provisioned")
-    home, home_lock_fd = enter_account_home(home, pw.pw_uid, pw.pw_gid)
+    home, home_lock_fd = enter_account_home(home, pw.pw_uid, pw.pw_gid, prepare=action != "usage")
 
-    if action == "list":
+    if action == "usage":
+        op_usage(home)
+    elif action == "list":
         op_list(home, req)
     elif action == "mkdir":
         op_mkdir(home, req, disk_mb, inode_q)

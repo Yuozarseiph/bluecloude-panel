@@ -1396,6 +1396,24 @@ paths:
         '400': {description: Invalid domain or relative document root}
         '403': {description: Domain not owned by account or CSRF missing}
         '503': {description: Account worker unavailable or unsafe/conflicting document root}
+  /account/home-files/usage:
+    get:
+      operationId: measureAccountHomeStorage
+      description: Bounded account-home accounting under the tenant UID. Not kernel quota enforcement. Excludes databases and backup storage.
+      security: [{sessionCookie: []}]
+      responses:
+        '200':
+          description: Account home usage and configured quotas
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HomeStorageUsage'}
+        '400': {description: Invalid account selector}
+        '401': {description: Authentication required}
+        '403': {description: Not authorized}
+        '404': {description: Account home unavailable}
+        '409': {description: Account suspended or changed during measurement}
+        '429': {description: Worker or measurement slots busy}
+        '503': {description: Measurement unavailable or scan limit exceeded}
   /account/home-files/list:
     get:
       operationId: listAccountHomeFiles
@@ -1457,6 +1475,26 @@ paths:
         '400': {description: Invalid path, action, mode or symlink denied}
         '409': {description: Target exists or account storage/inode quota exceeded}
         '413': {description: Payload or archive exceeds safety limit}
+  /admin/hosting/home-files/usage:
+    get:
+      operationId: adminMeasureAccountHomeStorage
+      description: Bounded account-home accounting under the tenant UID. Not kernel quota enforcement. Excludes databases and backup storage.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: account_id, in: query, required: true, schema: {type: integer, format: int64, minimum: 1}}
+      responses:
+        '200':
+          description: Account home usage and configured quotas
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/HomeStorageUsage'}
+        '400': {description: Invalid account selector}
+        '401': {description: Authentication required}
+        '403': {description: Not authorized}
+        '404': {description: Account home unavailable}
+        '409': {description: Account suspended or changed during measurement}
+        '429': {description: Worker or measurement slots busy}
+        '503': {description: Measurement unavailable or scan limit exceeded}
   /admin/hosting/home-files/list:
     get:
       operationId: adminListAccountHomeFiles
@@ -1500,6 +1538,18 @@ paths:
 
 components:
   schemas:
+    HomeStorageUsage:
+      type: object
+      required: [status, account_id, allocated_bytes, logical_bytes, inodes_used, disk_quota_bytes, inode_quota, kernel_quota_enforced]
+      properties:
+        status: {type: string, enum: [ok]}
+        account_id: {type: integer, format: int64, minimum: 1}
+        allocated_bytes: {type: integer, format: int64, minimum: 0}
+        logical_bytes: {type: integer, format: int64, minimum: 0}
+        inodes_used: {type: integer, format: int64, minimum: 1}
+        disk_quota_bytes: {type: integer, format: int64, minimum: 0}
+        inode_quota: {type: integer, minimum: 0}
+        kernel_quota_enforced: {type: boolean, enum: [false]}
     ManagedDomain:
       type: object
       required: [domain, user_id, relative_root, primary, mode, suspended, operation, generation, state]

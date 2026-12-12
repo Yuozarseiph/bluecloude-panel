@@ -8,6 +8,7 @@ import getpass
 import http.client
 import json
 import os
+import importlib.util
 import pathlib
 import secrets
 import sqlite3
@@ -17,6 +18,9 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+_fixture_spec = importlib.util.spec_from_file_location("qa_fixture", ROOT / "tests/check-qa-fixtures.py")
+_fixture = importlib.util.module_from_spec(_fixture_spec)
+_fixture_spec.loader.exec_module(_fixture)
 MANAGE = ROOT / "installer" / "manage-mariadb.py"
 MIGRATIONS = ROOT / "panel-api" / "internal" / "storage" / "migrations"
 
@@ -62,7 +66,7 @@ def test_schema_v7_to_v8_upgrade() -> None:
 
 
 def test_mariadb_backup_and_restore() -> None:
-    acct_id = 999903
+    acct_id, = _fixture.allocate("recovery")
     suffix = "bak"
     db_name = f"bc_{acct_id}_{suffix}"
     with tempfile.TemporaryDirectory(prefix="bc-mdb-bak-") as tmp:

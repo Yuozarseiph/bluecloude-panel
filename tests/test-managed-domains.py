@@ -83,6 +83,20 @@ class Journal(unittest.TestCase):
             m.apply('native.test',3,42);m.apply('native.test',3,42)
         self.assertEqual(m.pair('native.test'),(None,None));self.assertIsNone(m.load_record('native.test'))
 
+    def test_route_verification_rejects_drift(self):
+        route=value(suspended=True)
+        m.store_record('native.test',dict(generation=1,current=route,next=None,pending=False))
+        for path,data in zip(m.php.vhost_paths('native.test'),m.render(route)):m.put(path,data)
+        with patch.object(m.sys,'argv',['managed-domain-request.py','--verify-route','native.test']),patch.object(m,'verify_route') as verify:
+            with contextlib.redirect_stdout(__import__('io').StringIO()) as output:
+                m.main()
+            self.assertEqual(output.getvalue().strip(),'suspended')
+            verify.assert_called_once_with('native.test',route)
+            m.put(m.php.vhost_paths('native.test')[0],b'drift')
+            verify.reset_mock()
+            with self.assertRaises(ValueError):m.main()
+            verify.assert_not_called()
+
     def test_reject_stale_worker_account(self):
         first=value()
         with patch.object(m,'desired_from_db',return_value=(first,42)),patch.object(m.php,'run') as run:

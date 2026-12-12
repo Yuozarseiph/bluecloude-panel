@@ -2,6 +2,7 @@
 """Live Ubuntu VM acceptance test for account-level cgroup v2 slice enforcement."""
 import json
 import os
+import importlib.util
 import pathlib
 import sqlite3
 import subprocess
@@ -9,6 +10,9 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+_fixture_spec = importlib.util.spec_from_file_location("qa_fixture", ROOT / "tests/check-qa-fixtures.py")
+_fixture = importlib.util.module_from_spec(_fixture_spec)
+_fixture_spec.loader.exec_module(_fixture)
 APPLY = ROOT / "installer" / "apply-account-limits.py"
 DISPOSABLE_ID = 999901
 
@@ -44,6 +48,9 @@ def main() -> int:
     if os.geteuid() != 0:
         print("Run as root on the Ubuntu VM.", file=sys.stderr)
         return 1
+    global DISPOSABLE_ID
+    DISPOSABLE_ID, = _fixture.allocate("limits")
+
     controllers = pathlib.Path("/sys/fs/cgroup/cgroup.controllers").read_text(encoding="utf-8").split()
     for required in ("cpu", "memory", "pids"):
         assert required in controllers, f"Missing cgroup v2 controller: {required}"

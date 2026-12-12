@@ -100,14 +100,21 @@ class TenantBoundary(unittest.TestCase):
 
     def worker(self, action, req):
         code = '''import runpy,sys,pathlib,json,os
-m=runpy.run_path(sys.argv[1]); home,lock=m['enter_account_home'](pathlib.Path(sys.argv[2]),int(sys.argv[3]),int(sys.argv[4])); action=sys.argv[5]; req=json.loads(sys.argv[6]); assert os.geteuid()==int(sys.argv[3]); assert os.getcwd()=='/'; assert not os.path.exists(sys.argv[2]); assert not os.path.exists('/etc/passwd');
+m=runpy.run_path(sys.argv[1]); action=sys.argv[5]; home,lock=m['enter_account_home'](pathlib.Path(sys.argv[2]),int(sys.argv[3]),int(sys.argv[4]),prepare=action!='op_usage'); req=json.loads(sys.argv[6]); assert os.geteuid()==int(sys.argv[3]); assert os.getcwd()=='/'; assert not os.path.exists(sys.argv[2]); assert not os.path.exists('/etc/passwd');
 if action in ('op_create','op_mkdir','op_copy','op_compress','op_extract'): m[action](home,req,64,10000)
-elif action=='op_list_trash': m[action](home)
+elif action in ('op_list_trash','op_usage'): m[action](home)
 else: m[action](home,req)
 '''
         proc=subprocess.run([sys.executable,"-I","-B","-c",code,str(ROOT/"installer/home-files-request.py"),str(self.home),str(self.uid),str(self.gid),action,json.dumps(req)],capture_output=True,check=True,timeout=10)
         header,_,body=proc.stdout.partition(b"\n")
         return json.loads(header),body
+
+    def test_usage_readonly_inside_tenant_root(self):
+        (self.home/'escape').symlink_to(self.outside, target_is_directory=True)
+        result,_ = self.worker('op_usage',{})
+        self.assertEqual((result['status'],result['logical_bytes'],result['inodes_used']),('ok',0,2))
+        self.assertFalse((self.home/'public_html').exists())
+        self.assertFalse((self.home/'.bluecloude-trash').exists())
 
     def test_chroot_file_operations_and_zip(self):
         result,_=self.worker("op_list",{"path":""})

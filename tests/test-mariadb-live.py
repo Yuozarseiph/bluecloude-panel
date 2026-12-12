@@ -2,6 +2,7 @@
 """Live Ubuntu VM acceptance test for loopback-only MariaDB and cross-tenant SQL isolation."""
 import json
 import os
+import importlib.util
 import pathlib
 import sqlite3
 import subprocess
@@ -9,6 +10,9 @@ import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+_fixture_spec = importlib.util.spec_from_file_location("qa_fixture", ROOT / "tests/check-qa-fixtures.py")
+_fixture = importlib.util.module_from_spec(_fixture_spec)
+_fixture_spec.loader.exec_module(_fixture)
 MANAGE = ROOT / "installer" / "manage-mariadb.py"
 ACCT_A = 999901
 ACCT_B = 999902
@@ -51,6 +55,9 @@ def main() -> int:
     if os.geteuid() != 0:
         print("Run as root on the Ubuntu VM.", file=sys.stderr)
         return 1
+
+    global ACCT_A, ACCT_B
+    ACCT_A, ACCT_B = _fixture.allocate("mariadb")
 
     # Verify MariaDB is active and bound loopback-only.
     ss = subprocess.run(["ss", "-H", "-ltn", "sport = :3306"], capture_output=True, text=True, check=True)

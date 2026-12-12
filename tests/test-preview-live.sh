@@ -27,7 +27,20 @@ for f in "${entries[@]}"; do
  [[ $domain =~ ^[a-z0-9.-]+\.test$ ]] || fail 'Invalid domain inventory.'
  [[ $domain != "$management" && $domain != *."$management" ]] || fail 'Reserved management namespace appears in hosted inventory.'
  [[ $(stat -c '%U:%G:%a' "${cert%/*}/key.pem") == root:www-data:640 ]] || fail 'Unexpected private key permission.'
- kind=$(python3 -I "$ROOT/installer/enable-account-php.py" --inspect "$domain") || fail 'Unsafe dynamic vhost pair.'
+ echo "Checking HTTP/TLS route: $domain"
+ kind=$(python3 -I -B "$ROOT/installer/managed-domain-request.py" --inspect "$domain") || fail "Unsafe managed vhost: $domain"
+ if [[ $kind == managed ]]; then
+  mode=$(python3 -I -B "$ROOT/installer/managed-domain-request.py" --verify-route "$domain") || fail "Managed route generation failed: $domain"
+  if [[ $mode == suspended ]]; then
+   [[ $(status "$domain" GET /) == 503 ]] || fail "Suspended HTTP route not blocked: $domain"
+   [[ $(curl --noproxy '*' -sS --max-time 5 --cacert "$cert" --resolve "$domain:8444:127.0.0.1" "https://$domain:8444/" -o /dev/null -w '%{http_code}') == 503 ]] || fail "Suspended TLS route not blocked: $domain"
+  else
+   [[ $(status "$domain" GET /.env) == 404 && $(status "$domain" GET /config.PHP) == 404 && $(status "$domain" GET /config.php.bak) == 404 ]] || fail "Managed private path accepted: $domain"
+  fi
+  echo "PASS: $domain managed $mode route generation and verified TLS (not tenant application health)."
+  continue
+ fi
+ kind=$(python3 -I -B "$ROOT/installer/enable-account-php.py" --inspect "$domain") || fail "Unsafe dynamic vhost pair: $domain"
  if [[ $kind == dynamic ]]; then
   [[ $(status "$domain" GET /__bluecloude_runtime_check) == 204 ]] || fail 'Dynamic HTTP route unavailable.'
   [[ $(curl --noproxy '*' -sS --max-time 5 --cacert "$cert" --resolve "$domain:8444:127.0.0.1" "https://$domain:8444/__bluecloude_runtime_check" -o /dev/null -w '%{http_code}') == 204 ]] || fail 'Dynamic TLS route unavailable.'
@@ -35,20 +48,10 @@ for f in "${entries[@]}"; do
   echo "PASS: $domain dynamic HTTP/TLS routing and private path restrictions (not application health)."
   continue
  fi
- if [[ -f /etc/hosting-panel/managed-domains/$domain && ! -L /etc/hosting-panel/managed-domains/$domain ]]; then
-  # Native account domains serve from the account home; compare with the actual vhost root.
-  root=$(awk '$1=="root"{sub(/;$/,"",$2); print $2}' "$f")
-  [[ $root == /var/lib/bluecloude-preview-sites/.account-homes/bcacct-*/* && $(wc -l <<<"$root") == 1 ]] || fail 'Unexpected native document root.'
- else
-  root=$(preview_document_root "$domain" /var/lib/bluecloude-preview-sites)
- fi
- if [[ -f $root/index.html ]]; then
-  curl --noproxy '*' -fsS --max-time 5 -H "Host: $domain" "$url/" | cmp - "$root/index.html"
-  curl --noproxy '*' -fsS --max-time 5 --cacert "$cert" --resolve "$domain:8444:127.0.0.1" "https://$domain:8444/" | cmp - "$root/index.html"
- else
-  curl --noproxy '*' -fsS --max-time 5 -H "Host: $domain" "$url/" >/dev/null
-  curl --noproxy '*' -fsS --max-time 5 --cacert "$cert" --resolve "$domain:8444:127.0.0.1" "https://$domain:8444/" >/dev/null
- fi
+ root=$(preview_document_root "$domain" /var/lib/bluecloude-preview-sites)
+ [[ -f $root/index.html ]] || fail "Legacy preview index missing: $domain"
+ curl --noproxy '*' -fsS --max-time 5 -H "Host: $domain" "$url/" | cmp - "$root/index.html"
+ curl --noproxy '*' -fsS --max-time 5 --cacert "$cert" --resolve "$domain:8444:127.0.0.1" "https://$domain:8444/" | cmp - "$root/index.html"
  if curl --noproxy '*' -fsS --max-time 5 --cacert "$cert" --resolve 'unconfigured.invalid:8444:127.0.0.1' 'https://unconfigured.invalid:8444/' >/dev/null 2>&1; then fail 'Unknown TLS host accepted.'; fi
  [[ $(status "$domain" POST /) == 403 ]] || fail 'POST accepted.'
  [[ $(status "$domain" GET /.env) == 404 ]] || fail 'Hidden file accepted.'

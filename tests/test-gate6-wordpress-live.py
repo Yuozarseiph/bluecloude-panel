@@ -67,7 +67,12 @@ def api_req(port: int, ctx: ssl.SSLContext, method: str, path: str, cookie: str 
 
 
 def login(port: int, ctx: ssl.SSLContext, user: str, password: str) -> tuple[str, str]:
-    st, _, sc = api_req(port, ctx, "POST", "/api/v1/auth/login", body={"login": user, "password": password})
+    for attempt in range(6):
+        st, _, sc = api_req(port, ctx, "POST", "/api/v1/auth/login", body={"login": user, "password": password})
+        if st != 429 or attempt == 5:
+            break
+        print("QA login rate limited; respecting Retry-After (60 seconds).", flush=True)
+        time.sleep(60)
     assert st == 200, f"Login failed for {user}: {st}"
     cookie = sc.split(";", 1)[0]
     st, sess, _ = api_req(port, ctx, "GET", "/api/v1/auth/session", cookie=cookie)

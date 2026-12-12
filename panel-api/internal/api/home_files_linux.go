@@ -24,6 +24,8 @@ const (
 	maxHomeOpJSONBytes = 3 * 1024 * 1024
 )
 
+var storageUsageSlots = make(chan struct{}, 2)
+
 func homeFilesErrorCode(errCode string) int {
 	switch errCode {
 	case "file_busy":
@@ -68,6 +70,10 @@ func (m *Manager) serveHomeFiles(w http.ResponseWriter, r *http.Request, s stora
 	var op string
 	admin := false
 	switch r.URL.Path {
+	case "/api/v1/account/home-files/usage":
+		op = "usage"
+	case "/api/v1/admin/hosting/home-files/usage":
+		op, admin = "usage", true
 	case "/api/v1/account/home-files/list":
 		op = "list"
 	case "/api/v1/account/home-files/read":
@@ -95,7 +101,7 @@ func (m *Manager) serveHomeFiles(w http.ResponseWriter, r *http.Request, s stora
 		authStatus(w, 403, "forbidden")
 		return true
 	}
-	if op == "list" || op == "read" || op == "download" {
+	if op == "usage" || op == "list" || op == "read" || op == "download" {
 		if !requireMethod(w, r, http.MethodGet) {
 			return true
 		}
@@ -116,6 +122,10 @@ func (m *Manager) serveHomeFiles(w http.ResponseWriter, r *http.Request, s stora
 		return true
 	}
 
+	if op == "usage" && !admin && r.URL.Query().Has("account_id") {
+		authStatus(w, 400, "invalid_account")
+		return true
+	}
 	targetID := s.UserID
 	if admin {
 		rawID := r.URL.Query().Get("account_id")
@@ -143,6 +153,15 @@ func (m *Manager) serveHomeFiles(w http.ResponseWriter, r *http.Request, s stora
 		authStatus(w, 409, "account_suspended")
 		return true
 	}
+	if op == "usage" {
+		select {
+		case storageUsageSlots <- struct{}{}:
+			defer func() { <-storageUsageSlots }()
+		default:
+			authStatus(w, 429, "file_busy")
+			return true
+		}
+	}
 	conn, err := dialHomeFiles(ctx)
 	if err != nil {
 		authStatus(w, 503, "file_worker_unavailable")
@@ -151,6 +170,51 @@ func (m *Manager) serveHomeFiles(w http.ResponseWriter, r *http.Request, s stora
 	defer conn.Close()
 
 	switch op {
+	case "usage":
+		_ = conn.SetDeadline(time.Now().Add(25 * time.Second))
+		b, _ := json.Marshal(map[string]any{"account_id": targetID, "action": "usage"})
+		if _, err := conn.Write(append(b, '\n')); err != nil {
+			authStatus(w, 503, "file_worker_unavailable")
+			return true
+		}
+		line, err := bufio.NewReaderSize(conn, 4096).ReadSlice('\n')
+		var resp struct {
+			Status    string `json:"status"`
+			Error     string `json:"error"`
+			Allocated *int64 `json:"allocated_bytes"`
+			Logical   *int64 `json:"logical_bytes"`
+			Inodes    *int64 `json:"inodes_used"`
+		}
+		if err != nil || json.Unmarshal(line, &resp) != nil {
+			authStatus(w, 503, "storage_usage_unavailable")
+			return true
+		}
+		if resp.Status != "ok" {
+			switch resp.Error {
+			case "file_busy", "account_suspended", "account_not_provisioned":
+				authStatus(w, homeFilesErrorCode(resp.Error), resp.Error)
+			default:
+				authStatus(w, 503, "storage_usage_unavailable")
+			}
+			return true
+		}
+		if resp.Allocated == nil || resp.Logical == nil || resp.Inodes == nil || *resp.Allocated < 0 || *resp.Logical < 0 || *resp.Inodes < 1 {
+			authStatus(w, 503, "storage_usage_unavailable")
+			return true
+		}
+		// Check current authorization and quotas again after the bounded scan.
+		current, err := m.store.HostingInventory(ctx, d, admin, time.Now())
+		if err != nil {
+			managementError(w, err)
+			return true
+		}
+		for _, a := range current.Accounts {
+			if a.UserID == targetID && a == *acct {
+				send(w, 200, map[string]any{"status": "ok", "account_id": targetID, "allocated_bytes": *resp.Allocated, "logical_bytes": *resp.Logical, "inodes_used": *resp.Inodes, "disk_quota_bytes": int64(a.DiskQuotaMB) * 1048576, "inode_quota": a.InodeQuota, "kernel_quota_enforced": false})
+				return true
+			}
+		}
+		authStatus(w, 409, "account_conflict")
 	case "list":
 		req := map[string]any{
 			"account_id":     targetID,

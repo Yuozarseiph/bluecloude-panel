@@ -18,6 +18,7 @@ import pwd
 import secrets
 import ssl
 import subprocess
+import time
 import urllib.parse
 import zipfile
 
@@ -51,7 +52,12 @@ def api_req(port: int, ctx: ssl.SSLContext, method: str, path: str, cookie: str 
 
 
 def login(port: int, ctx: ssl.SSLContext, user: str, password: str) -> tuple[str, str]:
-    st, _, sc = api_req(port, ctx, "POST", "/api/v1/auth/login", body={"login": user, "password": password})
+    for attempt in range(6):
+        st, _, sc = api_req(port, ctx, "POST", "/api/v1/auth/login", body={"login": user, "password": password})
+        if st != 429 or attempt == 5:
+            break
+        print("QA login rate limited; respecting Retry-After (60 seconds).", flush=True)
+        time.sleep(60)
     assert st == 200, f"Login failed for {user}: {st}"
     cookie = sc.split(";", 1)[0]
     st, sess, _ = api_req(port, ctx, "GET", "/api/v1/auth/session", cookie=cookie)
@@ -127,6 +133,16 @@ def main() -> int:
         hello_stat = os.stat(f"/home/{acct_a}/public_html/hello.php")
         assert hello_stat.st_uid == pw_a.pw_uid and hello_stat.st_gid == pw_a.pw_gid, hello_stat
         assert (hello_stat.st_mode & 0o777) == 0o640
+        st, usage, _ = api_req(port, ctx, "GET", "/api/v1/account/home-files/usage", user_cookie)
+        assert st == 200 and usage["account_id"] == uid_a and usage["logical_bytes"] >= hello_stat.st_size, usage
+        assert usage["disk_quota_bytes"] == 64 * 1048576 and usage["inode_quota"] == 500 and usage["kernel_quota_enforced"] is False, usage
+        st, admin_usage, _ = api_req(port, ctx, "GET", f"/api/v1/admin/hosting/home-files/usage?account_id={uid_a}", admin_cookie)
+        assert st == 200 and admin_usage == usage, admin_usage
+        st, _, _ = api_req(port, ctx, "GET", f"/api/v1/admin/hosting/home-files/usage?account_id={uid_b}", user_cookie)
+        assert st == 403
+        st, _, _ = api_req(port, ctx, "GET", f"/api/v1/account/home-files/usage?account_id={uid_b}", user_cookie)
+        assert st == 400
+        print("PASS: tenant home usage, quota scope and administrator authorization.")
 
         # 3. Streaming upload (ZIP) + download + extract + compress
         buf = io.BytesIO()
