@@ -135,5 +135,6 @@ fi
 
 nginx -t -c /etc/hosting-panel/preview-nginx.conf >/dev/null
 systemctl reload bluecloude-preview-nginx.service
+sleep 1
 curl --noproxy '*' -fsS --cacert /etc/bluecloude-phpmyadmin/tls/cert.pem https://127.0.0.1:8445/ | grep -qi 'phpMyAdmin'
 echo '[phpmyadmin] Active and loopback-only on https://127.0.0.1:8445/ (AllowRoot=false, cookie auth).'
