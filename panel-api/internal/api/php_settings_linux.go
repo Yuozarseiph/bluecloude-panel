@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/bluecloude/panel-api/internal/storage"
+	"hosting-panel/panel-api/internal/storage"
 )
 
 type phpRuntimeInfo struct {
