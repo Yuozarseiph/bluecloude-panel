@@ -30,6 +30,43 @@ func testOpen(t *testing.T, dir string) *Store {
 	return s
 }
 
+// testOpenHistorical builds a genuine historical database in a fresh test-only
+// directory. Never simulate an old schema by removing a subset of current tables
+// or deleting migration ledger rows: future migrations may add more objects.
+func testOpenHistorical(t *testing.T, dir string, version int) *Store {
+	t.Helper()
+	migrations := embeddedMigrations()
+	if version < 1 || version >= len(migrations) {
+		t.Fatalf("invalid historical fixture version: %d", version)
+	}
+	path, err := privatePath(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(path); !os.IsNotExist(err) {
+		t.Fatalf("historical fixture requires a fresh database: %v", err)
+	}
+	if err := prepareFile(path); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", sqliteDSN(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	s := &Store{db: db}
+	t.Cleanup(func() { _ = s.Close() })
+	ctx := testContext(t)
+	if err := initialize(ctx, db, migrations[:version]); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.SchemaVersion(ctx); err != nil || n != version {
+		t.Fatalf("historical fixture schema: got %d, want %d: %v", n, version, err)
+	}
+	return s
+}
+
 func TestSQLiteFreshRepeatAndPersistence(t *testing.T) {
 	ctx := testContext(t)
 	dir := privateTempDir(t)

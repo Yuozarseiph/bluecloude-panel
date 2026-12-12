@@ -182,7 +182,8 @@ sys.stdout.buffer.write(out.getvalue())`]);
   const inventory=page.getByRole('region',{name:'Hosting accounts',exact:true});
   const search=inventory.getByLabel('Search accounts by username, ID or package',{exact:true});
   await search.fill(tenantLogin.toUpperCase());
-  const accountRow=inventory.getByRole('row').filter({has:inventory.getByRole('cell',{name:tenantLogin,exact:true})});
+  // A has locator is evaluated relative to each candidate row, not the page.
+  const accountRow=inventory.getByRole('row').filter({has:page.getByRole('cell',{name:tenantLogin,exact:true})});
   await expect(accountRow).toBeVisible();
   await inventory.getByRole('button',{name:'Panel login status All login statuses',exact:true}).click();
   await inventory.getByRole('option',{name:'Disabled',exact:true}).click();

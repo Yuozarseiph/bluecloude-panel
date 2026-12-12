@@ -87,14 +87,9 @@ func TestCustomRoleLifecycle(t *testing.T) {
 func TestRoleMigrationRetainsIdentity(t *testing.T) {
 	ctx := testContext(t)
 	dir := privateTempDir(t)
-	s := testOpen(t, dir)
-	// Reconstruct the previously shipped ledger and schema by dropping only the
-	// additive tables in this disposable database, then reopen through Open.
+	s := testOpenHistorical(t, dir, 1)
 	c, d, csrf, now := fixtureSession(t, s)
 	if e := s.IssueSession(ctx, c, d, csrf, now); e != nil {
-		t.Fatal(e)
-	}
-	if _, e := s.db.ExecContext(ctx, `DROP TRIGGER hosting_layout_domain_added; DROP TRIGGER hosting_layout_domain_removed; DROP TRIGGER hosting_layout_domain_transferred; DROP TABLE hosting_layouts; DROP TABLE hosting_site_owners; DROP TABLE hosting_accounts; DROP TABLE hosting_packages; DROP TABLE role_assignments; DROP TABLE custom_roles; DELETE FROM schema_migrations WHERE version>=2`); e != nil {
 		t.Fatal(e)
 	}
 	if e := s.Close(); e != nil {
@@ -106,10 +101,10 @@ func TestRoleMigrationRetainsIdentity(t *testing.T) {
 	}
 	defer reopened.Close()
 	v, e := reopened.ResolveSession(ctx, d, now)
-	if e != nil || v.UserID != c.ID || v.Role != "admin" || !v.Permissions.Metrics {
+	if e != nil || v.UserID != c.ID || v.CSRF != csrf || v.Role != "admin" || !v.Permissions.Metrics || !v.Permissions.Domains || !v.Permissions.Audit {
 		t.Fatal(v, e)
 	}
-	if n, e := reopened.SchemaVersion(ctx); e != nil || n != 4 {
+	if n, e := reopened.SchemaVersion(ctx); e != nil || n != len(embeddedMigrations()) {
 		t.Fatal(n, e)
 	}
 }

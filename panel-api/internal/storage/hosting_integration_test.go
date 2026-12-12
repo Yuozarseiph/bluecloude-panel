@@ -122,7 +122,7 @@ func TestHostingOwnershipAndQuota(t *testing.T) {
 func TestHostingMigrationRetainsRoleAndSession(t *testing.T) {
 	ctx := testContext(t)
 	dir := privateTempDir(t)
-	s := testOpen(t, dir)
+	s := testOpenHistorical(t, dir, 2)
 	c, d, csrf, now := fixtureSession(t, s)
 	if e := s.IssueSession(ctx, c, d, csrf, now); e != nil {
 		t.Fatal(e)
@@ -130,20 +130,17 @@ func TestHostingMigrationRetainsRoleAndSession(t *testing.T) {
 	if e := s.PutRole(ctx, d, Role{Name: "support", Permissions: Permissions{Domains: true}}, false, now); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := s.db.ExecContext(ctx, `DROP TRIGGER hosting_layout_domain_added; DROP TRIGGER hosting_layout_domain_removed; DROP TRIGGER hosting_layout_domain_transferred; DROP TABLE hosting_layouts; DROP TABLE hosting_site_owners; DROP TABLE hosting_accounts; DROP TABLE hosting_packages; DELETE FROM schema_migrations WHERE version>=3`); e != nil {
-		t.Fatal(e)
-	}
 	if e := s.Close(); e != nil {
 		t.Fatal(e)
 	}
 	s = testOpen(t, dir)
-	if v, e := s.SchemaVersion(ctx); e != nil || v != 4 {
+	if v, e := s.SchemaVersion(ctx); e != nil || v != len(embeddedMigrations()) {
 		t.Fatal(v, e)
 	}
-	if v, e := s.ResolveSession(ctx, d, now); e != nil || v.UserID != c.ID {
+	if v, e := s.ResolveSession(ctx, d, now); e != nil || v.UserID != c.ID || v.CSRF != csrf || v.Role != "admin" {
 		t.Fatal(v, e)
 	}
-	if v, e := s.ListRoles(ctx, d, now); e != nil || len(v) != 1 || !v[0].Domains {
+	if v, e := s.ListRoles(ctx, d, now); e != nil || len(v) != 1 || v[0].Name != "support" || !v[0].Domains || v[0].Metrics || v[0].Audit {
 		t.Fatal(v, e)
 	}
 }
