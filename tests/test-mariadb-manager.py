@@ -20,6 +20,9 @@ class MariaDBManagerTest(unittest.TestCase):
         out = "bc_79_app\t16384\nmysql\t999\nbc_12_wp\t0\n"
         self.assertEqual(mod.parse_sizes_output(out), {"bc_79_app": 16384, "bc_12_wp": 0})
 
+    def test_import_cap_constant(self):
+        self.assertEqual(mod.MAX_EXPORT_BYTES, 16 * 1024 * 1024)
+
 
 if __name__ == "__main__":
     unittest.main()

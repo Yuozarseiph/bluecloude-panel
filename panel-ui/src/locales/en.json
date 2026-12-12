@@ -560,5 +560,9 @@
   "db_rotate_confirm": "Rotate password for database user",
   "db_rotated_notice": "Database password rotated. Save the new password now.",
   "db_export": "Export SQL",
-  "db_export_error": "Failed to export SQL dump."
+  "db_export_error": "Failed to export SQL dump.",
+  "db_import": "Import SQL",
+  "db_import_success": "SQL import completed.",
+  "db_import_error": "SQL import failed. Check SQL syntax and privileges.",
+  "db_import_too_large": "SQL file exceeds the 16 MiB limit."
 }

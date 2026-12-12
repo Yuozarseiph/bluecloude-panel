@@ -5,6 +5,7 @@ package api
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -25,9 +26,10 @@ type mariadbWorkerResult struct {
 	Password  string           `json:"password,omitempty"`
 	Dropped   bool             `json:"dropped,omitempty"`
 	Sizes     map[string]int64 `json:"sizes,omitempty"`
-	SizeBytes int64            `json:"size_bytes,omitempty"`
-	SQLBase64 string           `json:"sql_base64,omitempty"`
-	Error     string           `json:"error,omitempty"`
+	SizeBytes     int64            `json:"size_bytes,omitempty"`
+	SQLBase64     string           `json:"sql_base64,omitempty"`
+	ImportedBytes int64            `json:"imported_bytes,omitempty"`
+	Error         string           `json:"error,omitempty"`
 }
 
 func validDBSuffix(accountID int64, suffix string) (string, bool) {
@@ -42,6 +44,23 @@ func validDBSuffix(accountID int64, suffix string) (string, bool) {
 }
 
 func callMariaDBWorker(ctx context.Context, action string, accountID int64, suffix string) (mariadbWorkerResult, error) {
+	return callMariaDBWorkerPayload(ctx, action, map[string]any{
+		"action":     action,
+		"account_id": accountID,
+		"suffix":     suffix,
+	})
+}
+
+func callMariaDBImport(ctx context.Context, accountID int64, suffix string, sqlBytes []byte) (mariadbWorkerResult, error) {
+	return callMariaDBWorkerPayload(ctx, "import", map[string]any{
+		"action":     "import",
+		"account_id": accountID,
+		"suffix":     suffix,
+		"sql_base64": base64.StdEncoding.EncodeToString(sqlBytes),
+	})
+}
+
+func callMariaDBWorkerPayload(ctx context.Context, action string, payload map[string]any) (mariadbWorkerResult, error) {
 	var out mariadbWorkerResult
 	d := net.Dialer{Timeout: 5 * time.Second}
 	conn, err := d.DialContext(ctx, "unix", mariadbWorkerSocket)
@@ -50,15 +69,11 @@ func callMariaDBWorker(ctx context.Context, action string, accountID int64, suff
 	}
 	defer conn.Close()
 	deadline := 25 * time.Second
-	if action == "export" {
+	if action == "export" || action == "import" {
 		deadline = 65 * time.Second
 	}
 	_ = conn.SetDeadline(time.Now().Add(deadline))
-	req, err := json.Marshal(map[string]any{
-		"action":     action,
-		"account_id": accountID,
-		"suffix":     suffix,
-	})
+	req, err := json.Marshal(payload)
 	if err != nil {
 		return out, err
 	}

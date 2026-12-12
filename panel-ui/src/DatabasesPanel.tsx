@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ConfirmDialog, Feedback, Field, RolePicker, primaryClass, secondaryClass } from './Controls';
 import type { Identity } from './identity';
 import t from './locales/en.json';
@@ -40,6 +40,8 @@ export function DatabasesPanel({
   const [created, setCreated] = useState<CreatedCredentials | null>(null);
   const [deleteTarget, setDeleteTarget] = useState('');
   const [rotateTarget, setRotateTarget] = useState('');
+  const [importTarget, setImportTarget] = useState('');
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const [localRev, setLocalRev] = useState(0);
 
   const enabledAccounts = accounts.filter((a) => a.enabled);
@@ -182,6 +184,50 @@ export function DatabasesPanel({
     }
   }
 
+  function startImport(dbName: string) {
+    setImportTarget(dbName);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+      fileInputRef.current.click();
+    }
+  }
+
+  async function handleImportFile(file: File | undefined) {
+    const target = importTarget;
+    setImportTarget('');
+    if (!file || !target || busy) return;
+    if (file.size === 0 || file.size > 16 * 1024 * 1024) {
+      setFeedback({ error: t.db_import_too_large, notice: '' });
+      return;
+    }
+    setBusy(true);
+    setFeedback({ error: '', notice: '' });
+    try {
+      const buf = new Uint8Array(await file.arrayBuffer());
+      let bin = '';
+      for (let i = 0; i < buf.length; i++) bin += String.fromCharCode(buf[i]);
+      const r = await fetch(`${basePath}/import`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal: AbortSignal.timeout(65000),
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': session.csrf_token },
+        body: JSON.stringify({ db_name: target, sql_base64: btoa(bin) }),
+      });
+      if (!r.ok) {
+        setFeedback({ error: t.db_import_error, notice: '' });
+        return;
+      }
+      setLocalRev((n) => n + 1);
+      onChanged();
+      setFeedback({ error: '', notice: t.db_import_success });
+    } catch {
+      setFeedback({ error: t.db_import_error, notice: '' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function confirmDelete() {
     const target = deleteTarget;
     setDeleteTarget('');
@@ -304,6 +350,7 @@ export function DatabasesPanel({
                           <>
                             <button type="button" className={secondaryClass} disabled={busy} onClick={() => setRotateTarget(r.db_name)}>{t.db_rotate}</button>
                             <button type="button" className={secondaryClass} disabled={busy} onClick={() => void exportDB(r.db_name)}>{t.db_export}</button>
+                            <button type="button" className={secondaryClass} disabled={busy} onClick={() => startImport(r.db_name)}>{t.db_import}</button>
                           </>
                         )}
                         <button
@@ -323,6 +370,13 @@ export function DatabasesPanel({
           )}
         </div>
       </div>
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".sql,text/plain,application/sql"
+        className="hidden"
+        onChange={(e) => void handleImportFile(e.target.files?.[0])}
+      />
       {deleteTarget && (
         <ConfirmDialog
           title={t.db_delete}

@@ -1803,3 +1803,15 @@ components:
       responses:
         "200":
           description: SQL dump file
+  /api/v1/admin/hosting/databases/import:
+    post:
+      summary: Import bounded SQL dump into an active database using least-privilege isolation
+      responses:
+        "200":
+          description: Import completed
+  /api/v1/account/databases/import:
+    post:
+      summary: Import bounded SQL dump into own active database using least-privilege isolation
+      responses:
+        "200":
+          description: Import completed

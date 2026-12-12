@@ -4,6 +4,7 @@ package api
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"hosting-panel/panel-api/internal/auth"
 	"hosting-panel/panel-api/internal/storage"
@@ -39,11 +40,11 @@ func beginHostingMutation(w http.ResponseWriter) *os.File {
 func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage.Session, token string) bool {
 	path := r.URL.Path
 	switch path {
-	case "/api/v1/admin/hosting/lifecycle", "/api/v1/admin/hosting/layout", "/api/v1/admin/hosting/plan", "/api/v1/admin/hosting", "/api/v1/admin/hosting/account", "/api/v1/admin/hosting/assign", "/api/v1/admin/hosting/package", "/api/v1/admin/hosting/package/delete", "/api/v1/account/sites", "/api/v1/admin/hosting/statistics", "/api/v1/account/statistics", "/api/v1/admin/hosting/databases", "/api/v1/account/databases", "/api/v1/admin/hosting/databases/create", "/api/v1/admin/hosting/databases/delete", "/api/v1/account/databases/create", "/api/v1/account/databases/delete", "/api/v1/admin/hosting/databases/rotate", "/api/v1/account/databases/rotate", "/api/v1/admin/hosting/databases/export", "/api/v1/account/databases/export", "/api/v1/admin/hosting/php/enable", "/api/v1/account/php/enable", "/api/v1/admin/hosting/php/settings", "/api/v1/account/php/settings", "/api/v1/admin/hosting/php/reload", "/api/v1/account/php/reload":
+	case "/api/v1/admin/hosting/lifecycle", "/api/v1/admin/hosting/layout", "/api/v1/admin/hosting/plan", "/api/v1/admin/hosting", "/api/v1/admin/hosting/account", "/api/v1/admin/hosting/assign", "/api/v1/admin/hosting/package", "/api/v1/admin/hosting/package/delete", "/api/v1/account/sites", "/api/v1/admin/hosting/statistics", "/api/v1/account/statistics", "/api/v1/admin/hosting/databases", "/api/v1/account/databases", "/api/v1/admin/hosting/databases/create", "/api/v1/admin/hosting/databases/delete", "/api/v1/account/databases/create", "/api/v1/account/databases/delete", "/api/v1/admin/hosting/databases/rotate", "/api/v1/account/databases/rotate", "/api/v1/admin/hosting/databases/export", "/api/v1/account/databases/export", "/api/v1/admin/hosting/databases/import", "/api/v1/account/databases/import", "/api/v1/admin/hosting/php/enable", "/api/v1/account/php/enable", "/api/v1/admin/hosting/php/settings", "/api/v1/account/php/settings", "/api/v1/admin/hosting/php/reload", "/api/v1/account/php/reload":
 	default:
 		return false
 	}
-	admin := path != "/api/v1/account/sites" && path != "/api/v1/account/statistics" && path != "/api/v1/account/databases" && path != "/api/v1/account/databases/create" && path != "/api/v1/account/databases/delete" && path != "/api/v1/account/databases/rotate" && path != "/api/v1/account/databases/export" && path != "/api/v1/account/php/enable" && path != "/api/v1/account/php/settings" && path != "/api/v1/account/php/reload"
+	admin := path != "/api/v1/account/sites" && path != "/api/v1/account/statistics" && path != "/api/v1/account/databases" && path != "/api/v1/account/databases/create" && path != "/api/v1/account/databases/delete" && path != "/api/v1/account/databases/rotate" && path != "/api/v1/account/databases/export" && path != "/api/v1/account/databases/import" && path != "/api/v1/account/php/enable" && path != "/api/v1/account/php/settings" && path != "/api/v1/account/php/reload"
 	statistics := path == "/api/v1/admin/hosting/statistics" || path == "/api/v1/account/statistics"
 	if admin && s.Role != "admin" {
 		authStatus(w, 403, "forbidden")
@@ -498,6 +499,74 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 		w.Header().Set("Content-Disposition", `attachment; filename="`+x.DBName+`.sql"`)
 		w.WriteHeader(200)
 		_, _ = w.Write(raw)
+		return true
+	case "/api/v1/admin/hosting/databases/import", "/api/v1/account/databases/import":
+		if !mutation(w, r, s) {
+			return true
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, 24*1024*1024)
+		var x struct {
+			DBName    string `json:"db_name"`
+			SQLBase64 string `json:"sql_base64"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&x); err != nil {
+			authStatus(w, 400, "invalid_request")
+			return true
+		}
+		if !strings.HasPrefix(x.DBName, "bc_") {
+			authStatus(w, 400, "invalid_request")
+			return true
+		}
+		parts := strings.SplitN(x.DBName, "_", 3)
+		if len(parts) != 3 {
+			return fail(storage.ErrHostingInput)
+		}
+		uid, err := strconv.ParseInt(parts[1], 10, 64)
+		if err != nil || uid < 1 {
+			return fail(storage.ErrHostingInput)
+		}
+		if _, ok := validDBSuffix(uid, parts[2]); !ok {
+			return fail(storage.ErrHostingInput)
+		}
+		if !admin && uid != s.UserID {
+			authStatus(w, 403, "forbidden")
+			return true
+		}
+		rawSQL, err := base64.StdEncoding.DecodeString(x.SQLBase64)
+		if err != nil || len(rawSQL) == 0 || len(rawSQL) > 16*1024*1024 {
+			authStatus(w, 400, "invalid_request")
+			return true
+		}
+		dbs, e := m.store.ListHostingDatabases(ctx, d, admin, time.Now())
+		if e != nil {
+			return fail(e)
+		}
+		active := false
+		for _, db := range dbs {
+			if db.DBName == x.DBName && db.State == "active" && (admin || db.UserID == s.UserID) {
+				active = true
+				break
+			}
+		}
+		if !active {
+			authStatus(w, 404, "not_found")
+			return true
+		}
+		lock := beginHostingMutation(w)
+		if lock == nil {
+			return true
+		}
+		defer lock.Close()
+		res, werr := callMariaDBImport(ctx, uid, parts[2], rawSQL)
+		if werr != nil {
+			if strings.Contains(werr.Error(), "mariadb_import_failed") {
+				authStatus(w, 422, "sql_import_failed")
+			} else {
+				authStatus(w, 503, "mariadb_unavailable")
+			}
+			return true
+		}
+		send(w, 200, map[string]any{"status": "ok", "db_name": res.DBName, "imported_bytes": res.ImportedBytes})
 		return true
 	case "/api/v1/admin/hosting/account":
 		if !mutation(w, r, s) {

@@ -2,6 +2,7 @@
 """One fixed, bounded MariaDB operation on the dedicated systemd Unix socket.
 The caller is the trusted panel API service; never accept raw SQL or shell commands.
 """
+import base64
 import json
 import os
 import re
@@ -18,8 +19,8 @@ def respond(payload: dict) -> None:
 
 
 def main() -> None:
-    signal.alarm(5)
-    raw = sys.stdin.buffer.readline(512)
+    signal.alarm(15)
+    raw = sys.stdin.buffer.readline(24 * 1024 * 1024)
     signal.alarm(0)
     if not raw.endswith(b"\n"):
         respond({"status": "error", "error": "invalid_request"})
@@ -32,7 +33,7 @@ def main() -> None:
     account_id = req.get("account_id")
     suffix = req.get("suffix", "")
     if (
-        action not in ("create", "drop", "rotate", "sizes", "export")
+        action not in ("create", "drop", "rotate", "sizes", "export", "import")
         or not isinstance(account_id, int)
         or isinstance(account_id, bool)
     ):
@@ -57,6 +58,27 @@ def main() -> None:
 
     env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "HOME": "/root"}
     cmd = ["/usr/bin/python3", "-I", ROOT + "/installer/manage-mariadb.py"] + cmd_args
+    if action == "import":
+        sql_b64 = req.get("sql_base64")
+        if not isinstance(sql_b64, str):
+            respond({"status": "error", "error": "invalid_request"})
+            return
+        try:
+            raw_sql = base64.b64decode(sql_b64, validate=True)
+        except Exception:
+            respond({"status": "error", "error": "invalid_request"})
+            return
+        if not 1 <= len(raw_sql) <= 16 * 1024 * 1024:
+            respond({"status": "error", "error": "invalid_request"})
+            return
+        res = subprocess.run(cmd, input=raw_sql, capture_output=True, text=False, cwd="/", env=env, timeout=60)
+        if res.returncode != 0:
+            respond({"status": "error", "error": "mariadb_import_failed"})
+            return
+        data = json.loads(res.stdout.decode("utf-8"))
+        data["status"] = "ok"
+        respond(data)
+        return
     res = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, cwd="/", env=env, timeout=60 if action == "export" else 20)
     if res.returncode != 0:
         respond({"status": "error", "error": "mariadb_operation_failed"})

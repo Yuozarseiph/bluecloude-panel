@@ -73,7 +73,7 @@ def main() -> int:
     if os.geteuid() != 0:
         die("Run as root.")
     parser = argparse.ArgumentParser(description="Manage isolated per-account MariaDB databases.")
-    parser.add_argument("action", choices=("create", "drop", "rotate", "sizes", "export"))
+    parser.add_argument("action", choices=("create", "drop", "rotate", "sizes", "export", "import"))
     parser.add_argument("account_id", type=int)
     parser.add_argument("suffix", nargs="?", default="")
     parser.add_argument("--db", type=pathlib.Path, default=DEFAULT_DB)
@@ -144,6 +144,33 @@ def main() -> int:
         if len(res.stdout) > MAX_EXPORT_BYTES:
             die("Export exceeds 16 MiB limit.")
         print(json.dumps({"db_name": ident, "size_bytes": len(res.stdout), "sql_base64": base64.b64encode(res.stdout).decode("ascii")}))
+        return 0
+
+    if args.action == "import":
+        raw_sql = sys.stdin.buffer.read(MAX_EXPORT_BYTES + 1)
+        if len(raw_sql) == 0 or len(raw_sql) > MAX_EXPORT_BYTES:
+            die("SQL import must be between 1 byte and 16 MiB.")
+        tmp_user = f"bc_imp_{secrets.token_hex(6)}"
+        tmp_pw = generate_password()
+        escaped_db = ident.replace("_", r"\_")
+        run_sql(
+            f"CREATE USER '{tmp_user}'@'localhost' IDENTIFIED BY '{tmp_pw}';\n"
+            f"GRANT ALL PRIVILEGES ON `{escaped_db}`.* TO '{tmp_user}'@'localhost';\n"
+            "FLUSH PRIVILEGES;\n"
+        )
+        try:
+            res = subprocess.run(
+                ["mariadb", "--batch", "--local-infile=0", "-u", tmp_user, f"-p{tmp_pw}", ident],
+                input=raw_sql,
+                capture_output=True,
+                timeout=55,
+                check=False,
+            )
+        finally:
+            run_sql(f"DROP USER IF EXISTS '{tmp_user}'@'localhost';\nFLUSH PRIVILEGES;\n")
+        if res.returncode != 0:
+            die(f"SQL import failed: {res.stderr.decode('utf-8', 'replace').strip()[:200]}")
+        print(json.dumps({"db_name": ident, "imported_bytes": len(raw_sql)}))
         return 0
 
     sql = (
