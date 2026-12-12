@@ -66,6 +66,7 @@ fi
 cat >/etc/bluecloude-phpmyadmin/fpm.conf <<'FPM'
 [global]
 pid = /run/bluecloude-phpmyadmin/fpm.pid
+error_log = /var/lib/bluecloude-phpmyadmin/tmp/php-fpm.log
 daemonize = no
 log_limit = 2048
 
