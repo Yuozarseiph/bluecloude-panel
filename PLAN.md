@@ -690,3 +690,16 @@ The tested disposable design mounts the account directory, so an atomic exchange
   - `tests/test-auth-live.sh`: `LIVE_EXIT=0` (UI unit tests, Chromium E2E, PHP preview, `test-preview-live.sh`)
   - `tests/test-native-domains-live.py --test-resource-readback --test-account-lifecycle`: `NATIVE_EXIT=0`
 - Remaining platform-gated items before a formal `0.7.0` release tag: quota-capable filesystem mount for kernel disk/inode enforcement, isolated phpMyAdmin deployment, and clean disposable VM install + reboot drill. Version remains `0.6.0`, schema `11`.
+
+
+## v0.7.0 — Verified Release Checkpoint (schema v11)
+
+- Implemented isolated loopback-only phpMyAdmin (`bluecloude-phpmyadmin.service` + `bluecloude-phpmyadmin-nginx.service` on `https://127.0.0.1:8445/`, `AllowRoot=false`, cookie auth, dedicated `bluecloude-pma` user) and surfaced availability in `DatabasesPanel.tsx`.
+- Bumped release markers from `0.6.0` to `0.7.0` (`39c698c`, `tests/test-release-consistency.py` passed) and executed a real `0.6.0 -> 0.7.0` upgrade via `installer/update.sh` (`UPDATE_EXIT=0`, cold SQLite backup, schema `11` retained).
+- Verified all suites on Ubuntu 24.04 VM at `0.7.0`:
+  - `tests/test-home-quota.py`: 1/1 OK, `tests/test-deploy-refresh.py`: 9/9 OK
+  - `tests/test-vm.sh`: exit 0 (`Release metadata: 0.7.0 (OK)`, schema `11`, anonymous denial, loopback/TLS host policy)
+  - `tests/test-sessions.sh`: `BACKEND_EXIT=0`
+  - `tests/test-auth-live.sh`: `LIVE_EXIT=0` (UI unit tests, Chromium E2E, PHP preview, `test-preview-live.sh`)
+  - `tests/test-native-domains-live.py --test-resource-readback --test-account-lifecycle`: `NATIVE_EXIT=0`
+  - Active services/timers verified: `hosting-panel-api`, `bluecloude-phpmyadmin.service`, `bluecloude-phpmyadmin-nginx.service`, `bluecloude-limits-reconcile.timer`, `bluecloude-backup.timer`.
