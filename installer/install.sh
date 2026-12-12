@@ -34,6 +34,7 @@ if [[ -f $ETC/phase0-installed && -L $BASE/current ]]; then
         fail 'PHP preview provisioning failed; the installed panel and static hosting remain available.'
     fi
     systemctl enable --now bluecloude-site-create.socket bluecloude-static-publish.socket bluecloude-mariadb.socket
+    systemctl start bluecloude-limits-reconcile.timer
     exit 0
 fi
 [[ ! -e $BASE && ! -L $BASE && ! -e $ETC && ! -L $ETC && ! -e /var/lib/hosting-panel && ! -L /var/lib/hosting-panel ]] || fail 'Existing or partial installation detected.'
@@ -171,3 +172,4 @@ if ! bash "$ROOT/installer/provision-php-preview.sh" setup; then
     fail 'PHP preview provisioning failed; the installed panel and static hosting remain available.'
 fi
 systemctl enable --now bluecloude-site-create.socket bluecloude-static-publish.socket bluecloude-mariadb.socket
+systemctl start bluecloude-limits-reconcile.timer

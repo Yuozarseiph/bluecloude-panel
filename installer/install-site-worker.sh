@@ -38,4 +38,6 @@ done
 install -m 0644 "$ROOT/installer/systemd/bluecloude-panel.tmpfiles" /etc/tmpfiles.d/bluecloude-panel.conf
 systemd-tmpfiles --create /etc/tmpfiles.d/bluecloude-panel.conf
 systemctl daemon-reload
-systemctl enable --now bluecloude-root-recovery.timer bluecloude-limits-reconcile.timer bluecloude-mariadb.socket bluecloude-account.socket bluecloude-home-files.socket
+# Started only after the whole update/install succeeds; its first run would take the hosting lock.
+systemctl enable bluecloude-limits-reconcile.timer
+systemctl enable --now bluecloude-root-recovery.timer bluecloude-mariadb.socket bluecloude-account.socket bluecloude-home-files.socket

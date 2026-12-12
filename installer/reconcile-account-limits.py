@@ -7,8 +7,10 @@ accounts are left to the lifecycle worker. An account is re-applied only when
 the kernel readback differs from the desired package/override values, and every
 re-apply is verified by apply-account-limits.py itself.
 """
+import contextlib
 import fcntl
 import importlib.util
+import io
 import json
 import os
 import pathlib
@@ -48,7 +50,8 @@ def active_accounts(db_path: pathlib.Path) -> list[tuple[int, int, int, int]]:
 def in_sync(applier, account_id: int, cpu: int, mem_mb: int, tasks: int) -> bool:
     # verify_slice_config raises SystemExit (via die) on any mismatch or missing controller.
     try:
-        applier.verify_slice_config(applier.slice_name(account_id), cpu, mem_mb, tasks)
+        with contextlib.redirect_stderr(io.StringIO()):
+            applier.verify_slice_config(applier.slice_name(account_id), cpu, mem_mb, tasks)
         return True
     except SystemExit:
         return False

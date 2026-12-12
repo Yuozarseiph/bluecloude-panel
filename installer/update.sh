@@ -84,10 +84,12 @@ sudo bash installer/provision-mariadb.sh
 sudo bash installer/provision-php-extensions.sh
 if ! sudo bash installer/provision-php-preview.sh setup; then
     sudo systemctl enable --now bluecloude-site-create.socket bluecloude-static-publish.socket bluecloude-mariadb.socket bluecloude-account.socket bluecloude-home-files.socket
+sudo systemctl start bluecloude-limits-reconcile.timer
     echo '[update] Panel and static hosting retained; PHP preview provisioning failed. Retry update after resolving the reported issue.' >&2
     exit 1
 fi
 sudo systemctl enable --now bluecloude-site-create.socket bluecloude-static-publish.socket bluecloude-mariadb.socket bluecloude-account.socket bluecloude-home-files.socket
+sudo systemctl start bluecloude-limits-reconcile.timer
 # Record infrastructure reconciliation independently of the binary build revision.
 printf '%s\n' "$commit" | sudo tee /etc/hosting-panel/hosting-provision-commit >/dev/null
 printf '\n[update] v0.6.0 active. Existing accounts retained. Open the existing SSH-forwarded HTTPS URL; run tests/test-auth-live.sh separately.\n'
