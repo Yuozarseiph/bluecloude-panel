@@ -18,6 +18,37 @@ spec=importlib.util.spec_from_file_location('helpers',pathlib.Path(__file__).wit
 h=importlib.util.module_from_spec(spec);spec.loader.exec_module(h)
 
 
+# Recovery polls every five seconds and briefly holds the site slot/shared
+# hosting lock even when no work is found. Only these pre-operation busy
+# responses are safe to replay. Never retry unknown outcomes or authorization
+# failures, and never accept 429 in place of the expected security status.
+def request_with_busy_retry(request, method, path, expected, *, attempts=61):
+    busy = None
+    if method == 'POST' and path in (
+        '/account/domains', '/admin/hosting/domains',
+        '/admin/hosting/lifecycle', '/admin/hosting/assign',
+    ):
+        busy = 'hosting_busy'
+    elif method == 'POST' and path == '/account/home-files/op':
+        busy = 'file_busy'
+    deadline = time.monotonic() + 30
+    for attempt in range(attempts):
+        result = request()
+        code, value, _ = result
+        if (code == expected or code != 429 or busy is None
+                or value != {'status': busy} or attempt + 1 == attempts):
+            return result
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return result
+        if attempt == 0:
+            print(f'WAIT: {path} returned {busy}; retrying before assertion.', flush=True)
+        time.sleep(min(.5, remaining))
+        if time.monotonic() >= deadline:
+            return result
+    raise AssertionError('Invalid busy retry attempt limit')
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--test-recovery',action='store_true',help='On a disposable VM, stop the API and inject a lost completion for the newly created QA domain only.')
@@ -36,7 +67,9 @@ def main():
     domain=f'qa-native-{tag}.test';sub=f'sub.{domain}';created=[]
     def call(method,path,actor=None,body=None,expect=200,csrf=True):
         cookie,token=actor or ('','')
-        code,value,_=h.api_req(port,ctx,method,'/api/v1'+path,cookie,token if csrf else '',body)
+        code,value,_=request_with_busy_retry(
+            lambda: h.api_req(port,ctx,method,'/api/v1'+path,cookie,token if csrf else '',body),
+            method,path,expect)
         assert code==expect,(method,path,code,expect,value)
         return value
     def list_domains(actor):return call('GET','/account/domains',actor)['domains']
