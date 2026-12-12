@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux && phase1_auth
 
 package api
 
@@ -76,16 +76,17 @@ func (m *Manager) servePHPSettings(w http.ResponseWriter, r *http.Request, s sto
 		if _, err := m.store.GetPHPSettings(ctx, accountID); err != nil {
 			return fail(err)
 		}
-		if !acquireHostingOpLock(w) {
+		lock := beginHostingMutation(w)
+		if lock == nil {
 			return true
 		}
-		defer releaseHostingOpLock()
+		defer lock.Close()
 		if err := callAccountWorker(ctx, "php_reload", accountID); err != nil {
 			authStatus(w, 503, "php_reload_failed")
 			return true
 		}
 		rt := inspectLocalPHPRuntime(ctx, accountID)
-		writeJSON(w, 200, map[string]any{"status": "ok", "fpm_status": rt.FPMStatus})
+		writeAuthJSON(w, 200, map[string]any{"status": "ok", "fpm_status": rt.FPMStatus})
 		return true
 	}
 
@@ -104,7 +105,7 @@ func (m *Manager) servePHPSettings(w http.ResponseWriter, r *http.Request, s sto
 		if err != nil {
 			return fail(err)
 		}
-		writeJSON(w, 200, map[string]any{
+		writeAuthJSON(w, 200, map[string]any{
 			"settings": settings,
 			"runtime":  inspectLocalPHPRuntime(ctx, accountID),
 		})
@@ -138,10 +139,11 @@ func (m *Manager) servePHPSettings(w http.ResponseWriter, r *http.Request, s sto
 		}
 		accountID = body.AccountID
 	}
-	if !acquireHostingOpLock(w) {
+	lock := beginHostingMutation(w)
+	if lock == nil {
 		return true
 	}
-	defer releaseHostingOpLock()
+	defer lock.Close()
 
 	saved, err := m.store.SetPHPSettings(ctx, s.UserID, accountID, storage.PHPSettingsInput{
 		MemoryLimitMB:       body.MemoryLimitMB,
@@ -158,7 +160,7 @@ func (m *Manager) servePHPSettings(w http.ResponseWriter, r *http.Request, s sto
 		authStatus(w, 503, "php_settings_apply_failed")
 		return true
 	}
-	writeJSON(w, 200, map[string]any{
+	writeAuthJSON(w, 200, map[string]any{
 		"settings": saved,
 		"runtime":  inspectLocalPHPRuntime(ctx, accountID),
 	})
