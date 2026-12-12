@@ -17,26 +17,18 @@ fail(){ printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 [[ -d /run/systemd/system ]] || fail 'A booted systemd VM is required.'
 [[ $PORT =~ ^[0-9]{4,5}$ ]] && (( 10#$PORT >= 1024 && 10#$PORT <= 65535 )) || fail 'Invalid PANEL_PORT.'
 PORT=$((10#$PORT))
-[[ $PORT != 8080 && $PORT != 8444 ]] || fail "Ports 8080 and 8444 are reserved for the local web hosting preview."
+[[ $PORT != 8080 && $PORT != 8444 && $PORT != 8445 ]] || fail "Ports 8080, 8444 and 8445 are reserved for the local web hosting preview."
 exec 9>/run/lock/hosting-panel-install.lock
 flock -n 9 || fail 'Another installer is running.'
 if [[ -f $ETC/phase0-installed && -L $BASE/current ]]; then
     [[ $(cat "$ETC/phase0-installed") == "$PANEL_RELEASE_VERSION" && $(readlink -f "$BASE/current") == "$BASE/releases/$PANEL_RELEASE_VERSION" ]] || fail 'Existing release needs migration or upgrade; run bash installer/update.sh as your regular user.'
     [[ -z ${PANEL_PORT:-} || $PORT == "$(cat "$ETC/port")" ]] || fail 'Port change not supported.'
     runuser -u hosting-panel-api -- "$BASE/current/bin/panel-cli" status
-    bash "$ROOT/installer/provision-panel-domain.sh"
-    bash "$ROOT/installer/provision-nginx.sh"
-    bash "$ROOT/installer/install-site-worker.sh" "$BASE/releases/$PANEL_RELEASE_VERSION"
-    bash "$ROOT/installer/provision-mariadb.sh"
-bash "$ROOT/installer/provision-phpmyadmin.sh"
-    bash "$ROOT/installer/provision-phpmyadmin.sh"
-    bash "$ROOT/installer/provision-php-extensions.sh"
-    if ! bash "$ROOT/installer/provision-php-preview.sh" setup; then
-        systemctl enable --now bluecloude-site-create.socket bluecloude-static-publish.socket bluecloude-mariadb.socket
-        fail 'PHP preview provisioning failed; the installed panel and static hosting remain available.'
+    commit=$(cat "$BASE/current/build-manifest/git-commit" 2>/dev/null || true)
+    if [[ -n $commit ]]; then
+        [[ $(git -c safe.directory="$ROOT" -C "$ROOT" rev-parse HEAD) == "$commit" && -z $(git -c safe.directory="$ROOT" -C "$ROOT" status --porcelain --untracked-files=no) ]] || fail 'Use the matching clean source or installer/update.sh.'
     fi
-    systemctl enable --now bluecloude-site-create.socket bluecloude-static-publish.socket bluecloude-mariadb.socket
-    systemctl start bluecloude-limits-reconcile.timer bluecloude-backup.timer
+    bash "$ROOT/installer/provision-hosting.sh" "$commit"
     exit 0
 fi
 [[ ! -e $BASE && ! -L $BASE && ! -e $ETC && ! -L $ETC && ! -e /var/lib/hosting-panel && ! -L /var/lib/hosting-panel ]] || fail 'Existing or partial installation detected.'
@@ -160,19 +152,5 @@ stage=''
 trap - EXIT INT TERM
 printf '\nBlueCloude v0.7.0 installed: https://127.0.0.1:%s\nAdministrator configured. Keep access local.\n' "$PORT"
 
-bash "$ROOT/installer/provision-panel-domain.sh"
-if ! bash "$ROOT/installer/provision-nginx.sh"; then
-    echo "Panel installed; Nginx provisioning failed. Retry with installer/update.sh as the regular SSH user." >&2
-    exit 1
-fi
-
-bash "$ROOT/installer/install-site-worker.sh" "$release"
-bash "$ROOT/installer/provision-mariadb.sh"
-bash "$ROOT/installer/provision-phpmyadmin.sh"
-bash "$ROOT/installer/provision-php-extensions.sh"
-if ! bash "$ROOT/installer/provision-php-preview.sh" setup; then
-    systemctl enable --now bluecloude-site-create.socket bluecloude-static-publish.socket bluecloude-mariadb.socket
-    fail 'PHP preview provisioning failed; the installed panel and static hosting remain available.'
-fi
-systemctl enable --now bluecloude-site-create.socket bluecloude-static-publish.socket bluecloude-mariadb.socket
-systemctl start bluecloude-limits-reconcile.timer bluecloude-backup.timer
+commit=$(cat "$release/build-manifest/git-commit" 2>/dev/null || true)
+bash "$ROOT/installer/provision-hosting.sh" "$commit"

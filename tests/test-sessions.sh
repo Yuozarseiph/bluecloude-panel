@@ -12,7 +12,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 mkdir -p "$work/panel-api/internal" "$work/panel-api/cmd"
 cp -a -- panel-api/internal/storage panel-api/internal/auth panel-api/internal/api "$work/panel-api/internal/"
-cp -a -- contracts "$work/"
+cp -a -- contracts panel-cli "$work/"
 cp -a -- panel-api/cmd/panel-admin-bootstrap "$work/panel-api/cmd/"
 cd "$work"
 export GOTOOLCHAIN=go1.27.5 GOWORK=off GOFLAGS='' GOPROXY=https://proxy.golang.org GOSUMDB=sum.golang.org GOPRIVATE='' GONOSUMDB='' GONOPROXY=''
@@ -46,6 +46,9 @@ CGO_ENABLED=0 go test -mod=readonly -count=1 -tags 'sqlite_integration phase1_au
 printf '\n[sessions] Race detector and static analysis\n'
 CGO_ENABLED=1 go test -mod=readonly -race -count=1 -tags 'sqlite_integration phase1_auth' ./panel-api/internal/storage ./panel-api/internal/auth ./panel-api/internal/api ./panel-api/cmd/panel-admin-bootstrap
 CGO_ENABLED=0 go vet -mod=readonly -tags 'sqlite_integration phase1_auth' ./panel-api/...
+printf '\n[sessions] Operator CLI tests\n'
+CGO_ENABLED=0 go test -mod=readonly -count=1 -v ./panel-cli/...
+CGO_ENABLED=0 go vet -mod=readonly ./panel-cli/...
 printf '\n[sessions] Build development-only bootstrap CLI\n'
 CGO_ENABLED=0 go build -mod=readonly -tags phase1_auth -trimpath -o "$work/bootstrap" ./panel-api/cmd/panel-admin-bootstrap
 printf '\n[sessions] CLI terminal safety and persistence (synthetic password)\n'

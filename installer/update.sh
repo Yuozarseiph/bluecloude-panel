@@ -14,7 +14,7 @@ case $installed in
     0.7.0) upgrade=0 ;;
     *) echo 'This updater supports 0.5.27/0.7.0 -> 0.7.0 or 0.7.0 development refresh.' >&2; exit 1 ;;
 esac
-[[ $(cat /etc/hosting-panel/port) != 8080 && $(cat /etc/hosting-panel/port) != 8444 ]] || { echo "Panel port conflicts with reserved preview ports 8080/8444." >&2; exit 1; }
+[[ $(cat /etc/hosting-panel/port) != 8080 && $(cat /etc/hosting-panel/port) != 8444 && $(cat /etc/hosting-panel/port) != 8445 ]] || { echo "Panel port conflicts with reserved hosting ports 8080/8444/8445." >&2; exit 1; }
 installed_commit=$(cat /opt/hosting-panel/current/build-manifest/git-commit 2>/dev/null || true)
 rebuild=$upgrade
 if [[ $commit != "$installed_commit" ]]; then rebuild=1; fi
@@ -75,23 +75,5 @@ else
     echo '[update] Exact commit already deployed; reconciling hosting without rebuilding.'
 fi
 [[ $(cat /opt/hosting-panel/current/build-manifest/git-commit) == "$commit" ]] || { echo '[update] Deployed commit mismatch.' >&2; exit 1; }
-sudo bash installer/provision-panel-domain.sh
-if ! sudo bash installer/provision-nginx.sh; then
-    echo '[update] Panel release retained. Nginx provisioning failed; retry update after resolving the reported issue.' >&2
-    exit 1
-fi
-sudo bash installer/install-site-worker.sh /opt/hosting-panel/releases/0.7.0
-sudo bash installer/provision-mariadb.sh
-sudo bash installer/provision-phpmyadmin.sh
-sudo bash installer/provision-php-extensions.sh
-if ! sudo bash installer/provision-php-preview.sh setup; then
-    sudo systemctl enable --now bluecloude-site-create.socket bluecloude-static-publish.socket bluecloude-mariadb.socket bluecloude-account.socket bluecloude-home-files.socket
-sudo systemctl start bluecloude-limits-reconcile.timer bluecloude-backup.timer
-    echo '[update] Panel and static hosting retained; PHP preview provisioning failed. Retry update after resolving the reported issue.' >&2
-    exit 1
-fi
-sudo systemctl enable --now bluecloude-site-create.socket bluecloude-static-publish.socket bluecloude-mariadb.socket bluecloude-account.socket bluecloude-home-files.socket
-sudo systemctl start bluecloude-limits-reconcile.timer bluecloude-backup.timer
-# Record infrastructure reconciliation independently of the binary build revision.
-printf '%s\n' "$commit" | sudo tee /etc/hosting-panel/hosting-provision-commit >/dev/null
+sudo bash installer/provision-hosting.sh "$commit"
 printf '\n[update] v0.7.0 active. Existing accounts retained. Open the existing SSH-forwarded HTTPS URL; run tests/test-auth-live.sh separately.\n'

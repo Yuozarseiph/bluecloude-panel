@@ -17,6 +17,10 @@ The preview implements first-administrator setup, Argon2id passwords, login/logo
 - Internet access for dependencies; a clean VM checkpoint or backup before deployment
 - Reviewed `panel-ui/package-lock.json` in the committed checkout
 
+## Operator control center
+
+On the reviewed development checkout, `bash ./bluecloude install` starts installation. Once installed, run `bluecloude` for the numbered Go CLI menu or use `bluecloude doctor`, `bluecloude reconcile`, `bluecloude update` and `bluecloude test backend`. Source updates and live QA remain separate and development-only. See [DEVELOPMENT.md](DEVELOPMENT.md) and [ADR 0027](docs/adr/0027-operator-control-center.md) for the WSL workflow, safety limits, bootstrap and remaining acceptance gates.
+
 ## Fresh installation (disposable Ubuntu 24.04 VM only)
 
 Use a clean committed development checkout; do not install on the working VM.

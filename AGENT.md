@@ -51,12 +51,12 @@ All default UI, CLI, logs, errors, source comments, READMEs, ADRs, commit sugges
 
 ## Test environment (development only)
 
-- Hyper-V VM: Ubuntu 24.04 LTS, 2 vCPU / 4 GB RAM / 40 GB disk.
-- Dedicated internal management NIC with a static private address; Default Switch provides DHCP/internet. Keep actual workstation paths, usernames, addresses and VPN settings in local untracked configuration.
-- SSH port 22; panel HTTPS loopback port 8443, accessed by SSH local forwarding. Optional Windows SOCKS5 reverse tunnel is a developer convenience, not a product requirement.
+- Primary development environment: disposable Ubuntu 24.04 LTS on WSL2 with systemd and native Linux filesystem. Keep source under `~/hosting-panel`, not `/mnt/c`. An independent Ubuntu VM or equivalent server remains required for production-like acceptance.
+- The owner's WSL networking uses the Windows VPN without manual proxy exports. Preserve local settings; never stop or reconfigure Windows services. A mirrored-network port collision on 3306 was resolved by the operator using WSL `ignoredPorts=3306`; this is host-specific, not an installer action.
+- Panel HTTPS remains loopback-only on 8443 (Windows localhost access where supported). On independent Linux VM use SSH local forwarding; optional SOCKS proxy is environment-specific, not a requirement.
 - Server source: `~/hosting-panel`; installed releases: `/opt/hosting-panel/`; config and TLS: `/etc/hosting-panel/`; agent socket: `/run/hosting-panel/agent.sock`.
 - Services: `hosting-panel-api.service`, `hosting-panel-agent.socket`, `hosting-panel-agent.service`.
-- Clean VM checkpoint: `Ubuntu-24.04-Clean-Base`. Take a verified phase checkpoint after each accepted phase. Do not confuse a checkpoint with an independent backup.
+- Take a verified WSL export or independent VM checkpoint before risky deployments and keep independent backups. Do not confuse a checkpoint with an independent backup.
 - `Panel-SSH.bat` and `Panel-Git.bat` are workstation tools. Keep their local configuration and the tools themselves outside tracked product source unless the owner explicitly decides otherwise.
 
 ### Role and hosting extension rules

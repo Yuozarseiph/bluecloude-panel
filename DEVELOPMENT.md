@@ -1,6 +1,6 @@
 # BlueCloude — Development workflow and AI handoff
 
-Last handoff: 2026-12-12, resumed from the supplied source export `85e042a`. This document records the established workflow and current development checkpoint; it does not authorize a production release. The prior handoff was absent from the new export, so the owner-approved commands were recovered from the previously delivered documentation. Review any newer local copy before replacement.
+Last handoff: 2026-12-12, WSL2 operator CLI increment from source export `85e042a`. This document records the established workflow and current development checkpoint; it does not authorize a production release. The prior handoff was absent from the new export, so the owner-approved commands were recovered from the previously delivered documentation. Review any newer local copy before replacement.
 
 ## 1. Instructions for future AI assistants and contributors
 
@@ -20,17 +20,44 @@ Last handoff: 2026-12-12, resumed from the supplied source export `85e042a`. Thi
 | Repository | `https://github.com/Yuozarseiph/bluecloude-panel` |
 | Branch | `main` |
 | Linux checkout | `~/hosting-panel` |
-| OS | Ubuntu 24.04 LTS, systemd |
+| OS | Ubuntu 24.04 LTS on WSL2, systemd, native ext4 |
 | Release marker | `0.7.0` (development) |
 | SQLite schema | `11` |
 | Agent | `0.2.0` |
 | Go pinned for authenticated build/tests | `1.27.5` |
 | Node.js pinned | `22.24.0` |
-| Existing management URL | `https://panel.bluecloude.test:8443/` (SSH-forwarded) |
+| Existing management URL | `https://panel.bluecloude.test:8443/` (Windows localhost access where supported) |
 | Hosting preview | loopback HTTP 8080, HTTPS 8444 |
-| Owner's Linux HTTPS proxy | `socks5h://127.0.0.1:10810` |
+| Network | Windows VPN, no manual proxy variables |
 
-Use both uppercase and lowercase HTTPS proxy variables in the owner's Linux build/update/test commands. The proxy address is local to that Linux environment; do not assume it works on a fresh machine. Keep TLS and checksum verification enabled. Do not change pinned toolchains to work around an offline test environment.
+Do not add manual proxy variables to the owner's WSL commands. On other environments, configure a proxy only if actually required. Keep TLS and checksum verification enabled. Do not change pinned toolchains to work around an offline test environment.
+
+## Operator CLI (current increment)
+
+The global `bluecloude` command opens a numbered menu. It is an extension of the existing Go `panel-cli`; the installer creates `/usr/local/bin/bluecloude` as a symlink to the active release's binary and refuses an unrelated existing path. On a clean reviewed checkout, use `bash ./bluecloude install` and type `DEV`. For the first update from a release without the global command, run `git pull --ff-only origin main` and `bash ./bluecloude update` from `~/hosting-panel`, then `bluecloude`. The wrapper updates the already pulled checkout; the installed `bluecloude update` pulls `main` and uses the existing updater. The operator must remain the regular user; sudo is requested only for privileged actions.
+
+| Command | Behavior |
+| --- | --- |
+| `bluecloude` | Interactive numbered menu |
+| `bluecloude doctor` | Read-only checks for required services, API TLS, PHP binaries, account registry, cgroups and matching provisioning marker; warns about missing GCC |
+| `bluecloude repair` | Narrow account registry repair using the root-owned installed helper; refuses lost registry with existing managed identities/homes or unsafe permissions |
+| `bluecloude reconcile` | Re-run the updater without a Git pull, using the exact matching committed source |
+| `bluecloude update` | Fast-forward main and deploy, after explicit DEV confirmation |
+| `bluecloude services` / `bluecloude logs` | Fixed service status / local journal diagnostics |
+| `bluecloude restart-api` | Confirmed restart of only the panel API |
+| `bluecloude urls` | Local URLs |
+| `bluecloude test backend` | Independent backend tests, optional confirmed installation of build-essential if GCC missing |
+| `bluecloude test live` / `bluecloude test native` / `bluecloude test backup` | Explicit disposable-environment confirmation and matching source/build/provision markers, then real QA scripts |
+
+Tests never run during build/install/update. For the new offline regression, run `sudo python3 -I -B tests/test-operator-provision.py` (root-owned temporary fixture with mocked services); operator Go unit tests are also in the backend suite. Keep the existing status/version/bootstrap commands compatible. The first release of the operator CLI is not a full tenant/account/backup management interface or arbitrary command runner.
+
+### WSL-specific troubleshooting
+
+- Use Ubuntu 24.04 WSL2 with systemd, cgroup v2, and the Linux ext4 filesystem. The owner has confirmed the Windows VPN handles Linux downloads without a manual proxy.
+- On mirrored networking the Windows MariaDB listener on port 3306 conflicted with WSL despite an empty Linux `ss` result. The operator added `ignoredPorts=3306` under `[experimental]` in the existing Windows `.wslconfig`, shut down and restarted WSL, and verified the Linux MariaDB service and SQL query. Do not automate this Windows setting, change the host database, or overwrite existing ignored ports. Other hosts may need a different operator decision.
+- The original fresh install ran phpMyAdmin before php8.3-fpm existed, giving status 203/EXEC and HTTP 502; manual ordered provisioning fixed it. It also duplicated phpMyAdmin on resume. The new shared provisioning path orders PHP CLI/extensions, FPM and phpMyAdmin and records the provision marker only after success.
+- The original account socket reported 226/NAMESPACE because `/var/lib/hosting-panel-homes` was missing. The owner created it with mode 0700. The final native retry did not authenticate because the login contained unintended characters; the successful operation has not been demonstrated yet. Never change authentication or bypass tests for that error.
+- WSL is not a production hosting acceptance environment; independent Ubuntu clean-install/reboot, resource limits and end-to-end gates remain required.
 
 ## 3. Git workflow — workstation / source checkout
 
@@ -54,7 +81,7 @@ Run as the regular SSH user (not as root; the updater requests sudo where necess
 
 ```bash
 cd ~/hosting-panel
-git pull --ff-only origin main && env BLUECLOUDE_DEVELOPMENT_VM=1 HTTPS_PROXY=socks5h://127.0.0.1:10810 https_proxy=socks5h://127.0.0.1:10810 bash installer/update.sh
+git pull --ff-only origin main && env BLUECLOUDE_DEVELOPMENT_VM=1 bash installer/update.sh
 echo "UPDATE EXIT CODE: $?"
 ```
 
@@ -78,7 +105,7 @@ At this checkpoint expect version `0.7.0`, schema `11`, all three commit IDs equ
 
 ```bash
 cd ~/hosting-panel
-env HTTPS_PROXY=socks5h://127.0.0.1:10810 https_proxy=socks5h://127.0.0.1:10810 bash installer/build.sh
+bash installer/build.sh
 echo "BUILD EXIT CODE: $?"
 ```
 
@@ -90,11 +117,11 @@ Do not use this instead of the normal update. A booted Ubuntu 24.04 VM, clean co
 
 ```bash
 cd ~/hosting-panel
-sudo env BLUECLOUDE_DEVELOPMENT_VM=1 HTTPS_PROXY=socks5h://127.0.0.1:10810 https_proxy=socks5h://127.0.0.1:10810 bash installer/install.sh
+sudo env BLUECLOUDE_DEVELOPMENT_VM=1 bash installer/install.sh
 echo "INSTALL EXIT CODE: $?"
 ```
 
-On a separate fresh VM where this local proxy is not configured, omit the two proxy variables or use that VM's approved proxy. Run interactively. Do not delete an existing installation or database to satisfy fresh-install guards. See `docs/0.6.0-vm-acceptance.md` for the separate clean-install and retained WordPress upgrade paths.
+On a separate fresh VM use only its approved network configuration. Run interactively. Do not delete an existing installation or database to satisfy fresh-install guards. See `docs/0.6.0-vm-acceptance.md` for the separate clean-install and retained WordPress upgrade paths.
 
 ## 7. Standard tests — independent commands
 
@@ -104,7 +131,7 @@ Run sequentially; record the immediate exit code and stop on failure. The backen
 
 ```bash
 cd ~/hosting-panel
-env HTTPS_PROXY=socks5h://127.0.0.1:10810 https_proxy=socks5h://127.0.0.1:10810 bash tests/test-sessions.sh
+bash tests/test-sessions.sh
 echo "BACKEND TEST EXIT CODE: $?"
 ```
 
@@ -112,7 +139,7 @@ echo "BACKEND TEST EXIT CODE: $?"
 
 ```bash
 cd ~/hosting-panel
-env HTTPS_PROXY=socks5h://127.0.0.1:10810 https_proxy=socks5h://127.0.0.1:10810 bash tests/test-auth-live.sh
+bash tests/test-auth-live.sh
 echo "LIVE TEST EXIT CODE: $?"
 ```
 
@@ -163,7 +190,7 @@ Broader release gates and exact test prerequisites are documented in `docs/0.6.0
 
 ## 8. Failure handling and diagnostics
 
-- `curl: (18) Transferred a partial file`: interrupted transfer, not proof of database failure. The Node download patch added bounded retries while retaining checksum/TLS checks. Inspect proxy connectivity if it persists. Do not disable checksum/TLS checks.
+- `curl: (18) Transferred a partial file`: interrupted transfer, not proof of database failure. The Node download patch added bounded retries while retaining checksum/TLS checks. Inspect VPN/network connectivity if it persists. Do not disable checksum/TLS checks.
 - `Development candidate ... BLUECLOUDE_DEVELOPMENT_VM=1`: check that this is a disposable VM, then use the exact canonical command. Do not remove the guard.
 - `429 hosting_busy`: bounded retry only for known pre-operation busy responses, never blindly retry unknown mutation results. Inspect persistent contention.
 - `__pycache__ ... Permission denied` on cleanup: historical bug fixed in updater/TLS scripts. Confirm actual deployment markers before deciding whether deployment succeeded. Do not broadly delete `/tmp` or change ownership of system paths.

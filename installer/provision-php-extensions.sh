@@ -10,6 +10,7 @@ fail(){ printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 [[ $ID == ubuntu && $VERSION_ID == 24.04 && -d /run/systemd/system ]] || fail 'Ubuntu 24.04 with systemd required.'
 
 PKGS=(
+    php8.3-cli
     php8.3-mysql
     php8.3-xml
     php8.3-mbstring

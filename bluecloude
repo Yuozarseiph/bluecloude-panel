@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Source bootstrap: run with bash from a reviewed, committed checkout.
+set -Eeuo pipefail
+[[ $# == 1 && ( $1 == install || $1 == update ) && $EUID != 0 && -t 0 ]] || { echo 'Usage (regular user): bash ./bluecloude install|update'; exit 1; }
+ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+dirty=$(git -C "$ROOT" status --porcelain --untracked-files=no)
+[[ -d $ROOT/installer && -z $dirty ]] || { echo 'Use a clean committed source checkout.' >&2; exit 1; }
+printf 'Development-only install/update. Use a disposable Ubuntu 24.04 environment. Type DEV to continue: '
+IFS= read -r answer
+[[ $answer == DEV ]] || { echo 'Cancelled.'; exit 1; }
+if [[ $1 == update ]]; then
+    exec env BLUECLOUDE_DEVELOPMENT_VM=1 bash "$ROOT/installer/update.sh"
+fi
+exec sudo env BLUECLOUDE_DEVELOPMENT_VM=1 bash "$ROOT/installer/install.sh"

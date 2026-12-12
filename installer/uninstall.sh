@@ -131,6 +131,11 @@ if [[ $MODE == dry-run ]]; then
     exit 0
 fi
 
+# Remove only the exact installed CLI link, never another operator command.
+if [[ -L /usr/local/bin/bluecloude && $(readlink /usr/local/bin/bluecloude) == /opt/hosting-panel/current/bin/panel-cli ]]; then
+    rm -- /usr/local/bin/bluecloude
+fi
+
 # 1. Stop and disable core services, sockets, timers, and per-site PHP instances.
 for u in "${CORE_UNITS[@]}"; do
     systemctl stop "$u" 2>/dev/null || true

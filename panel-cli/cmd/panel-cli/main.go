@@ -3,7 +3,6 @@ package main
 import (
 	"crypto/tls"
 	"crypto/x509"
-	"flag"
 	"fmt"
 	"io"
 	"net/http"
@@ -31,17 +30,17 @@ func run() error {
 		bin := filepath.Join(filepath.Dir(exe), "panel-admin-bootstrap")
 		return syscall.Exec(bin, []string{bin, "--state-dir", "/var/lib/hosting-panel", "--login", os.Args[2]}, os.Environ())
 	}
-	flag.Parse()
-	if flag.NArg() != 1 {
-		return fmt.Errorf("usage: panel-cli status | version | bootstrap LOGIN")
+	if len(os.Args) == 1 {
+		return menu()
 	}
-	if flag.Arg(0) == "version" {
+	if len(os.Args) == 2 && os.Args[1] == "version" {
 		fmt.Println("0.7.0")
 		return nil
 	}
-	if flag.Arg(0) != "status" {
-		return fmt.Errorf("unknown command")
-	}
+	return dispatch(os.Args[1:])
+}
+
+func status() error {
 	b, e := os.ReadFile("/etc/hosting-panel/port")
 	if e != nil {
 		return e

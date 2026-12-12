@@ -9,6 +9,7 @@ fail(){ printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 [[ $ID == ubuntu && $VERSION_ID == 24.04 && -d /run/systemd/system ]] || fail 'Ubuntu 24.04 with systemd required.'
 
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+[[ -x /usr/sbin/php-fpm8.3 ]] || fail "PHP-FPM missing; provision the managed PHP runtime before phpMyAdmin."
 
 if ! dpkg -s phpmyadmin >/dev/null 2>&1; then
     echo '[phpmyadmin] Installing phpmyadmin package...'
