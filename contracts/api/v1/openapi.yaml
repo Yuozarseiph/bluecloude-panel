@@ -1779,3 +1779,27 @@ components:
       responses:
         "200":
           description: Reloaded PHP-FPM status
+  /api/v1/admin/hosting/databases/rotate:
+    post:
+      summary: Rotate MariaDB user password for an active database
+      responses:
+        "200":
+          description: New database credentials
+  /api/v1/account/databases/rotate:
+    post:
+      summary: Rotate own MariaDB user password for an active database
+      responses:
+        "200":
+          description: New database credentials
+  /api/v1/admin/hosting/databases/export:
+    post:
+      summary: Export bounded SQL dump for an active database
+      responses:
+        "200":
+          description: SQL dump file
+  /api/v1/account/databases/export:
+    post:
+      summary: Export bounded SQL dump for own active database
+      responses:
+        "200":
+          description: SQL dump file

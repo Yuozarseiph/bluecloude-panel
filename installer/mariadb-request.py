@@ -30,33 +30,34 @@ def main() -> None:
         return
     action = req.get("action")
     account_id = req.get("account_id")
-    suffix = req.get("suffix")
+    suffix = req.get("suffix", "")
     if (
-        action not in ("create", "drop")
+        action not in ("create", "drop", "rotate", "sizes", "export")
         or not isinstance(account_id, int)
         or isinstance(account_id, bool)
-        or account_id < 1
-        or account_id > 999999999
-        or not isinstance(suffix, str)
-        or not SUFFIX_RE.match(suffix)
-        or len(f"bc_{account_id}_{suffix}") > 32
     ):
         respond({"status": "error", "error": "invalid_request"})
         return
+    if action == "sizes":
+        if account_id < 0 or account_id > 999999999:
+            respond({"status": "error", "error": "invalid_request"})
+            return
+        cmd_args = [action, str(account_id)]
+    else:
+        if (
+            account_id < 1
+            or account_id > 999999999
+            or not isinstance(suffix, str)
+            or not SUFFIX_RE.match(suffix)
+            or len(f"bc_{account_id}_{suffix}") > 32
+        ):
+            respond({"status": "error", "error": "invalid_request"})
+            return
+        cmd_args = [action, str(account_id), suffix, "--skip-quota"]
 
     env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "HOME": "/root"}
-    # Note: API already validated quota & reserved row in SQLite before calling create.
-    # Pass --skip-quota so the already-inserted row isn't double-counted.
-    cmd = [
-        "/usr/bin/python3",
-        "-I",
-        ROOT + "/installer/manage-mariadb.py",
-        action,
-        str(account_id),
-        suffix,
-        "--skip-quota",
-    ]
-    res = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, cwd="/", env=env, timeout=20)
+    cmd = ["/usr/bin/python3", "-I", ROOT + "/installer/manage-mariadb.py"] + cmd_args
+    res = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, cwd="/", env=env, timeout=60 if action == "export" else 20)
     if res.returncode != 0:
         respond({"status": "error", "error": "mariadb_operation_failed"})
         return

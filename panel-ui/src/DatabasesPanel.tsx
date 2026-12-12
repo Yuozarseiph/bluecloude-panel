@@ -4,7 +4,14 @@ import type { Identity } from './identity';
 import t from './locales/en.json';
 
 type Account = { user_id: number; login: string; enabled: boolean; max_databases: number; used_databases: number };
-type DatabaseRow = { db_name: string; user_id: number; login: string; db_user: string; state: string; created_at: number };
+type DatabaseRow = { db_name: string; user_id: number; login: string; db_user: string; state: string; created_at: number; size_bytes?: number };
+
+function formatDBSize(bytes?: number): string {
+  if (bytes === undefined || bytes < 0) return t.db_size_unavailable;
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+}
 type CreatedCredentials = { db_name: string; db_user: string; host: string; password: string };
 
 const suffixPattern = /^[a-z0-9][a-z0-9_]{0,19}$/;
@@ -32,6 +39,7 @@ export function DatabasesPanel({
   const [feedback, setFeedback] = useState({ error: '', notice: '' });
   const [created, setCreated] = useState<CreatedCredentials | null>(null);
   const [deleteTarget, setDeleteTarget] = useState('');
+  const [rotateTarget, setRotateTarget] = useState('');
   const [localRev, setLocalRev] = useState(0);
 
   const enabledAccounts = accounts.filter((a) => a.enabled);
@@ -109,6 +117,66 @@ export function DatabasesPanel({
       onChanged();
     } catch {
       setFeedback({ error: t.db_unavailable_error, notice: '' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmRotate() {
+    const target = rotateTarget;
+    setRotateTarget('');
+    if (!target || busy) return;
+    setBusy(true);
+    setFeedback({ error: '', notice: '' });
+    try {
+      const r = await fetch(`${basePath}/rotate`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal: AbortSignal.timeout(30000),
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': session.csrf_token },
+        body: JSON.stringify({ db_name: target }),
+      });
+      if (!r.ok) {
+        setFeedback({ error: t.db_unavailable_error, notice: '' });
+        return;
+      }
+      const creds = (await r.json()) as CreatedCredentials;
+      setCreated(creds);
+      setFeedback({ error: '', notice: t.db_rotated_notice });
+    } catch {
+      setFeedback({ error: t.db_unavailable_error, notice: '' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function exportDB(dbName: string) {
+    if (busy) return;
+    setBusy(true);
+    setFeedback({ error: '', notice: '' });
+    try {
+      const r = await fetch(`${basePath}/export`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        cache: 'no-store',
+        signal: AbortSignal.timeout(65000),
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': session.csrf_token },
+        body: JSON.stringify({ db_name: dbName }),
+      });
+      if (!r.ok) {
+        setFeedback({ error: t.db_export_error, notice: '' });
+        return;
+      }
+      const blob = await r.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${dbName}.sql`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      setFeedback({ error: t.db_export_error, notice: '' });
     } finally {
       setBusy(false);
     }
@@ -217,7 +285,7 @@ export function DatabasesPanel({
             <table className="w-full text-sm">
               <thead className="text-muted">
                 <tr>
-                  {[t.db_name, t.db_user, t.hosting_state, ...(admin ? [t.hosting_owner] : []), t.hosting_actions].map((h) => (
+                  {[t.db_name, t.db_user, t.db_size, t.hosting_state, ...(admin ? [t.hosting_owner] : []), t.hosting_actions].map((h) => (
                     <th key={h} scope="col" className="p-3 text-start">{h}</th>
                   ))}
                 </tr>
@@ -227,17 +295,26 @@ export function DatabasesPanel({
                   <tr key={r.db_name} className="border-t border-border">
                     <td className="p-3 break-all">{r.db_name}</td>
                     <td className="p-3 break-all text-muted">{r.db_user}</td>
+                    <td className="p-3 text-muted">{formatDBSize(r.size_bytes)}</td>
                     <td className="p-3 text-muted">{r.state}</td>
                     {admin && <td className="p-3">{r.login}</td>}
                     <td className="p-3">
-                      <button
-                        type="button"
-                        className={secondaryClass}
-                        disabled={busy}
-                        onClick={() => setDeleteTarget(r.db_name)}
-                      >
-                        {t.db_delete}
-                      </button>
+                      <div className="flex flex-wrap gap-2">
+                        {r.state === 'active' && (
+                          <>
+                            <button type="button" className={secondaryClass} disabled={busy} onClick={() => setRotateTarget(r.db_name)}>{t.db_rotate}</button>
+                            <button type="button" className={secondaryClass} disabled={busy} onClick={() => void exportDB(r.db_name)}>{t.db_export}</button>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          className={secondaryClass}
+                          disabled={busy}
+                          onClick={() => setDeleteTarget(r.db_name)}
+                        >
+                          {t.db_delete}
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
@@ -253,6 +330,15 @@ export function DatabasesPanel({
           onCancel={() => setDeleteTarget('')}
         >
           {t.db_delete_confirm} {deleteTarget}?
+        </ConfirmDialog>
+      )}
+      {rotateTarget && (
+        <ConfirmDialog
+          title={t.db_rotate}
+          onConfirm={() => void confirmRotate()}
+          onCancel={() => setRotateTarget('')}
+        >
+          {t.db_rotate_confirm} {rotateTarget}?
         </ConfirmDialog>
       )}
     </section>

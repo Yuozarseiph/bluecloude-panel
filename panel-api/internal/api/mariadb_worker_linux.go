@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"regexp"
 	"time"
@@ -21,9 +22,12 @@ type mariadbWorkerResult struct {
 	DBName   string `json:"db_name,omitempty"`
 	DBUser   string `json:"db_user,omitempty"`
 	Host     string `json:"host,omitempty"`
-	Password string `json:"password,omitempty"`
-	Dropped  bool   `json:"dropped,omitempty"`
-	Error    string `json:"error,omitempty"`
+	Password  string           `json:"password,omitempty"`
+	Dropped   bool             `json:"dropped,omitempty"`
+	Sizes     map[string]int64 `json:"sizes,omitempty"`
+	SizeBytes int64            `json:"size_bytes,omitempty"`
+	SQLBase64 string           `json:"sql_base64,omitempty"`
+	Error     string           `json:"error,omitempty"`
 }
 
 func validDBSuffix(accountID int64, suffix string) (string, bool) {
@@ -45,7 +49,11 @@ func callMariaDBWorker(ctx context.Context, action string, accountID int64, suff
 		return out, err
 	}
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(25 * time.Second))
+	deadline := 25 * time.Second
+	if action == "export" {
+		deadline = 65 * time.Second
+	}
+	_ = conn.SetDeadline(time.Now().Add(deadline))
 	req, err := json.Marshal(map[string]any{
 		"action":     action,
 		"account_id": accountID,
@@ -57,7 +65,7 @@ func callMariaDBWorker(ctx context.Context, action string, accountID int64, suff
 	if _, err := conn.Write(append(req, '\n')); err != nil {
 		return out, err
 	}
-	line, err := bufio.NewReader(conn).ReadBytes('\n')
+	line, err := bufio.NewReader(io.LimitReader(conn, 24*1024*1024)).ReadBytes('\n')
 	if err != nil {
 		return out, err
 	}

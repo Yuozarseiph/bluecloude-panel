@@ -553,5 +553,12 @@
   "php_settings_reloaded": "PHP-FPM service reloaded.",
   "php_settings_load_error": "Unable to load PHP settings.",
   "php_settings_save_error": "Failed to save PHP settings. Check bounds and account state.",
-  "php_settings_reload_error": "Failed to reload PHP-FPM service."
+  "php_settings_reload_error": "Failed to reload PHP-FPM service.",
+  "db_size": "Size",
+  "db_size_unavailable": "Unavailable",
+  "db_rotate": "Rotate password",
+  "db_rotate_confirm": "Rotate password for database user",
+  "db_rotated_notice": "Database password rotated. Save the new password now.",
+  "db_export": "Export SQL",
+  "db_export_error": "Failed to export SQL dump."
 }
