@@ -272,7 +272,16 @@ def write_fpm_config(account_name: str, home: pathlib.Path, db_path: pathlib.Pat
             os.fchmod(stream.fileno(), 0o644)
             os.fsync(stream.fileno())
         if os.path.exists("/usr/sbin/php-fpm8.3"):
-            run(["/usr/sbin/php-fpm8.3", "-t", "-y", temp])
+            res = subprocess.run(
+                ["/usr/sbin/php-fpm8.3", "-t", "-y", temp],
+                user=pw.pw_uid,
+                group=pw.pw_gid,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if res.returncode != 0:
+                die(f"PHP-FPM config validation failed: {res.stderr.strip() or res.stdout.strip()}")
         os.replace(temp, target)
     finally:
         if os.path.lexists(temp):
