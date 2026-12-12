@@ -123,6 +123,25 @@ def main() -> int:
             sysdb = tenant_query(a["db_user"], a["password"], a["db_name"], "SELECT user FROM mysql.user;")
             assert sysdb.returncode != 0, "SECURITY FAILURE: Tenant A read mysql.user!"
 
+            # Client-side commands must not execute even with a valid SQL grant.
+            # Use a private disposable marker; this direct CLI check is outside
+            # systemd's filesystem sandbox, so the binary-mode protection itself
+            # is tested rather than relying on a unit denying the write.
+            marker = pathlib.Path(tmp) / 'client-command-must-not-run'
+            imported = subprocess.run(
+                [sys.executable, '-I', str(MANAGE), 'import', str(ACCT_A), 'a_b'],
+                input=b"INSERT INTO t VALUES ('import-ok');\n", capture_output=True, timeout=60,
+            )
+            assert imported.returncode == 0, 'Valid SQL import failed'
+            probe = subprocess.run(
+                [sys.executable, '-I', str(MANAGE), 'import', str(ACCT_A), 'a_b'],
+                input=(f"\\! touch {marker}\n").encode(), capture_output=True, timeout=60,
+            )
+            assert not marker.exists(), 'Client-side command executed'
+            assert probe.returncode != 0, 'Client command input should fail'
+            assert tenant_query(a['db_user'], a['password'], a['db_name'], "SELECT v FROM t WHERE v='import-ok';").stdout.strip() == 'import-ok'
+            print('PASS: real SQL import and client-side command denial.')
+
             print(
                 f"PASS: MariaDB loopback-only (127.0.0.1:3306), escaped GRANTs, lookalike wildcard denial "
                 f"({a['db_name']} vs {lookalike_db}) and cross-tenant SQL isolation verified."

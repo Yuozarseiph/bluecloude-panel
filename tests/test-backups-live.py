@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Disposable VM only: real account files + MariaDB backup/restore through API."""
+import base64
+import getpass
+import importlib.util
+import os
+import pathlib
+import pwd
+import secrets
+import ssl
+import subprocess
+import sys
+import time
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location('helpers', ROOT / 'tests/test-gate4-home-files-live.py')
+h = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(h)
+
+
+def main():
+    if os.geteuid() != 0:
+        raise SystemExit('Run only on the disposable VM with sudo.')
+    commit = subprocess.check_output(['git', '-c', f'safe.directory={ROOT}', '-C', str(ROOT), 'rev-parse', 'HEAD'], text=True).strip()
+    if pathlib.Path('/opt/hosting-panel/current/build-manifest/git-commit').read_text().strip() != commit:
+        raise SystemExit('Deploy the matching source commit first.')
+    etc = pathlib.Path('/etc/hosting-panel')
+    if (etc / 'phase0-installed').read_text().strip() != '0.7.0':
+        raise SystemExit('v0.7.0 development VM required.')
+    port = int((etc / 'port').read_text())
+    ctx = ssl.create_default_context(cafile=str(etc / 'tls/cert.pem'))
+    admin = h.login(port, ctx, input('Administrator username [admin]: ').strip() or 'admin', getpass.getpass('Administrator password (hidden): '))
+    tag = secrets.token_hex(4)
+    login = f'qa-backup-{tag}'
+    password = secrets.token_hex(16)
+    domain = f'{login}.test'
+    db_name = None
+    actor = None
+    uid = None
+    route_created = False
+    backup_ids = []
+
+    def call(method, path, session, body=None, expected=200, csrf=True):
+        cookie, token = session or ('', '')
+        deadline = time.monotonic() + 30
+        while True:
+            code, result, _ = h.api_req(port, ctx, method, '/api/v1' + path, cookie, token if csrf else '', body)
+            if code == expected:
+                return result
+            # Only known pre-operation contention may be replayed. Never retry
+            # 503/unknown outcomes or timeouts, including a failed restore.
+            if code == 429 and result in ({'status': 'hosting_busy'}, {'status': 'file_busy'}) and time.monotonic() < deadline:
+                time.sleep(.5)
+                continue
+            raise AssertionError(f'{method} {path}: HTTP {code}, expected {expected}')
+
+    def import_sql(sql):
+        return call('POST', '/account/databases/import', actor, {'db_name': db_name, 'sql_base64': base64.b64encode(sql.encode()).decode('ascii')})
+
+    def sql_value():
+        return subprocess.check_output(['mariadb', '--batch', '--skip-column-names', '-e', 'SELECT v FROM fixture;', '--', db_name], text=True, timeout=10).strip()
+
+    try:
+        uid = call('POST', '/admin/users/create', admin, {'login': login, 'password': password, 'role': 'user'}, 201)['id']
+        call('POST', '/admin/hosting/account', admin, {'login': login, 'max_sites': 1, 'max_databases': 1})
+        actor = h.login(port, ctx, login, password)
+        call('POST', '/account/domains', actor, {'action': 'create', 'domain': domain, 'primary': True, 'mode': 'static'}, 201)
+        route_created = True
+        call('POST', '/account/home-files/op', actor, {'action': 'create', 'path': 'public_html/backup-fixture.txt', 'content': 'ORIGINAL'})
+        db = call('POST', '/account/databases/create', actor, {'suffix': 'backupqa'}, 201)
+        assert db['db_name'] == f'bc_{uid}_backupqa'
+        db_name = db['db_name']
+        import_sql("CREATE TABLE fixture(v VARCHAR(32)); INSERT INTO fixture VALUES ('ORIGINAL');")
+        assert sql_value() == 'ORIGINAL'
+        call('POST', '/account/backups/create', actor, {}, 403, csrf=False)
+        backup = call('POST', '/account/backups/create', actor, {})
+        source = backup['backup_id']
+        backup_ids.append(source)
+        assert backup['account_id'] == uid and backup['databases'] == [db_name]
+        call('POST', '/account/home-files/op', actor, {'action': 'write', 'path': 'public_html/backup-fixture.txt', 'content': 'CORRUPTED'})
+        import_sql("UPDATE fixture SET v='CORRUPTED';")
+        assert sql_value() == 'CORRUPTED'
+        result = call('POST', '/account/backups/restore', actor, {'backup_id': source})
+        assert result['restored'] and result['databases_restored'] == [db_name]
+        listing = call('GET', '/account/backups', actor)['backups']
+        backup_ids = [item['backup_id'] for item in listing]
+        assert source in backup_ids and len(backup_ids) >= 2
+        assert all(item.get('restore_eligible') is True for item in listing)
+        path = pathlib.Path('/home') / f'bcacct-{uid}' / 'public_html/backup-fixture.txt'
+        pw = pwd.getpwnam(f'bcacct-{uid}')
+        assert path.read_text() == 'ORIGINAL' and path.stat().st_uid == pw.pw_uid and path.stat().st_gid == pw.pw_gid
+        assert sql_value() == 'ORIGINAL'
+        print('PASS: API backup/restore retained source and recovery point; real file ownership and MariaDB data restored.')
+    finally:
+        # Clean only exact fixtures created by this invocation. On failure keep
+        # everything for inspection; never delete existing accounts or backups.
+        if actor is not None and sys.exc_info()[0] is None:
+            for bid in backup_ids:
+                call('POST', '/account/backups/delete', actor, {'backup_id': bid})
+            if db_name is not None:
+                call('POST', '/account/databases/delete', actor, {'db_name': db_name})
+            if route_created:
+                row = next(item for item in call('GET', '/account/domains', actor)['domains'] if item['domain'] == domain)
+                call('POST', '/account/domains', actor, {'action': 'delete', 'domain': domain, 'generation': row['generation']})
+            if uid is not None:
+                call('POST', '/admin/users/update', admin, {'id': uid, 'role': 'user', 'enabled': False})
+        print(f'QA account retained for audit/inspection: {login}')
+
+
+if __name__ == '__main__':
+    main()

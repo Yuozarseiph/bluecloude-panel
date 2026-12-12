@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Create, list, restore, and delete per-account backups (.tar.gz + SHA-256 manifest)."""
 import argparse
+import contextlib
 import fcntl
 import hashlib
 import io
@@ -9,8 +10,10 @@ import os
 import pathlib
 import pwd
 import re
+import resource
 import secrets
 import sqlite3
+import stat
 import subprocess
 import sys
 import tarfile
@@ -24,6 +27,10 @@ BACKUP_ID_RE = re.compile(r"^[0-9]{8}-[0-9]{6}-[a-f0-9]{8}$")
 MAX_FILES = 10000
 MAX_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
 MAX_RETENTION = 5
+HOME_CONFINEMENT_VERSION = 1
+MAX_MEMBERS = MAX_FILES + 64
+DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 
 
 def die(msg: str) -> None:
@@ -46,7 +53,7 @@ def validate_tar_member(member: tarfile.TarInfo) -> None:
     if not name or name.startswith("/") or "\\" in name:
         raise ValueError(f"Unsafe archive path: {member.name}")
     parts = name.split("/")
-    if any(p in ("", ".", "..") for p in parts):
+    if len(name) > 4096 or len(parts) > 33 or any(p in ("", ".", "..") for p in parts):
         raise ValueError(f"Path traversal in archive: {member.name}")
     if name != "manifest.json" and not name.startswith("files/") and not name.startswith("databases/"):
         raise ValueError(f"Unexpected archive root: {member.name}")
@@ -57,42 +64,258 @@ def verify_account_enabled(account_id: int, db_path: pathlib.Path = DATABASE) ->
         die(f"Invalid SQLite database path: {db_path}")
     with sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True) as conn:
         row = conn.execute(
-            "SELECT u.enabled FROM hosting_accounts h JOIN users u ON u.id=h.user_id WHERE h.user_id=?",
+            "SELECT u.enabled, COALESCE(l.phase,'active') FROM hosting_accounts h "
+            "JOIN users u ON u.id=h.user_id LEFT JOIN hosting_account_lifecycle l ON l.user_id=h.user_id WHERE h.user_id=?",
             (account_id,),
         ).fetchone()
-        if not row or not row[0]:
-            die(f"Enabled hosting account {account_id} required.")
-        has_db = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hosting_databases'").fetchone()
-        if not has_db:
-            return []
-        return [
-            r[0]
-            for r in conn.execute(
-                "SELECT db_name FROM hosting_databases WHERE user_id=? AND state='active' ORDER BY db_name",
-                (account_id,),
-            ).fetchall()
-        ]
+        if not row or not row[0] or row[1] != 'active':
+            die(f"Active hosting account {account_id} required.")
+        rows = conn.execute("SELECT db_name FROM hosting_databases WHERE user_id=? AND state='active' ORDER BY db_name", (account_id,)).fetchall()
+        names = [r[0] for r in rows]
+        if any(not re.fullmatch(rf"bc_{account_id}_[a-z0-9][a-z0-9_]{{0,19}}", name) for name in names):
+            die("Invalid managed database name.")
+        return names
+
+
+def private_directory(path: pathlib.Path, create: bool = True) -> None:
+    if create:
+        try:
+            path.mkdir(mode=0o700)
+        except FileExistsError:
+            pass
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_gid != 0 or stat.S_IMODE(info.st_mode) != 0o700:
+        raise ValueError("Unsafe backup directory")
 
 
 def account_dir(account_id: int) -> pathlib.Path:
-    BACKUP_BASE.mkdir(mode=0o700, exist_ok=True)
-    os.chmod(BACKUP_BASE, 0o700)
+    private_directory(BACKUP_BASE)
     d = BACKUP_BASE / f"bcacct-{account_id}"
-    d.mkdir(mode=0o700, exist_ok=True)
-    os.chmod(d, 0o700)
+    private_directory(d)
     return d
+
+
+def safe_backup_file(path: pathlib.Path) -> None:
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_gid != 0 or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600:
+        raise ValueError("Unsafe backup file")
+
+
+def archive_members(tf: tarfile.TarFile) -> list[tarfile.TarInfo]:
+    members = []
+    seen = {}
+    total = 0
+    for m in tf:
+        validate_tar_member(m)
+        name = m.name.rstrip('/')
+        if name in seen or len(members) >= MAX_MEMBERS:
+            raise ValueError("Duplicate member or archive member limit")
+        if name == 'manifest.json' and not m.isfile():
+            raise ValueError("Invalid manifest member")
+        if name.startswith('databases/') and (not m.isfile() or not re.fullmatch(r'databases/bc_[0-9]+_[a-z0-9_]+\.sql', name)):
+            raise ValueError("Invalid database member")
+        if name.startswith('files/') and '.logs' in name.split('/')[1:]:
+            raise ValueError("Private runtime log path in backup")
+        if m.size < 0 or (m.isdir() and m.size != 0):
+            raise ValueError("Invalid archive size")
+        total += m.size
+        if total > MAX_UNCOMPRESSED_BYTES:
+            raise ValueError("Archive exceeds uncompressed limit")
+        members.append(m)
+        seen[name] = m.isdir()
+    for name in seen:
+        parts = name.split('/')
+        if any(seen.get('/'.join(parts[:i])) is False for i in range(1, len(parts))):
+            raise ValueError("Archive file is also a parent directory")
+    return members
+
+
+def walk_home(tf: tarfile.TarFile, fd: int, prefix: str = "", device: int | None = None, budget: list[int] | None = None) -> None:
+    # Runs only inside the chroot, as the tenant. Pin every directory and file;
+    # lstat alone is never authorization to open a path.
+    if device is None:
+        device = os.fstat(fd).st_dev
+    if budget is None:
+        budget = [0, 0]
+    with os.scandir(fd) as entries:
+        for entry in entries:
+            name = entry.name
+            budget[0] += 1
+            if budget[0] > MAX_FILES:
+                raise ValueError("Backup exceeds entry limit")
+            if name == '.logs':
+                continue
+            info = entry.stat(follow_symlinks=False)
+            if info.st_dev != device or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
+                continue
+            relative = f"{prefix}/{name}" if prefix else name
+            if len(relative.split('/')) > 32:
+                raise ValueError("Backup exceeds directory depth")
+            child = os.open(name, DIR_FLAGS if stat.S_ISDIR(info.st_mode) else FILE_FLAGS, dir_fd=fd)
+            try:
+                actual = os.fstat(child)
+                if (actual.st_dev, actual.st_ino, stat.S_IFMT(actual.st_mode)) != (info.st_dev, info.st_ino, stat.S_IFMT(info.st_mode)):
+                    raise ValueError("Tenant tree changed during backup")
+                ti = tarfile.TarInfo('files/' + relative)
+                validate_tar_member(ti)
+                ti.mtime = int(actual.st_mtime)
+                if stat.S_ISDIR(actual.st_mode):
+                    ti.type = tarfile.DIRTYPE
+                    ti.mode = 0o750
+                    tf.addfile(ti)
+                    walk_home(tf, child, relative, device, budget)
+                else:
+                    budget[1] += actual.st_size
+                    if budget[1] > MAX_UNCOMPRESSED_BYTES:
+                        raise ValueError("Backup exceeds byte limit")
+                    ti.size = actual.st_size
+                    ti.mode = actual.st_mode & 0o777
+                    with os.fdopen(os.dup(child), 'rb') as fobj:
+                        tf.addfile(ti, fobj)
+            finally:
+                os.close(child)
+
+
+def restore_home(tf: tarfile.TarFile, root_fd: int) -> None:
+    device = os.fstat(root_fd).st_dev
+    for m in archive_members(tf):
+        if not m.name.startswith('files/'):
+            continue
+        parts = m.name.rstrip('/').split('/')[1:]
+        parent = os.dup(root_fd)
+        try:
+            directories = parts if m.isdir() else parts[:-1]
+            for part in directories:
+                try:
+                    os.mkdir(part, mode=0o750, dir_fd=parent)
+                except FileExistsError:
+                    pass
+                child = os.open(part, DIR_FLAGS, dir_fd=parent)
+                os.close(parent)
+                parent = child
+                if os.fstat(parent).st_dev != device:
+                    raise ValueError("Restore cannot cross filesystem boundary")
+            if m.isdir():
+                continue
+            name = parts[-1]
+            try:
+                info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+                if not stat.S_ISREG(info.st_mode) or info.st_dev != device:
+                    raise ValueError("Unsafe restore destination")
+            except FileNotFoundError:
+                pass
+            temp_name = '.rst-' + secrets.token_hex(16)
+            fd = os.open(temp_name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=parent)
+            try:
+                with os.fdopen(fd, 'wb') as out, tf.extractfile(m) as src:
+                    while chunk := src.read(65536):
+                        out.write(chunk)
+                    out.flush()
+                    os.fchmod(out.fileno(), m.mode & 0o644 or 0o600)
+                os.replace(temp_name, name, src_dir_fd=parent, dst_dir_fd=parent)
+            finally:
+                try:
+                    os.unlink(temp_name, dir_fd=parent)
+                except FileNotFoundError:
+                    pass
+        finally:
+            os.close(parent)
+
+
+def isolated_home(home: pathlib.Path, uid: int, gid: int, archive_fd: int, restore: bool) -> None:
+    """Only the archive descriptor is carried across the chroot boundary.
+
+    Parent remains privileged for MariaDB and private archive publication;
+    it never reads or modifies tenant content itself.
+    """
+    home_fd = os.open(home, DIR_FLAGS)
+    try:
+        info = os.fstat(home_fd)
+        if uid < 1000 or gid < 1000 or info.st_uid != 0 or info.st_gid != gid or stat.S_IMODE(info.st_mode) != 0o750:
+            raise ValueError("Unsafe managed home")
+        fcntl.flock(home_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        pid = os.fork()
+        if pid == 0:
+            try:
+                # No host-directory, DB, or worker socket descriptors survive.
+                for name in os.listdir('/proc/self/fd'):
+                    fd = int(name)
+                    if fd > 2 and fd not in (home_fd, archive_fd):
+                        try:
+                            os.close(fd)
+                        except OSError:
+                            pass
+                null = os.open('/dev/null', os.O_RDWR | os.O_CLOEXEC)
+                for fd in (0, 1, 2):
+                    os.dup2(null, fd)
+                if null > 2:
+                    os.close(null)
+                os.fchdir(home_fd)
+                os.chroot('.')
+                os.chdir('/')
+                os.setgroups([])
+                os.setgid(gid)
+                os.setuid(uid)
+                os.umask(0o027)
+                with os.fdopen(os.dup(archive_fd), 'rb' if restore else 'wb') as stream:
+                    with tarfile.open(fileobj=stream, mode='r:gz' if restore else 'w:') as tf:
+                        if restore:
+                            restore_home(tf, home_fd)
+                        else:
+                            walk_home(tf, home_fd)
+                os._exit(0)
+            except BaseException:
+                os._exit(1)
+        _, status = os.waitpid(pid, 0)
+        if status != 0:
+            raise ValueError("Confined home backup/restore failed; inspect tenant permissions or concurrent changes")
+    finally:
+        os.close(home_fd)
+
+
+def account_home(account_id: int) -> tuple[pathlib.Path, int, int] | None:
+    name = f'bcacct-{account_id}'
+    home = pathlib.Path('/home') / name
+    if not os.path.lexists(home):
+        return None
+    pw = pwd.getpwnam(name)
+    registry = pathlib.Path('/var/lib/hosting-panel-homes') / f'{account_id}.json'
+    private_directory(registry.parent, False)
+    safe_backup_file(registry)
+    if pw.pw_dir != str(home) or json.loads(registry.read_text(encoding='ascii')) != {"user_id": account_id, "uid": pw.pw_uid, "gid": pw.pw_gid}:
+        raise ValueError("Unexpected managed home identity")
+    return home, pw.pw_uid, pw.pw_gid
+
+
+def prune_backups(account_id: int, protected: set[str] | None = None) -> None:
+    protected = protected or set()
+    # Legacy archives may have been collected as root. Do not silently restore
+    # or automatically discard them; keep them private for operator review.
+    existing = [item for item in list_backups(account_id) if item['restore_eligible']]
+    keep = set(protected)
+    for item in existing:
+        if len(keep) < MAX_RETENTION:
+            keep.add(item['backup_id'])
+    for item in existing:
+        if item['backup_id'] not in keep:
+            delete_backup(account_id, item['backup_id'])
 
 
 def list_backups(account_id: int) -> list[dict]:
     d = BACKUP_BASE / f"bcacct-{account_id}"
-    if not d.is_dir() or d.is_symlink():
+    if not os.path.lexists(d):
         return []
+    private_directory(BACKUP_BASE, False)
+    private_directory(d, False)
     items = []
     for p in d.iterdir():
         if p.suffix == ".json" and not p.is_symlink() and BACKUP_ID_RE.match(p.stem):
             try:
+                safe_backup_file(p)
+                safe_backup_file(d / f"{p.stem}.tar.gz")
                 m = json.loads(p.read_text(encoding="utf-8"))
                 if m.get("account_id") == account_id and m.get("backup_id") == p.stem:
+                    m["restore_eligible"] = m.get("home_confinement") == HOME_CONFINEMENT_VERSION
                     items.append(m)
             except Exception:
                 pass
@@ -101,15 +324,33 @@ def list_backups(account_id: int) -> list[dict]:
 
 
 def run_sql(sql: str) -> None:
-    res = subprocess.run(["mariadb", "--batch", "--skip-column-names"], input=sql, text=True, capture_output=True, check=False)
+    res = subprocess.run(["mariadb", "--batch", "--skip-column-names"], input=sql, text=True, capture_output=True, timeout=15, check=False)
     if res.returncode != 0:
-        die(f"MariaDB command failed: {res.stderr.strip() or res.stdout.strip()}")
+        die(f"MariaDB administrative command failed (exit {res.returncode}).")
 
 
-def create_backup(account_id: int) -> dict:
+def bounded_dump(db_name: str, remaining: int) -> bytes:
+    if remaining <= 0:
+        raise ValueError("Backup exceeds uncompressed limit")
+    # Bound output on disk while the dump is running, not after buffering it
+    # in RAM. The subprocess is single-purpose and cannot grow either file.
+    def cap_output():
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+        resource.setrlimit(resource.RLIMIT_FSIZE, (remaining + 1, remaining + 1))
+    with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
+        result = subprocess.run(
+            ["mariadb-dump", "--single-transaction", "--routines", "--triggers", "--no-tablespaces", "--quick", "--", db_name],
+            stdin=subprocess.DEVNULL, stdout=output, stderr=errors, preexec_fn=cap_output, timeout=45, check=False,
+        )
+        if result.returncode or os.fstat(output.fileno()).st_size > remaining:
+            raise ValueError("Database dump failed or exceeds backup size limit")
+        output.seek(0)
+        return output.read(remaining + 1)
+
+
+def create_backup(account_id: int, prune: bool = True) -> dict:
     active_dbs = verify_account_enabled(account_id)
-    acct_name = f"bcacct-{account_id}"
-    home = pathlib.Path("/home") / acct_name
+    home = account_home(account_id)
     bdir = account_dir(account_id)
     backup_id = time.strftime("%Y%m%d-%H%M%S", time.gmtime()) + "-" + secrets.token_hex(4)
     created_at = int(time.time())
@@ -122,50 +363,34 @@ def create_backup(account_id: int) -> dict:
         dumped_dbs: list[str] = []
 
         with tarfile.open(tar_tmp, "w:gz") as tf:
-            if home.is_dir() and not home.is_symlink():
-                for root, dirs, files in os.walk(home, followlinks=False):
-                    dirs[:] = [dn for dn in sorted(dirs) if dn != ".logs" and not (pathlib.Path(root) / dn).is_symlink()]
-                    rel_root = pathlib.Path(root).relative_to(home)
-                    if str(rel_root) != ".":
-                        ti = tarfile.TarInfo(f"files/{rel_root.as_posix()}")
-                        ti.type = tarfile.DIRTYPE
-                        ti.mode = 0o750
-                        tf.addfile(ti)
-                    for fn in sorted(files):
-                        fp = pathlib.Path(root) / fn
-                        if fp.is_symlink() or not fp.is_file():
-                            continue
-                        st = fp.lstat()
-                        file_count += 1
-                        total_bytes += st.st_size
-                        if file_count > MAX_FILES or total_bytes > MAX_UNCOMPRESSED_BYTES:
-                            die("Backup exceeds file count or 64 MiB uncompressed limit.")
-                        rel = (rel_root / fn).as_posix() if str(rel_root) != "." else fn
-                        ti = tarfile.TarInfo(f"files/{rel}")
-                        ti.size = st.st_size
-                        ti.mode = st.st_mode & 0o777
-                        ti.mtime = int(st.st_mtime)
-                        with fp.open("rb") as fobj:
-                            tf.addfile(ti, fobj)
+            if home is not None:
+                with tempfile.TemporaryFile() as home_archive:
+                    isolated_home(*home, home_archive.fileno(), False)
+                    home_archive.seek(0)
+                    with tarfile.open(fileobj=home_archive, mode='r:') as source:
+                        for ti in archive_members(source):
+                            if not ti.name.startswith('files/'):
+                                raise ValueError("Unexpected confined archive member")
+                            if ti.isfile():
+                                total_bytes += ti.size
+                                file_count += 1
+                                with source.extractfile(ti) as fobj:
+                                    tf.addfile(ti, fobj)
+                            else:
+                                tf.addfile(ti)
 
             for db_name in active_dbs:
-                res = subprocess.run(
-                    ["mariadb-dump", "--single-transaction", "--routines", "--triggers", "--no-tablespaces", "--quick", "--", db_name],
-                    stdin=subprocess.DEVNULL, capture_output=True, timeout=45, check=False,
-                )
-                if res.returncode != 0:
-                    die(f"Failed to dump database {db_name}: {res.stderr.decode('utf-8', 'replace').strip()}")
-                total_bytes += len(res.stdout)
-                if total_bytes > MAX_UNCOMPRESSED_BYTES:
-                    die("Backup exceeds 64 MiB uncompressed limit.")
+                raw = bounded_dump(db_name, MAX_UNCOMPRESSED_BYTES - total_bytes)
+                total_bytes += len(raw)
                 ti = tarfile.TarInfo(f"databases/{db_name}.sql")
-                ti.size = len(res.stdout)
+                ti.size = len(raw)
                 ti.mode = 0o600
-                tf.addfile(ti, io.BytesIO(res.stdout))
+                tf.addfile(ti, io.BytesIO(raw))
                 dumped_dbs.append(db_name)
 
             meta_raw = json.dumps({
                 "backup_id": backup_id,
+                "home_confinement": HOME_CONFINEMENT_VERSION,
                 "account_id": account_id,
                 "created_at": created_at,
                 "files_count": file_count,
@@ -176,10 +401,13 @@ def create_backup(account_id: int) -> dict:
             ti.mode = 0o600
             tf.addfile(ti, io.BytesIO(meta_raw))
 
+        with tarfile.open(tar_tmp, "r:gz") as check:
+            archive_members(check)
         digest = sha256_file(tar_tmp)
         size_bytes = tar_tmp.stat().st_size
         manifest = {
             "backup_id": backup_id,
+            "home_confinement": HOME_CONFINEMENT_VERSION,
             "account_id": account_id,
             "created_at": created_at,
             "size_bytes": size_bytes,
@@ -203,13 +431,8 @@ def create_backup(account_id: int) -> dict:
         os.chmod(stage_json, 0o600)
         os.replace(stage_json, final_json)
 
-    existing = list_backups(account_id)
-    for old in existing[MAX_RETENTION:]:
-        oid = old["backup_id"]
-        for ext in (".tar.gz", ".json"):
-            p = bdir / f"{oid}{ext}"
-            if p.exists() and not p.is_symlink():
-                p.unlink()
+    if prune:
+        prune_backups(account_id, {backup_id})
     return manifest
 
 
@@ -220,56 +443,42 @@ def restore_backup(account_id: int, backup_id: str) -> dict:
     bdir = account_dir(account_id)
     tar_path = bdir / f"{backup_id}.tar.gz"
     json_path = bdir / f"{backup_id}.json"
-    if not tar_path.is_file() or not json_path.is_file():
-        die("Backup not found.")
+    safe_backup_file(tar_path)
+    safe_backup_file(json_path)
     manifest = json.loads(json_path.read_text(encoding="utf-8"))
-    if manifest.get("account_id") != account_id or sha256_file(tar_path) != manifest.get("sha256"):
+    if manifest.get("account_id") != account_id or manifest.get("backup_id") != backup_id or sha256_file(tar_path) != manifest.get("sha256"):
         die("Backup integrity check failed.")
 
+    if manifest.get("home_confinement") != HOME_CONFINEMENT_VERSION:
+        die("Legacy backup requires operator review; automatic restore is disabled.")
     with tarfile.open(tar_path, "r:gz") as tf:
-        members = tf.getmembers()
-        total = 0
-        if len(members) > MAX_FILES + 64:
-            die("Archive exceeds member limit.")
-        for m in members:
-            validate_tar_member(m)
-            total += m.size
-            if total > MAX_UNCOMPRESSED_BYTES:
-                die("Archive exceeds uncompressed limit.")
+        members = archive_members(tf)
+        inner = next((m for m in members if m.name == 'manifest.json'), None)
+        if inner is None or inner.size > 65536:
+            die("Backup manifest member is missing or invalid.")
+        with tf.extractfile(inner) as meta_file:
+            meta = json.load(meta_file)
+        if (meta.get('home_confinement'), meta.get('account_id'), meta.get('backup_id')) != (HOME_CONFINEMENT_VERSION, account_id, backup_id):
+            die("Backup internal manifest does not match the selected account and format.")
+    if any(m.name.startswith('databases/') and m.name[len('databases/'):-4] not in active_dbs for m in members):
+        die("Backup contains a database no longer owned and active.")
+    file_members = [m for m in members if m.name.startswith('files/')]
+    home = account_home(account_id) if file_members else None
+    if file_members and home is None:
+        die("Account home is not provisioned.")
 
-    # Pre-restore recovery snapshot before mutating files or databases.
-    create_backup(account_id)
-
-    acct_name = f"bcacct-{account_id}"
-    pw = pwd.getpwnam(acct_name)
-    home = pathlib.Path("/home") / acct_name
-    files_restored = 0
+    # Do not let retention remove the selected source or the recovery point.
+    # If restore fails, leave both and defer pruning to a later successful backup.
+    recovery = create_backup(account_id, prune=False)
+    if home is not None:
+        with tar_path.open('rb') as source:
+            isolated_home(*home, source.fileno(), True)
+    files_restored = sum(m.isfile() for m in file_members)
     dbs_restored: list[str] = []
 
     with tarfile.open(tar_path, "r:gz") as tf:
         for m in tf.getmembers():
-            if m.name.startswith("files/"):
-                rel = m.name[len("files/"):].rstrip("/")
-                if not rel:
-                    continue
-                dest = home / rel
-                if m.isdir():
-                    dest.mkdir(parents=True, exist_ok=True)
-                    os.chown(dest, pw.pw_uid, pw.pw_gid)
-                    os.chmod(dest, 0o750)
-                elif m.isfile():
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    fobj = tf.extractfile(m)
-                    if fobj is not None:
-                        data = fobj.read()
-                        fd, tmpf = tempfile.mkstemp(prefix=".rst-", dir=dest.parent)
-                        with os.fdopen(fd, "wb") as out:
-                            out.write(data)
-                        os.chown(tmpf, pw.pw_uid, pw.pw_gid)
-                        os.chmod(tmpf, m.mode & 0o644 or 0o644)
-                        os.replace(tmpf, dest)
-                        files_restored += 1
-            elif m.name.startswith("databases/") and m.name.endswith(".sql") and m.isfile():
+            if m.name.startswith("databases/") and m.name.endswith(".sql") and m.isfile():
                 db_name = m.name[len("databases/"):-4]
                 if db_name not in active_dbs:
                     continue
@@ -281,22 +490,28 @@ def restore_backup(account_id: int, backup_id: str) -> dict:
                 alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
                 tmp_pw = "".join(secrets.choice(alphabet) for _ in range(32))
                 escaped_db = db_name.replace("_", r"\_")
-                run_sql(
-                    f"CREATE USER '{tmp_user}'@'localhost' IDENTIFIED BY '{tmp_pw}';\n"
-                    f"GRANT ALL PRIVILEGES ON `{escaped_db}`.* TO '{tmp_user}'@'localhost';\n"
-                    "FLUSH PRIVILEGES;\n"
-                )
                 try:
-                    res = subprocess.run(
-                        ["mariadb", "--batch", "--local-infile=0", "-u", tmp_user, f"-p{tmp_pw}", db_name],
-                        input=raw_sql, capture_output=True, timeout=55, check=False,
+                    run_sql(
+                        f"CREATE USER '{tmp_user}'@'localhost' IDENTIFIED BY '{tmp_pw}';\n"
+                        f"GRANT ALL PRIVILEGES ON `{escaped_db}`.* TO '{tmp_user}'@'localhost';\n"
+                        "FLUSH PRIVILEGES;\n"
                     )
+                    # --binary-mode disables client-side commands in batch input.
+                    # Use a private option file rather than a password in argv.
+                    with tempfile.NamedTemporaryFile(mode='w', encoding='ascii') as options:
+                        options.write(f"[client]\nuser={tmp_user}\npassword={tmp_pw}\n")
+                        options.flush()
+                        res = subprocess.run(
+                            ["mariadb", f"--defaults-file={options.name}", "--batch", "--binary-mode", "--local-infile=0", "--protocol=socket", db_name],
+                            input=raw_sql, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=55, check=False,
+                        )
                     if res.returncode != 0:
                         die(f"Database restore failed for {db_name}")
                     dbs_restored.append(db_name)
                 finally:
                     run_sql(f"DROP USER IF EXISTS '{tmp_user}'@'localhost';\nFLUSH PRIVILEGES;\n")
 
+    prune_backups(account_id, {backup_id, recovery["backup_id"]})
     return {"restored": True, "backup_id": backup_id, "files_restored": files_restored, "databases_restored": dbs_restored}
 
 
@@ -304,11 +519,30 @@ def delete_backup(account_id: int, backup_id: str) -> dict:
     if not BACKUP_ID_RE.match(backup_id):
         die("Invalid backup ID.")
     bdir = BACKUP_BASE / f"bcacct-{account_id}"
+    if not os.path.lexists(bdir):
+        return {"deleted": True, "backup_id": backup_id}
+    private_directory(BACKUP_BASE, False)
+    private_directory(bdir, False)
     for ext in (".tar.gz", ".json"):
         p = bdir / f"{backup_id}{ext}"
-        if p.exists() and not p.is_symlink():
+        if os.path.lexists(p):
+            safe_backup_file(p)
             p.unlink()
     return {"deleted": True, "backup_id": backup_id}
+
+
+@contextlib.contextmanager
+def backup_lock(account_id: int):
+    d = account_dir(account_id)
+    fd = os.open(d / '.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_gid != 0 or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600:
+            raise ValueError("Unsafe backup lock")
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+    finally:
+        os.close(fd)
 
 
 def run_scheduled(db_path: pathlib.Path = DATABASE) -> dict:
@@ -320,16 +554,22 @@ def run_scheduled(db_path: pathlib.Path = DATABASE) -> dict:
         aids = [int(r[0]) for r in conn.execute("SELECT h.user_id FROM hosting_accounts h JOIN users u ON u.id=h.user_id WHERE u.enabled=1" + lc_sql + " ORDER BY h.user_id").fetchall()]
     report = {"backed_up": [], "busy": [], "failed": []}
     for aid in aids:
-        fd = os.open(LOCK, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+        fd = os.open(LOCK, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK)
         try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1 or info.st_mode & 0o022:
+                raise ValueError("Unsafe hosting lock")
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 report["busy"].append(aid)
                 continue
             try:
-                create_backup(aid)
+                with backup_lock(aid):
+                    create_backup(aid)
                 report["backed_up"].append(aid)
+            except BlockingIOError:
+                report["busy"].append(aid)
             except (Exception, SystemExit) as exc:
                 report["failed"].append({"account_id": aid, "error": str(exc)})
         finally:
@@ -353,12 +593,14 @@ def main() -> int:
         die("Invalid account ID.")
     if args.action == "list":
         print(json.dumps({"backups": list_backups(args.account_id)}))
-    elif args.action == "create":
-        print(json.dumps(create_backup(args.account_id)))
-    elif args.action == "restore":
-        print(json.dumps(restore_backup(args.account_id, args.backup_id)))
-    elif args.action == "delete":
-        print(json.dumps(delete_backup(args.account_id, args.backup_id)))
+    else:
+        with backup_lock(args.account_id):
+            if args.action == "create":
+                print(json.dumps(create_backup(args.account_id)))
+            elif args.action == "restore":
+                print(json.dumps(restore_backup(args.account_id, args.backup_id)))
+            elif args.action == "delete":
+                print(json.dumps(delete_backup(args.account_id, args.backup_id)))
     return 0
 
 

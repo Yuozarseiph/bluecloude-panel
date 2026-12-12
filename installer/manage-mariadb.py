@@ -10,6 +10,7 @@ import secrets
 import sqlite3
 import subprocess
 import sys
+import tempfile
 
 DEFAULT_DB = pathlib.Path("/var/lib/hosting-panel/panel.sqlite3")
 SUFFIX_RE = re.compile(r"^[a-z0-9][a-z0-9_]{0,19}$")
@@ -45,7 +46,7 @@ def run_sql(sql: str) -> str:
         check=False,
     )
     if res.returncode != 0:
-        die(f"MariaDB command failed: {res.stderr.strip() or res.stdout.strip()}")
+        die(f"MariaDB administrative command failed (exit {res.returncode}).")
     return res.stdout
 
 
@@ -153,23 +154,25 @@ def main() -> int:
         tmp_user = f"bc_imp_{secrets.token_hex(6)}"
         tmp_pw = generate_password()
         escaped_db = ident.replace("_", r"\_")
-        run_sql(
-            f"CREATE USER '{tmp_user}'@'localhost' IDENTIFIED BY '{tmp_pw}';\n"
-            f"GRANT ALL PRIVILEGES ON `{escaped_db}`.* TO '{tmp_user}'@'localhost';\n"
-            "FLUSH PRIVILEGES;\n"
-        )
         try:
-            res = subprocess.run(
-                ["mariadb", "--batch", "--local-infile=0", "-u", tmp_user, f"-p{tmp_pw}", ident],
-                input=raw_sql,
-                capture_output=True,
-                timeout=55,
-                check=False,
+            run_sql(
+                f"CREATE USER '{tmp_user}'@'localhost' IDENTIFIED BY '{tmp_pw}';\n"
+                f"GRANT ALL PRIVILEGES ON `{escaped_db}`.* TO '{tmp_user}'@'localhost';\n"
+                "FLUSH PRIVILEGES;\n"
             )
+            # In noninteractive mode --binary-mode disables client-side commands
+            # (including system/source). SQL grants alone do not sandbox a client.
+            with tempfile.NamedTemporaryFile(mode='w', encoding='ascii') as options:
+                options.write(f"[client]\nuser={tmp_user}\npassword={tmp_pw}\n")
+                options.flush()
+                res = subprocess.run(
+                    ["mariadb", f"--defaults-file={options.name}", "--batch", "--binary-mode", "--local-infile=0", "--protocol=socket", ident],
+                    input=raw_sql, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=55, check=False,
+                )
         finally:
             run_sql(f"DROP USER IF EXISTS '{tmp_user}'@'localhost';\nFLUSH PRIVILEGES;\n")
         if res.returncode != 0:
-            die(f"SQL import failed: {res.stderr.decode('utf-8', 'replace').strip()[:200]}")
+            die("SQL import failed.")
         print(json.dumps({"db_name": ident, "imported_bytes": len(raw_sql)}))
         return 0
 

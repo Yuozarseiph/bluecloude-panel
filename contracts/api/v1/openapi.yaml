@@ -1820,34 +1820,38 @@ components:
       summary: List per-account backups
       responses:
         "200":
-          description: Backup list
+          description: Backup list including restore_eligible (false for legacy archives requiring operator review)
   /api/v1/account/backups:
     get:
       summary: List own account backups
       responses:
         "200":
-          description: Backup list
+          description: Backup list including restore_eligible (false for legacy archives requiring operator review)
   /api/v1/admin/hosting/backups/create:
     post:
-      summary: Create atomic per-account backup
+      summary: Create per-account backup with atomic archive publication
+      description: Home files are collected as the confined tenant identity and database dumps are bounded. Live application writes are not quiesced.
       responses:
         "200":
           description: Backup manifest
   /api/v1/account/backups/create:
     post:
       summary: Create own account backup
+      description: Home files are collected as the confined tenant identity and database dumps are bounded. Live application writes are not quiesced.
       responses:
         "200":
           description: Backup manifest
   /api/v1/admin/hosting/backups/restore:
     post:
       summary: Restore per-account backup with pre-restore snapshot
+      description: Restores archived files and database objects in place, not a transactional whole-account replacement. Existing files not present in the archive are retained. The source and new recovery point are preserved during the restore. Legacy archives require operator review and are not automatically restored.
       responses:
         "200":
           description: Restore result
   /api/v1/account/backups/restore:
     post:
       summary: Restore own account backup with pre-restore snapshot
+      description: Restores archived files and database objects in place, not a transactional whole-account replacement. Existing files not present in the archive are retained. The source and new recovery point are preserved during the restore. Legacy archives require operator review and are not automatically restored.
       responses:
         "200":
           description: Restore result

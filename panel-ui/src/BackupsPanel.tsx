@@ -4,7 +4,7 @@ import type {Identity} from './identity';
 import t from './locales/en.json';
 
 type Account={user_id:number;login:string;enabled:boolean};
-type BackupItem={backup_id:string;account_id:number;created_at:number;size_bytes:number;files_count:number;databases:string[]};
+type BackupItem={backup_id:string;account_id:number;created_at:number;size_bytes:number;files_count:number;databases:string[];restore_eligible?:boolean};
 
 function formatBytes(b:number):string{
  if(b<1024)return `${b} B`;
@@ -49,7 +49,7 @@ export function BackupsPanel({session,admin,accounts,revision}:{session:Identity
 
  async function confirmRestore(){
   const id=restoreTarget;setRestoreTarget('');
-  if(!id||busy)return;
+  if(!id||busy||!items.some(b=>b.backup_id===id&&b.restore_eligible===true))return;
   setBusy(true);setFb({error:'',notice:''});
   const url=admin?'/api/v1/admin/hosting/backups/restore':'/api/v1/account/backups/restore';
   try{
@@ -79,7 +79,7 @@ export function BackupsPanel({session,admin,accounts,revision}:{session:Identity
   </div>
   {admin&&<div className="mt-4 max-w-xs"><RolePicker label={t.php_settings_account} value={accountId} onChange={setAccountId} options={accounts.map(a=>({value:String(a.user_id),label:a.login}))} disabled={busy}/></div>}
   <div className="mt-4"><Feedback {...fb}/></div>
-  {items.length===0?<p className="mt-3 text-sm text-muted">{t.backup_empty}</p>:<div className="mt-3 overflow-x-auto"><table className="w-full text-sm"><thead className="text-muted"><tr>{[t.backup_id,t.backup_created_at,t.backup_size,t.backup_databases,t.hosting_actions].map(h=><th key={h} scope="col" className="p-3 text-start">{h}</th>)}</tr></thead><tbody>{items.map(b=><tr key={b.backup_id} className="border-t border-border"><td className="p-3 font-mono text-xs">{b.backup_id}</td><td className="p-3 text-muted">{new Date(b.created_at*1000).toLocaleString()}</td><td className="p-3 text-muted">{formatBytes(b.size_bytes)}</td><td className="p-3 text-muted">{b.databases.length}</td><td className="p-3"><div className="flex flex-wrap gap-2"><button type="button" className={secondaryClass} disabled={busy} onClick={()=>setRestoreTarget(b.backup_id)}>{t.backup_restore}</button><button type="button" className={secondaryClass} disabled={busy} onClick={()=>setDeleteTarget(b.backup_id)}>{t.backup_delete}</button></div></td></tr>)}</tbody></table></div>}
+  {items.length===0?<p className="mt-3 text-sm text-muted">{t.backup_empty}</p>:<div className="mt-3 overflow-x-auto"><table className="w-full text-sm"><thead className="text-muted"><tr>{[t.backup_id,t.backup_created_at,t.backup_size,t.backup_databases,t.hosting_actions].map(h=><th key={h} scope="col" className="p-3 text-start">{h}</th>)}</tr></thead><tbody>{items.map(b=><tr key={b.backup_id} className="border-t border-border"><td className="p-3 font-mono text-xs">{b.backup_id}</td><td className="p-3 text-muted">{new Date(b.created_at*1000).toLocaleString()}</td><td className="p-3 text-muted">{formatBytes(b.size_bytes)}</td><td className="p-3 text-muted">{b.databases.length}</td><td className="p-3"><div className="flex flex-wrap gap-2"><button type="button" className={secondaryClass} disabled={busy||b.restore_eligible!==true} onClick={()=>setRestoreTarget(b.backup_id)}>{t.backup_restore}</button>{b.restore_eligible!==true&&<span className="self-center text-xs text-muted">{t.backup_legacy_review}</span>}<button type="button" className={secondaryClass} disabled={busy} onClick={()=>setDeleteTarget(b.backup_id)}>{t.backup_delete}</button></div></td></tr>)}</tbody></table></div>}
   {restoreTarget&&<ConfirmDialog title={t.backup_restore} onConfirm={()=>void confirmRestore()} onCancel={()=>setRestoreTarget('')}>{t.backup_restore_confirm} {restoreTarget}?</ConfirmDialog>}
   {deleteTarget&&<ConfirmDialog title={t.backup_delete} onConfirm={()=>void confirmDelete()} onCancel={()=>setDeleteTarget('')}>{t.backup_delete_confirm} {deleteTarget}?</ConfirmDialog>}
  </section>;

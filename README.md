@@ -2,7 +2,7 @@
 
 A lightweight, self-hosted web hosting control panel built with Go and React.
 
-**Development target:** v0.6.0 (not release-ready). Last revision-confirmed owner-reported installation: v0.6.0 at `f1c064e`, with the full acceptance gate still open. The 0.6.0 source includes native domain lifecycle, interrupted-operation recovery and retirement of unused shared account PHP runtimes. The administrator account table supports search, login-status filtering, ten-row pagination and loading existing account settings into the edit form. Login status is not hosting suspension. See `PLAN.md` for evidence and [the candidate VM runbook](docs/0.6.0-vm-acceptance.md) for the applicable install, upgrade and test commands.
+**Current development checkpoint:** v0.7.0, SQLite schema v11, independent agent 0.2.0. The supplied `85e042a` export includes native domains, account lifecycle, account resource readback/reconciliation, PHP settings, MariaDB management, loopback-only phpMyAdmin and scheduled account backups. PLAN.md records earlier Ubuntu acceptance at v0.7.0; this is not production release sign-off. The current backup/SQL hardening increment requires matching VM acceptance. See [DEVELOPMENT.md](DEVELOPMENT.md) for the current operator workflow and [ADR 0026](docs/adr/0026-backup-and-sql-client-confinement.md) for the backup safety and recovery boundaries.
 
 The unprivileged Go HTTPS API embeds a React interface and communicates with a separate privileged Go agent using a Unix socket. SQLite stores identity state outside the release directory. No PHP, Laravel, Composer, Nginx or Apache is required for the panel itself.
 
@@ -25,9 +25,9 @@ Use a clean committed development checkout; do not install on the working VM.
 sudo env BLUECLOUDE_DEVELOPMENT_VM=1 bash installer/install.sh
 ```
 
-The installer builds unprivileged with pinned Go 1.27.5 and Node v22.24.0, initializes SQLite schema v10 and asks for the first administrator username and password. Choose a password at least 15 characters long and no more than 256 UTF-8 bytes. The default HTTPS port is 8443. Keep the panel loopback-only.
+The installer builds unprivileged with pinned Go 1.27.5 and Node v22.24.0, initializes SQLite schema v11 and asks for the first administrator username and password. Choose a password at least 15 characters long and no more than 256 UTF-8 bytes. The default HTTPS port is 8443. Keep the panel loopback-only.
 
-## Upgrade from v0.5.27 (disposable clone only)
+## Upgrade from v0.5.27 or v0.6.0; refresh v0.7.0 (disposable clone only)
 
 Retain a disposable WordPress fixture and take an independent backup/checkpoint first. From the regular SSH user, on a clean committed development checkout:
 
@@ -35,7 +35,7 @@ Retain a disposable WordPress fixture and take an independent backup/checkpoint 
 BLUECLOUDE_DEVELOPMENT_VM=1 bash installer/update.sh
 ```
 
-This path builds the exact commit, verifies artifacts before stopping workers, and takes a cold SQLite snapshot before schema v8 to v10 activation. A running v0.6.0 rebuilds and deploys a different committed revision without a version bump, with the reviewed v9-to-v10 or v10-to-v10 ledger path. The identical deployed revision only reconciles hosting. Refresh retains the previous artifact directory and a cold database backup; use a disposable VM checkpoint before updating. Never overwrite an installed database with an old snapshot as an automatic downgrade. See [the candidate VM runbook](docs/0.6.0-vm-acceptance.md).
+This path builds the exact commit, verifies artifacts before stopping workers, and takes a cold SQLite snapshot before activating the reviewed schema-v11 ledger. A running v0.7.0 rebuilds and deploys a different committed revision without a version bump; the identical revision only reconciles hosting. Refresh retains the previous artifact directory and a cold database backup; use a disposable VM checkpoint before updating. Never overwrite an installed database with an old snapshot as an automatic downgrade. Use the current commands in DEVELOPMENT.md; the historical v0.6.0 runbook documents earlier acceptance fixtures.
 
 ## Access
 

@@ -1,6 +1,6 @@
 # BlueCloude — Development workflow and AI handoff
 
-Last handoff: 2026-12-12. Owner requested a pause in development after the resource-readback patch. This document records the established workflow; it does not authorize a release or further changes while paused.
+Last handoff: 2026-12-12, resumed from the supplied source export `85e042a`. This document records the established workflow and current development checkpoint; it does not authorize a production release. The prior handoff was absent from the new export, so the owner-approved commands were recovered from the previously delivered documentation. Review any newer local copy before replacement.
 
 ## 1. Instructions for future AI assistants and contributors
 
@@ -10,7 +10,7 @@ Last handoff: 2026-12-12. Owner requested a pause in development after the resou
 - Deliver only new/changed files as individual downloads with exact root-relative placement paths, plus a ZIP whose contents can be extracted directly into the repository root. No extra enclosing directory. Label cumulative versus incremental patches and their baseline. Do not include secrets, live database files, dependency caches or build outputs in source patches.
 - Keep build, deployment and tests separate. Do not add test execution to the build/install/update workflow. Run standalone checks where possible, then provide the owner with applicable Linux commands. Do not claim a test passed if it was skipped, mocked, interrupted, or not run. Distinguish local evidence from actual Ubuntu acceptance.
 - Use the existing Linux installation by default. The project is currently a development candidate, not an approved production release. The opt-in `BLUECLOUDE_DEVELOPMENT_VM=1` is only for a disposable Ubuntu 24.04 LTS test VM or snapshot. Take a checkpoint before deploying a new migration or running fault-injection/live QA tests. Do not run overlapping updaters or destructive tests on production.
-- Update `PLAN.md` with verified progress, source revision, remaining blockers and unrun acceptance gates. Do not bump version strings merely to claim a milestone. The owner wants the complete path through v0.7.0; the scope of v0.7 itself must be defined and its gates passed, not assumed complete.
+- Update `PLAN.md` with verified progress, source revision, remaining blockers and unrun acceptance gates. Do not bump version strings merely to claim a milestone. The source carries v0.7.0 markers; earlier acceptance evidence is in PLAN.md. Full production acceptance remains open. Do not invent a next release number or bypass remaining gates.
 - Never disclose or record administrator passwords, session tokens or private keys in documentation or logs. Owner enters interactive credentials locally.
 
 ## 2. Environment and current baseline
@@ -21,8 +21,8 @@ Last handoff: 2026-12-12. Owner requested a pause in development after the resou
 | Branch | `main` |
 | Linux checkout | `~/hosting-panel` |
 | OS | Ubuntu 24.04 LTS, systemd |
-| Release marker | `0.6.0` (development) |
-| SQLite schema | `10` |
+| Release marker | `0.7.0` (development) |
+| SQLite schema | `11` |
 | Agent | `0.2.0` |
 | Go pinned for authenticated build/tests | `1.27.5` |
 | Node.js pinned | `22.24.0` |
@@ -72,7 +72,7 @@ cat /etc/hosting-panel/hosting-provision-commit
 sudo systemctl is-active hosting-panel-api.service
 ```
 
-At this checkpoint expect version `0.6.0`, schema `10`, all three commit IDs equal, and API `active`. Expected versions must be updated only when an actual reviewed migration/release is introduced. If any marker is absent or mismatched, investigate rather than forcing it.
+At this checkpoint expect version `0.7.0`, schema `11`, all three commit IDs equal, and API `active`. Expected versions must be updated only when an actual reviewed migration/release is introduced. If any marker is absent or mismatched, investigate rather than forcing it.
 
 ## 5. Build only (optional, independent of deployment and testing)
 
@@ -126,7 +126,7 @@ echo "ACCOUNT LIVE TEST EXIT CODE: $?"
 
 The recovery flag intentionally simulates a lost completion on a QA domain and restarts the API. Account lifecycle tests cover native database-free accounts, not all legacy/database cases. Do not run on the normal working server. Exact `429 hosting_busy` can be retried by the test's bounded helper; it must still assert the expected authorization status.
 
-### Resource readback — latest pending development checkpoint
+### Resource readback — targeted regression
 
 ```bash
 cd ~/hosting-panel
@@ -140,7 +140,7 @@ sudo python3 -I -B tests/test-native-domains-live.py --test-resource-readback
 echo "RESOURCE LIVE TEST EXIT CODE: $?"
 ```
 
-These test scripts/flags require the resource-readback patch to be applied. The live mode verifies actual CPU, memory and task cap readback, package propagation to two QA accounts, idle accounts and shared PHP accounting. For regression across all three optional paths, the native test supports combining `--test-resource-readback --test-recovery --test-account-lifecycle`. Only run the extra modes when relevant. Do not rerun already accepted unchanged tests just to fill a report.
+These scripts/flags are already present in the current export. The live mode verifies actual CPU, memory and task cap readback, package propagation to two QA accounts, idle accounts and shared PHP accounting. For regression across all three optional paths, the native test supports combining `--test-resource-readback --test-recovery --test-account-lifecycle`. Only run the extra modes when relevant. Do not rerun already accepted unchanged tests just to fill a report.
 
 ### Other independent regression checks (as appropriate to the change)
 
@@ -167,7 +167,7 @@ Broader release gates and exact test prerequisites are documented in `docs/0.6.0
 - `Development candidate ... BLUECLOUDE_DEVELOPMENT_VM=1`: check that this is a disposable VM, then use the exact canonical command. Do not remove the guard.
 - `429 hosting_busy`: bounded retry only for known pre-operation busy responses, never blindly retry unknown mutation results. Inspect persistent contention.
 - `__pycache__ ... Permission denied` on cleanup: historical bug fixed in updater/TLS scripts. Confirm actual deployment markers before deciding whether deployment succeeded. Do not broadly delete `/tmp` or change ownership of system paths.
-- A failed activation after schema v10 commits must not start a schema-v9 API. Preserve the live database, cold backup, retained release and logs. No automatic DB restore, incompatible rollback, manual ledger edits or destructive recovery commands to force a test pass.
+- A failed activation must not start an API against an incompatible SQLite ledger. Preserve the live database, cold backup, retained release and logs. No automatic DB restore, incompatible rollback, manual ledger edits or destructive recovery commands to force a test pass.
 
 ```bash
 sudo systemctl status hosting-panel-api.service bluecloude-account.socket bluecloude-preview-nginx.service --no-pager
@@ -178,22 +178,36 @@ sudo python3 -I installer/managed-domain-request.py --verify-all
 
 Use the runbook for recovery. Retained `.refresh-previous.*` releases and backups consume disk; inspect before any cleanup. Never include secret-bearing diagnostics in shared logs.
 
-## 9. Paused development checkpoint (2026-12-12)
+## 9. Current development checkpoint (2026-12-12)
 
-**Last operator-verified installed revision:** `3fb85de0dc23d595af1b348d461a1185edec5278` — update exit 0 and native recovery/account lifecycle live exit 0. The earlier `edb6b36542cfe3e516e0783373afe2f2e28a79a1` revision passed the actual schema-v9-to-v10 refresh, backend integration/race/vet/CLI, UI 23/23, Chromium 1/1 and both authenticated live runs. The root-owned lock fixture and populated cgroup Go fixture were skipped, not passed. The intervening busy-retry patch changed tests/docs, not production logic.
+**Source baseline:** supplied ZIP `BlueCloude-source-85e042a-20261212-214944-665.zip`. No `.git` metadata or live VM access in the review environment; the filename identifies the export. PLAN.md records v0.7.0 / schema 11 upgrade and regression at the previous agent checkpoint, including PHP settings, MariaDB, backups, scheduler, phpMyAdmin and native resource/account lifecycle. These are historical agent-reported results, not independent live evidence for `85e042a` or this new patch. `RULE.md` and the prior `DEVELOPMENT.md` were not in the supplied export. Do not reconstruct RULE.md; check its actual repository location/export exclusions.
 
-**Most recently delivered, not yet operator-accepted:** `BlueCloude-0.6.0-resource-readback-dev.zip` (14 root-relative files, baseline `3fb85de`). It adds desired versus actual local CPU/memory/task caps, shared account cgroup accounting and strict worker readback. Local reports: 6 worker tests, Go fixture/default-tag race/vet, 23 UI, 9 native domain, 3 account lifecycle, 8 busy-retry, 5 dynamic security, 14 static publisher and release consistency passed. The pinned tagged Go integration, production UI build, Chromium and real kernel/package acceptance are still pending for this patch. No newer deployed commit has been provided. Check Git and installed markers when development resumes; do not assume the patch was applied.
+**Current increment:** backup file collection and restore run with a pinned home, chroot and tenant UID/GID; archive and private storage validation, source/recovery retention, bounded dump output, and noninteractive SQL client protection. No new migration or version bump. Read [ADR 0026](docs/adr/0026-backup-and-sql-client-confinement.md). Update and confirm matching commit before new live acceptance. Old archives are not retroactively certified; they remain listed and are not automatically pruned or restored. Review them offline, retain independent copies and create new verified backups. Backup/restore is not a whole-account transaction and live application writes are not paused.
 
-Resume from that actual repository state. If the resource patch has not been applied, review/extract it, then use sections 3–4 and the relevant tests in section 7. If it is already applied, avoid re-extracting old files. This documentation patch is independent of it and changes no application code, schema, version, or test behavior.
+### Targeted regression for the current increment
 
-### Remaining scope before v0.7.0
+```bash
+cd ~/hosting-panel
+sudo python3 -I -B tests/test-backups.py
+echo "BACKUP UNIT TEST EXIT CODE: $?"
+python3 -I -B tests/test-mariadb-manager.py
+echo "MARIADB UNIT TEST EXIT CODE: $?"
+```
 
-| Milestone | Remaining work |
-| --- | --- |
-| 0.6.0 Account & Domain | Legacy/database-aware account suspension, termination, populated account/domain transfer, writable Home confinement, remaining acceptance gates |
-| 0.6.1 Resource Enforcement & PHP | Resource readback live acceptance, automatic reconciliation, real disk/inode/I/O limits, PHP settings and package enforcement |
-| 0.6.2 Database Manager | Complete database users/grants, password rotation, import/export, secure phpMyAdmin integration and acceptance |
-| 0.6.3 Backup & Restore | Full/partial backup, schedules, retention/storage, restore center and real recovery tests |
-| 0.7.0 | Complete prior gates; define explicit v0.7 scope and acceptance, including applicable clean install, upgrade, retained WordPress, reboot and security checks |
+After the canonical update, on the disposable VM only, verify that the existing standalone MariaDB QA fixture IDs 999901/999902 are unused before running its live test. The backup API live test creates its own unique QA account and retains fixtures on failure.
 
-Native domain lifecycle, recovery, atomic primary designation, shared PHP retirement/resume, account inventory and native database-free account suspension have been tested in their implemented scopes. This does not certify complete account lifecycle or full resource enforcement. No final release of v0.6.0 or v0.7.0 is claimed. Keep development paused until the owner requests resumption.
+```bash
+sudo python3 -I -B tests/test-mariadb-live.py
+echo "MARIADB LIVE TEST EXIT CODE: $?"
+sudo python3 -I -B tests/test-backups-live.py
+echo "BACKUP LIVE TEST EXIT CODE: $?"
+```
+
+Also run the standard backend and authenticated live suites in section 7 if accepting this checkpoint. No production deployment. On failures preserve the source and recovery backups; do not automatically restore the VM database or modify a migration ledger. See PLAN.md for actual test counts and remaining issues.
+
+### Remaining scope before production acceptance
+
+- Verify the newly hardened backup and SQL paths on Ubuntu/MariaDB with matching deployed commit; complete durable job/recovery, consistency, storage budgets, alternate/off-server restore and backup acceptance.
+- Complete real kernel disk/inode/I/O quota on a suitable disposable filesystem, and remaining account termination/transfer/legacy/database-aware suspension.
+- Real phpMyAdmin tenant isolation/session acceptance, retained WordPress upgrade/reboot and independent clean-install drill. The existing installer retains its development opt-in; do not claim these gates passed based solely on a source version marker or historical smoke tests.
+- Follow `docs/production-roadmap.md` toward v1.0; public DNS/ACME, SFTP, monitoring, MFA/security and other production features need explicit scoped milestones. Continue on `main` and preserve the current panel design.
