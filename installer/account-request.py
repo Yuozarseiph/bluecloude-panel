@@ -24,7 +24,7 @@ def run_tool(script: str, args: list[str]) -> subprocess.CompletedProcess:
         text=True,
         cwd="/",
         env=env,
-        timeout=95 if script == "managed-domain-request.py" else 30,
+        timeout=95 if script in ("managed-domain-request.py", "manage-backups.py") else 30,
     )
 
 
@@ -42,7 +42,7 @@ def main() -> None:
     action = req.get("action")
     account_id = req.get("account_id")
     if (
-        action not in ("provision", "limits", "remove_limits", "enable_php", "managed_domain", "php_settings", "php_reload")
+        action not in ("provision", "limits", "remove_limits", "enable_php", "managed_domain", "php_settings", "php_reload", "backup_list", "backup_create", "backup_restore", "backup_delete")
         or not isinstance(account_id, int)
         or isinstance(account_id, bool)
         or account_id < 1
@@ -52,6 +52,24 @@ def main() -> None:
         return
 
     aid = str(account_id)
+    if action in ("backup_list", "backup_create", "backup_restore", "backup_delete"):
+        sub = action.removeprefix("backup_")
+        cmd_args = [sub, aid]
+        if sub in ("restore", "delete"):
+            bid = req.get("backup_id")
+            if not isinstance(bid, str) or not bid or len(bid) > 32:
+                respond({"status": "error", "error": "invalid_request"})
+                return
+            cmd_args.append(bid)
+        res = run_tool("manage-backups.py", cmd_args)
+        if res.returncode != 0:
+            print(res.stderr, file=sys.stderr)
+            respond({"status": "error", "error": f"{action}_failed"})
+            return
+        data = json.loads(res.stdout)
+        data["status"] = "ok"
+        respond(data)
+        return
     if action in ("php_settings", "php_reload"):
         flag = "--apply-settings" if action == "php_settings" else "--reload-php"
         res = run_tool("enable-account-php.py", [flag, aid])

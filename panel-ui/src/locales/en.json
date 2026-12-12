@@ -564,5 +564,22 @@
   "db_import": "Import SQL",
   "db_import_success": "SQL import completed.",
   "db_import_error": "SQL import failed. Check SQL syntax and privileges.",
-  "db_import_too_large": "SQL file exceeds the 16 MiB limit."
+  "db_import_too_large": "SQL file exceeds the 16 MiB limit.",
+  "backup_title": "Backup & Restore Center",
+  "backup_scope": "Create atomic per-account file and database backups with SHA-256 verification and pre-restore recovery snapshots.",
+  "backup_create": "Create backup",
+  "backup_creating": "Creating backup...",
+  "backup_created": "Backup created.",
+  "backup_empty": "No backups created yet for this account.",
+  "backup_id": "Backup ID",
+  "backup_created_at": "Created",
+  "backup_size": "Size",
+  "backup_databases": "Databases",
+  "backup_restore": "Restore",
+  "backup_restore_confirm": "Restore files and databases from backup",
+  "backup_restored": "Backup restored.",
+  "backup_delete": "Delete",
+  "backup_delete_confirm": "Delete backup",
+  "backup_deleted": "Backup deleted.",
+  "backup_error": "Backup operation failed."
 }

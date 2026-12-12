@@ -1815,3 +1815,51 @@ components:
       responses:
         "200":
           description: Import completed
+  /api/v1/admin/hosting/backups:
+    get:
+      summary: List per-account backups
+      responses:
+        "200":
+          description: Backup list
+  /api/v1/account/backups:
+    get:
+      summary: List own account backups
+      responses:
+        "200":
+          description: Backup list
+  /api/v1/admin/hosting/backups/create:
+    post:
+      summary: Create atomic per-account backup
+      responses:
+        "200":
+          description: Backup manifest
+  /api/v1/account/backups/create:
+    post:
+      summary: Create own account backup
+      responses:
+        "200":
+          description: Backup manifest
+  /api/v1/admin/hosting/backups/restore:
+    post:
+      summary: Restore per-account backup with pre-restore snapshot
+      responses:
+        "200":
+          description: Restore result
+  /api/v1/account/backups/restore:
+    post:
+      summary: Restore own account backup with pre-restore snapshot
+      responses:
+        "200":
+          description: Restore result
+  /api/v1/admin/hosting/backups/delete:
+    post:
+      summary: Delete per-account backup
+      responses:
+        "200":
+          description: Delete result
+  /api/v1/account/backups/delete:
+    post:
+      summary: Delete own account backup
+      responses:
+        "200":
+          description: Delete result

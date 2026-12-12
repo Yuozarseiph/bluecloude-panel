@@ -7,6 +7,7 @@ import {HostingLayoutPanel} from './HostingLayoutPanel';
 import {PHPHostingAction} from './PHPHostingAction';
 import {DatabasesPanel} from './DatabasesPanel';
 import {PHPSettingsPanel} from './PHPSettingsPanel';
+import {BackupsPanel} from './BackupsPanel';
 import {accountInventoryPage,type LoginFilter} from './hostingAccountInventory';
 type HostingAccount={user_id:number;login:string;enabled:boolean;max_sites:number;used_sites:number;package_name:string;cpu_quota_percent:number;memory_max_mb:number;tasks_max:number;disk_quota_mb:number;inode_quota:number;max_databases:number;used_databases:number;lifecycle_state:"active"|"suspending"|"suspended"|"resuming";lifecycle_revision:number;lifecycle_failed:number;lifecycle_eligible:boolean};
 type Site={domain:string;document_root:string;php_preview:boolean;php_dynamic?:boolean;managed?:boolean};
@@ -68,6 +69,7 @@ export function HostingAccountsPage({session}:{session:Identity}){
  {data&&admin&&<HostingLayoutPanel session={session} accounts={data.accounts.filter(a=>!data.sites.some(s=>s.managed&&data.owners.some(o=>o.user_id===a.user_id&&o.domain===s.domain)))} owners={data.owners} revision={revision}/>}
  {data&&<DatabasesPanel session={session} admin={admin} accounts={data.accounts} revision={revision} onChanged={()=>setRevision(n=>n+1)}/>}
  {data&&<PHPSettingsPanel session={session} admin={admin} accounts={data.accounts} revision={revision}/>}
+ {data&&<BackupsPanel session={session} admin={admin} accounts={data.accounts} revision={revision}/>}
  {data&&<RuntimeStatisticsPanel admin={admin} accounts={data.accounts} revision={revision}/>}
  {data&&<><section aria-labelledby="hosting-account-inventory" className="mt-6 rounded-xl border border-border bg-surface p-5">
  <h2 id="hosting-account-inventory" className="font-semibold">{t.hosting_accounts}</h2>

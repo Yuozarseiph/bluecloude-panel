@@ -40,11 +40,11 @@ func beginHostingMutation(w http.ResponseWriter) *os.File {
 func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage.Session, token string) bool {
 	path := r.URL.Path
 	switch path {
-	case "/api/v1/admin/hosting/lifecycle", "/api/v1/admin/hosting/layout", "/api/v1/admin/hosting/plan", "/api/v1/admin/hosting", "/api/v1/admin/hosting/account", "/api/v1/admin/hosting/assign", "/api/v1/admin/hosting/package", "/api/v1/admin/hosting/package/delete", "/api/v1/account/sites", "/api/v1/admin/hosting/statistics", "/api/v1/account/statistics", "/api/v1/admin/hosting/databases", "/api/v1/account/databases", "/api/v1/admin/hosting/databases/create", "/api/v1/admin/hosting/databases/delete", "/api/v1/account/databases/create", "/api/v1/account/databases/delete", "/api/v1/admin/hosting/databases/rotate", "/api/v1/account/databases/rotate", "/api/v1/admin/hosting/databases/export", "/api/v1/account/databases/export", "/api/v1/admin/hosting/databases/import", "/api/v1/account/databases/import", "/api/v1/admin/hosting/php/enable", "/api/v1/account/php/enable", "/api/v1/admin/hosting/php/settings", "/api/v1/account/php/settings", "/api/v1/admin/hosting/php/reload", "/api/v1/account/php/reload":
+	case "/api/v1/admin/hosting/lifecycle", "/api/v1/admin/hosting/layout", "/api/v1/admin/hosting/plan", "/api/v1/admin/hosting", "/api/v1/admin/hosting/account", "/api/v1/admin/hosting/assign", "/api/v1/admin/hosting/package", "/api/v1/admin/hosting/package/delete", "/api/v1/account/sites", "/api/v1/admin/hosting/statistics", "/api/v1/account/statistics", "/api/v1/admin/hosting/databases", "/api/v1/account/databases", "/api/v1/admin/hosting/databases/create", "/api/v1/admin/hosting/databases/delete", "/api/v1/account/databases/create", "/api/v1/account/databases/delete", "/api/v1/admin/hosting/databases/rotate", "/api/v1/account/databases/rotate", "/api/v1/admin/hosting/databases/export", "/api/v1/account/databases/export", "/api/v1/admin/hosting/databases/import", "/api/v1/account/databases/import", "/api/v1/admin/hosting/php/enable", "/api/v1/account/php/enable", "/api/v1/admin/hosting/php/settings", "/api/v1/account/php/settings", "/api/v1/admin/hosting/php/reload", "/api/v1/account/php/reload", "/api/v1/admin/hosting/backups", "/api/v1/account/backups", "/api/v1/admin/hosting/backups/create", "/api/v1/account/backups/create", "/api/v1/admin/hosting/backups/restore", "/api/v1/account/backups/restore", "/api/v1/admin/hosting/backups/delete", "/api/v1/account/backups/delete":
 	default:
 		return false
 	}
-	admin := path != "/api/v1/account/sites" && path != "/api/v1/account/statistics" && path != "/api/v1/account/databases" && path != "/api/v1/account/databases/create" && path != "/api/v1/account/databases/delete" && path != "/api/v1/account/databases/rotate" && path != "/api/v1/account/databases/export" && path != "/api/v1/account/databases/import" && path != "/api/v1/account/php/enable" && path != "/api/v1/account/php/settings" && path != "/api/v1/account/php/reload"
+	admin := path != "/api/v1/account/sites" && path != "/api/v1/account/statistics" && path != "/api/v1/account/databases" && path != "/api/v1/account/databases/create" && path != "/api/v1/account/databases/delete" && path != "/api/v1/account/databases/rotate" && path != "/api/v1/account/databases/export" && path != "/api/v1/account/databases/import" && path != "/api/v1/account/php/enable" && path != "/api/v1/account/php/settings" && path != "/api/v1/account/php/reload" && !strings.HasPrefix(path, "/api/v1/account/backups")
 	statistics := path == "/api/v1/admin/hosting/statistics" || path == "/api/v1/account/statistics"
 	if admin && s.Role != "admin" {
 		authStatus(w, 403, "forbidden")
@@ -757,6 +757,8 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 		if e = m.store.AssignHostingSite(ctx, d, x.Domain, *x.UserID, time.Now()); e != nil {
 			return fail(e)
 		}
+	case "/api/v1/admin/hosting/backups", "/api/v1/account/backups", "/api/v1/admin/hosting/backups/create", "/api/v1/account/backups/create", "/api/v1/admin/hosting/backups/restore", "/api/v1/account/backups/restore", "/api/v1/admin/hosting/backups/delete", "/api/v1/account/backups/delete":
+		return m.serveBackups(w, r, s, admin)
 	case "/api/v1/admin/hosting/php/settings", "/api/v1/account/php/settings", "/api/v1/admin/hosting/php/reload", "/api/v1/account/php/reload":
 		return m.servePHPSettings(w, r, s, admin, fail)
 	case "/api/v1/admin/hosting/php/enable", "/api/v1/account/php/enable":

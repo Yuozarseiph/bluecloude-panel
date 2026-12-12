@@ -7,7 +7,7 @@ ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 release=$1
 [[ $release == /opt/hosting-panel/releases/0.6.0 && -d $release && ! -L $release && $(stat -c '%u:%g' "$release") == 0:0 && $(readlink -f /opt/hosting-panel/current) == "$release" ]] || exit 1
 install -d -m 0755 "$release/hosting-tools/installer/systemd" "$release/hosting-tools/panel-agent/drivers/nginx"
-for f in preview-sites.sh provision-preview-tls.sh site-create-request.py static-publish-request.py provision-hosting-home.py stage-hosting-layout.py switch-hosting-root.py batch-hosting-roots.py manage-mariadb.py mariadb-request.py apply-account-limits.py reconcile-account-limits.py account-request.py enable-account-php.py managed-domain-request.py home-files-request.py; do
+for f in preview-sites.sh provision-preview-tls.sh site-create-request.py static-publish-request.py provision-hosting-home.py stage-hosting-layout.py switch-hosting-root.py batch-hosting-roots.py manage-mariadb.py mariadb-request.py apply-account-limits.py reconcile-account-limits.py account-request.py enable-account-php.py managed-domain-request.py home-files-request.py manage-backups.py; do
     install -m 0644 "$ROOT/installer/$f" "$release/hosting-tools/installer/$f"
 done
 install -m 0644 "$ROOT/installer/systemd/bluecloude-preview-nginx.service" "$release/hosting-tools/installer/systemd/bluecloude-preview-nginx.service"
@@ -15,6 +15,9 @@ install -m 0644 "$ROOT/panel-agent/drivers/nginx/preview-config.sh" "$release/ho
 backup=/var/lib/bluecloude-preview-sites/.bluecloude-backups
 if [[ ! -e $backup && ! -L $backup ]]; then mkdir -m 0700 -- "$backup"; fi
 [[ -d $backup && ! -L $backup && $(stat -c '%u:%g:%a' "$backup") == 0:0:700 ]] || { echo 'Unsafe static backup directory.' >&2; exit 1; }
+acct_backup=/var/lib/bluecloude-backups
+if [[ ! -e $acct_backup && ! -L $acct_backup ]]; then mkdir -m 0700 -- "$acct_backup"; fi
+[[ -d $acct_backup && ! -L $acct_backup && $(stat -c '%u:%g:%a' "$acct_backup") == 0:0:700 ]] || { echo 'Unsafe account backup directory.' >&2; exit 1; }
 for f in bluecloude-site-create.socket bluecloude-site-create@.service bluecloude-static-publish.socket bluecloude-static-publish@.service bluecloude-mariadb.socket bluecloude-mariadb@.service bluecloude-account.socket bluecloude-account@.service bluecloude-home-files.socket bluecloude-home-files@.service bluecloude-php-account@.service bluecloude-root-recovery.service bluecloude-root-recovery.timer bluecloude-limits-reconcile.service bluecloude-limits-reconcile.timer; do
     target="/etc/systemd/system/$f"
     if [[ -e $target || -L $target ]]; then
