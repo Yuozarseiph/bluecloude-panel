@@ -61,7 +61,7 @@ def main():
     deployed=pathlib.Path('/opt/hosting-panel/current/build-manifest/git-commit').read_text().strip()
     if commit!=deployed:raise SystemExit('Native lifecycle test requires the matching deployed source commit.')
     etc=pathlib.Path('/etc/hosting-panel')
-    if (etc/'phase0-installed').read_text().strip()!='0.6.0':raise SystemExit('Development candidate required.')
+    if (etc/'phase0-installed').read_text().strip() not in ('0.6.0','0.7.0'):raise SystemExit('Development candidate required.')
     port=int((etc/'port').read_text());ctx=ssl.create_default_context(cafile=str(etc/'tls/cert.pem'))
     admin=h.login(port,ctx,input('Administrator username [admin]: ').strip() or 'admin',getpass.getpass('Administrator password (hidden): '))
     tag=secrets.token_hex(4);names=[f'qa-native-a-{tag}',f'qa-native-b-{tag}'];users=[];ids=[];passwords=[]
