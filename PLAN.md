@@ -676,3 +676,17 @@ The tested disposable design mounts the account directory, so an atomic exchange
 - Added Go worker helper `callAccountWorkerJSON` (`account_worker_linux.go`), 8 admin/tenant API routes (`backups_linux.go`, `hosting_linux.go`, `openapi.yaml`), and `BackupsPanel.tsx` in `HostingAccounts.tsx` + `locales/en.json`.
 - Verified deployment and acceptance on Ubuntu 24.04 VM (`857c5e1`): `tests/test-backups.py` 3/3 OK, `installer/update.sh` exit 0, `tests/test-sessions.sh` `BACKEND_EXIT=0`, `tests/test-auth-live.sh` `LIVE_EXIT=0`, and real backup/corrupt/restore drill on account 79 (`Backup created: 20261212-171640-cd26eb46`, file + MariaDB table restored intact after corruption, and cleaned up).
 - Remaining open scope before v0.7.0 release sign-off: real disk/inode/I/O limits (filesystem quota-capable mount), phpMyAdmin integration, scheduled backup timer, and v0.7.0 reboot/clean-install/WordPress retention gates. Version remains `0.6.0`, schema `11`.
+
+
+### v0.6.3 / v0.7.0 readiness checkpoint — scheduled backups, FPM config validation fix, and full regression
+
+- Added daily scheduled per-account backup systemd timer (`bluecloude-backup.timer` / `bluecloude-backup.service`, `manage-backups.py scheduled`) wired into `install-site-worker.sh`, `update.sh`, `deploy-refresh.sh`, `install.sh`, and `uninstall.sh`.
+- Fixed `installer/enable-account-php.py` `write_fpm_config()` to validate `php-fpm8.3 -t` with `error_log = /dev/null` (`d3e4b5c`), preventing `php-fpm -t` from creating a root-owned `php-fpm.log` inside tenant `.logs/` or failing under `NoNewPrivileges=yes`.
+- Verified on Ubuntu 24.04 VM (`98de01d` / `d3e4b5c`):
+  - `tests/test-backups.py`: 4/4 OK
+  - `manage-backups.py scheduled`: backed up all 10 active accounts with `failed: []`
+  - `tests/test-vm.sh`: exit 0 (schema v11, anonymous denial, loopback/TLS host policy)
+  - `tests/test-sessions.sh`: `BACKEND_EXIT=0`
+  - `tests/test-auth-live.sh`: `LIVE_EXIT=0` (UI unit tests, Chromium E2E, PHP preview, `test-preview-live.sh`)
+  - `tests/test-native-domains-live.py --test-resource-readback --test-account-lifecycle`: `NATIVE_EXIT=0`
+- Remaining platform-gated items before a formal `0.7.0` release tag: quota-capable filesystem mount for kernel disk/inode enforcement, isolated phpMyAdmin deployment, and clean disposable VM install + reboot drill. Version remains `0.6.0`, schema `11`.
