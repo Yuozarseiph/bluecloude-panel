@@ -42,7 +42,7 @@ def main() -> None:
     action = req.get("action")
     account_id = req.get("account_id")
     if (
-        action not in ("provision", "limits", "remove_limits", "enable_php", "managed_domain")
+        action not in ("provision", "limits", "remove_limits", "enable_php", "managed_domain", "php_settings", "php_reload")
         or not isinstance(account_id, int)
         or isinstance(account_id, bool)
         or account_id < 1
@@ -52,6 +52,15 @@ def main() -> None:
         return
 
     aid = str(account_id)
+    if action in ("php_settings", "php_reload"):
+        flag = "--apply-settings" if action == "php_settings" else "--reload-php"
+        res = run_tool("enable-account-php.py", [flag, aid])
+        if res.returncode != 0:
+            print(res.stderr, file=sys.stderr)
+            respond({"status": "error", "error": f"{action}_failed"})
+            return
+        respond({"status": "ok", "action": action, "account_id": account_id})
+        return
     if action == "managed_domain":
         domain, generation = req.get("domain"), req.get("generation")
         if not isinstance(domain, str) or type(generation) is not int or not 1 <= generation <= 2147483647:

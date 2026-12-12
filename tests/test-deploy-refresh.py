@@ -98,11 +98,13 @@ class DeployRefresh(unittest.TestCase):
             c.execute('create table fixture(value text)'); c.execute('insert into fixture values ("retained")')
         (self.root/'migrate.py').write_text("""import sqlite3, pathlib, hashlib, os
 root=pathlib.Path(os.environ['FAKE_ROOT'])
-p=next((root/'repo/panel-api/internal/storage/migrations').glob('0010_*.sql'))
+migrations=sorted((root/'repo/panel-api/internal/storage/migrations').glob('[0-9][0-9][0-9][0-9]_*.sql'))
 with sqlite3.connect(root/'var/lib/hosting-panel/panel.sqlite3') as c:
-    if c.execute('select max(version) from schema_migrations').fetchone()==(9,):
-        c.executescript(p.read_text())
-        c.execute('insert into schema_migrations values (?,?,1)',(10,hashlib.sha256(p.read_bytes().replace(b'\\r\\n',b'\\n')).hexdigest()))
+    cur=c.execute('select max(version) from schema_migrations').fetchone()[0]
+    for i,p in enumerate(migrations,1):
+        if i>cur:
+            c.executescript(p.read_text())
+            c.execute('insert into schema_migrations values (?,?,1)',(i,hashlib.sha256(p.read_bytes().replace(b'\\r\\n',b'\\n')).hexdigest()))
 """)
         self.db.chmod(0o600)
         self.original_db = self.db.read_bytes()
@@ -137,9 +139,9 @@ with sqlite3.connect(root/'var/lib/hosting-panel/panel.sqlite3') as c:
         self.assertEqual((self.release/'contracts/agent/v1/keep').read_text(),'old agent contract')
         self.assertEqual(self.unit.read_text(),'new unit')
         with sqlite3.connect(self.db) as c:
-            self.assertEqual(c.execute('select max(version) from schema_migrations').fetchone(),(10,))
+            self.assertEqual(c.execute('select max(version) from schema_migrations').fetchone(),(11,))
             self.assertEqual(c.execute('select value from fixture').fetchone(),('retained',))
-        self.assertEqual((self.manifest/'schema-version').read_text().strip(),'10')
+        self.assertEqual((self.manifest/'schema-version').read_text().strip(),'11')
         self.assertEqual((self.manifest/'refresh-backup/panel.sqlite3').read_bytes(),self.original_db)
         self.assertEqual((self.manifest/'refresh-backup').stat().st_mode & 0o777,0o700)
         self.assertEqual((self.manifest/'migration-backup/panel.sqlite3').read_bytes(),b'old migration backup')
@@ -153,7 +155,7 @@ with sqlite3.connect(root/'var/lib/hosting-panel/panel.sqlite3') as c:
 
     def upgrade_fixture(self):
         subprocess.run(['python3',str(self.root/'migrate.py')],env=self.env,check=True)
-        (self.manifest/'schema-version').write_text('10\n')
+        (self.manifest/'schema-version').write_text('11\n')
         self.original_db=self.db.read_bytes()
 
     def test_same_schema_refresh(self):
@@ -166,7 +168,7 @@ with sqlite3.connect(root/'var/lib/hosting-panel/panel.sqlite3') as c:
         self.assertIn('Automatic recovery incomplete',result.stderr)
         self.assertEqual((self.manifest/'git-commit').read_text().strip(),NEW)
         self.assertFalse((self.root/'api-active').exists())
-        with sqlite3.connect(self.db) as c: self.assertEqual(c.execute('select max(version) from schema_migrations').fetchone(),(10,))
+        with sqlite3.connect(self.db) as c: self.assertEqual(c.execute('select max(version) from schema_migrations').fetchone(),(11,))
         self.assertEqual((self.manifest/'refresh-backup/panel.sqlite3').read_bytes(),self.original_db)
 
     def test_auth_failure_rolls_back_artifacts(self):

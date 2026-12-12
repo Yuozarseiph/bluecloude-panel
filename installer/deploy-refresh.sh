@@ -22,8 +22,8 @@ previous_schema=9
 if [[ -e $release/build-manifest/schema-version ]]; then
     previous_schema=$(cat "$release/build-manifest/schema-version")
 fi
-[[ $previous_schema == 9 || $previous_schema == 10 ]] || fail 'Unsupported installed schema marker.'
-target_schema=10
+[[ $previous_schema == 9 || $previous_schema == 10 || $previous_schema == 11 ]] || fail 'Unsupported installed schema marker.'
+target_schema=11
 [[ $(runuser -u hosting-panel-api -- "$release/bin/panel-api" --version) == 0.6.0 && $(runuser -u hosting-panel-api -- "$release/bin/panel-agent" --version) == 0.2.0 ]] || fail 'Unexpected existing binary version.'
 port=$(cat "$etc/port"); [[ $port =~ ^[0-9]{4,5}$ ]] && ((10#$port >= 1024 && 10#$port <= 65535)) || fail 'Invalid port.'
 # Allow retry if the API is stopped (e.g. following a failed health check), but
@@ -56,8 +56,8 @@ verify_ledger(){
 import hashlib, pathlib, sqlite3, sys
 root = pathlib.Path(sys.argv[2])
 files = sorted(root.glob('*.sql'))
-if len(files) != 10 or [p.name[:4] for p in files] != [f'{i:04d}' for i in range(1,11)] or sys.argv[3] not in ('9','10'):
-    raise SystemExit('Only the reviewed schema v9/v10 path is supported.')
+if len(files) != 11 or [p.name[:4] for p in files] != [f'{i:04d}' for i in range(1,12)] or sys.argv[3] not in ('9','10','11'):
+    raise SystemExit('Only the reviewed schema v9/v10/v11 path is supported.')
 expected = [(i, hashlib.sha256(p.read_bytes().replace(b'\r\n', b'\n')).hexdigest()) for i,p in enumerate(files[:int(sys.argv[3])],1)]
 with sqlite3.connect(pathlib.Path(sys.argv[1]).as_uri()+'?mode=ro', uri=True) as db:
     if db.execute('pragma quick_check').fetchall() != [('ok',)]:

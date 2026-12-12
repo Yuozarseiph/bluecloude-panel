@@ -149,7 +149,7 @@ for attempt in {1..15}; do
 done
 [[ $(curl --noproxy '*' -sS --max-time 8 -o /dev/null -w '%{http_code}' --cacert "$ETC/tls/cert.pem" "https://127.0.0.1:$PORT/api/v1/agent/ping") == 401 ]] || fail 'Agent endpoint must require authentication.'
 [[ $(stat -c '%U:%G:%a' /var/lib/hosting-panel/panel.sqlite3) == hosting-panel-api:hosting-panel-api:600 ]] || fail 'Invalid SQLite state permissions.'
-printf '10\n' > "$release/build-manifest/schema-version"
+printf '11\n' > "$release/build-manifest/schema-version"
 printf '%s\n' "$PANEL_RELEASE_VERSION" > "$ETC/phase0-installed"
 # Commit the healthy panel before provisioning the independent web server.
 # A hosting setup failure must not remove working API, identity or TLS state.

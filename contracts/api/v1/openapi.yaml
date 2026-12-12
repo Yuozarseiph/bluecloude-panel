@@ -1745,3 +1745,37 @@ components:
       type: apiKey
       in: cookie
       name: __Host-bluecloude_session
+  /api/v1/admin/hosting/php/settings:
+    get:
+      summary: Read per-account PHP-FPM settings and local runtime inventory
+      responses:
+        "200":
+          description: PHP settings and runtime info
+    post:
+      summary: Update and apply per-account PHP-FPM settings
+      responses:
+        "200":
+          description: Updated PHP settings and runtime info
+  /api/v1/account/php/settings:
+    get:
+      summary: Read own account PHP-FPM settings and local runtime inventory
+      responses:
+        "200":
+          description: PHP settings and runtime info
+    post:
+      summary: Update and apply own account PHP-FPM settings
+      responses:
+        "200":
+          description: Updated PHP settings and runtime info
+  /api/v1/admin/hosting/php/reload:
+    post:
+      summary: Reload per-account PHP-FPM service
+      responses:
+        "200":
+          description: Reloaded PHP-FPM status
+  /api/v1/account/php/reload:
+    post:
+      summary: Reload own account PHP-FPM service
+      responses:
+        "200":
+          description: Reloaded PHP-FPM status

@@ -28,7 +28,7 @@ class Lifecycle(unittest.TestCase):
         self.db=sqlite3.connect(self.path);self.addCleanup(self.db.close);self.path.chmod(0o600)
         self.db.execute('PRAGMA foreign_keys=ON')
         migrations=sorted((ROOT/'panel-api/internal/storage/migrations').glob('*.sql'))
-        self.assertEqual(len(migrations),10)
+        self.assertEqual(len(migrations),11)
         for path in migrations[:9]:self.db.executescript(path.read_text())
         for i in (42,43):
             self.db.execute("INSERT INTO users(id,login_name,password_hash,role,enabled,created_at,updated_at) VALUES(?,?,'hash','user',1,1,1)",(i,f'tenant-{i}'))

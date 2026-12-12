@@ -29,7 +29,7 @@ class Schema(unittest.TestCase):
     def test_v8_to_v9_preserves_legacy_and_constraints(self):
         db=sqlite3.connect(':memory:');db.execute('PRAGMA foreign_keys=ON')
         migrations=sorted((ROOT/'panel-api/internal/storage/migrations').glob('*.sql'))
-        self.assertEqual(len(migrations),10)
+        self.assertEqual(len(migrations),11)
         for path in migrations[:8]:db.executescript(path.read_text())
         for i in (42,43):
             db.execute("INSERT INTO users(id,login_name,password_hash,role,enabled,created_at,updated_at) VALUES(?,?, 'hash','user',1,1,1)",(i,f'tenant-{i}'))

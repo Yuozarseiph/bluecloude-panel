@@ -76,7 +76,7 @@ for f in go.mod go.sum package-lock.json; do install -m 0644 "$build/$f" "$stage
 install -m 0644 "$unit" "$stage/build-manifest/previous-api.service"
 install -m 0644 "$unit_source" "$stage/build-manifest/api.service"
 printf '%s\n' "$commit" > "$stage/build-manifest/git-commit"
-printf '10\n' > "$stage/build-manifest/schema-version"
+printf '11\n' > "$stage/build-manifest/schema-version"
 # Do not run newly built programs as root, even for version checks.
 [[ $(runuser -u hosting-panel-api -- "$stage/bin/panel-api" --version) == 0.6.0 ]] || fail 'Wrong API version.'
 [[ $(runuser -u hosting-panel-api -- "$stage/bin/panel-cli" version) == 0.6.0 ]] || fail 'Wrong CLI version.'

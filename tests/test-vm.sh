@@ -21,8 +21,8 @@ status(){ curl --noproxy '*' --cacert "$cert" -sS --max-time 8 -o /dev/null -w '
 [[ $(stat -c '%U:%G:%a' /var/lib/hosting-panel/panel.sqlite3) == hosting-panel-api:hosting-panel-api:600 ]]
 [[ $(status /api/v1/admin/hosting) == 401 ]]
 [[ $(status /api/v1/account/sites) == 401 ]]
-runuser -u hosting-panel-api -- python3 -c 'import sqlite3; c=sqlite3.connect("file:/var/lib/hosting-panel/panel.sqlite3?mode=ro",uri=True); assert c.execute("select max(version) from schema_migrations").fetchone()==(10,)'
-echo 'PASS: hosting schema v10 and anonymous hosting denial.'
+runuser -u hosting-panel-api -- python3 -c 'import sqlite3; c=sqlite3.connect("file:/var/lib/hosting-panel/panel.sqlite3?mode=ro",uri=True); assert c.execute("select max(version) from schema_migrations").fetchone()==(11,)'
+echo 'PASS: hosting schema v11 and anonymous hosting denial.'
 echo 'Anonymous API denied; private SQLite permissions OK.' 
 [[ $(stat -c '%U:%G:%a' /run/hosting-panel/site-create.sock) == root:hosting-panel-api:660 ]]
 runuser -u nobody -- python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); r=s.connect_ex("/run/hosting-panel/site-create.sock"); sys.exit(0 if r==13 else 1)'

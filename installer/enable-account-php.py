@@ -175,16 +175,50 @@ def ensure_bind_mount(account_name: str, home: pathlib.Path) -> pathlib.Path:
     return target
 
 
-def write_fpm_config(account_name: str, home: pathlib.Path) -> None:
-    PHP_CONF_BASE.mkdir(mode=0o755, exist_ok=True)
-    checked_dir(PHP_CONF_BASE)
-    conf_dir = PHP_CONF_BASE / account_name
-    conf_dir.mkdir(mode=0o755, exist_ok=True)
-    checked_dir(conf_dir)
-    pw = pwd.getpwnam(account_name)
-    ensure_tenant_directory(home, ".logs", pw.pw_uid, pw.pw_gid)
+def read_php_settings(account_id: int, db_path: pathlib.Path = DATABASE) -> dict:
+    mem_max, tasks_max = 128, 32
+    row = None
+    if db_path.is_file() and not db_path.is_symlink():
+        with sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True) as db:
+            acct = db.execute("SELECT memory_max_mb, tasks_max FROM hosting_accounts WHERE user_id=?", (account_id,)).fetchone()
+            if acct:
+                mem_max, tasks_max = int(acct[0]), int(acct[1])
+            has_tbl = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hosting_account_php_settings'").fetchone()
+            if has_tbl:
+                row = db.execute(
+                    "SELECT memory_limit_mb, upload_max_filesize_mb, post_max_size_mb, max_execution_time, pm_max_children, display_errors "
+                    "FROM hosting_account_php_settings WHERE user_id=?", (account_id,)
+                ).fetchone()
+    cap_mem = max(32, min(4096, mem_max))
+    cap_children = max(1, min(64, tasks_max // 2))
+    if row:
+        mem_limit = max(32, min(cap_mem, int(row[0])))
+        upload_max = max(1, min(256, int(row[1])))
+        post_max = max(upload_max, min(256, int(row[2])))
+        exec_time = max(5, min(300, int(row[3])))
+        pm_children = max(1, min(cap_children, int(row[4])))
+        disp_err = bool(row[5])
+    else:
+        mem_limit = min(128, cap_mem)
+        upload_max = 32
+        post_max = 32
+        exec_time = 30
+        pm_children = min(4, cap_children)
+        disp_err = False
+    return {
+        "memory_limit_mb": mem_limit,
+        "upload_max_filesize_mb": upload_max,
+        "post_max_size_mb": post_max,
+        "max_execution_time": exec_time,
+        "pm_max_children": pm_children,
+        "display_errors": disp_err,
+    }
 
-    fpm_conf = f"""[global]
+
+def render_fpm_config(account_name: str, home: pathlib.Path, settings: dict) -> str:
+    disp = "on" if settings["display_errors"] else "off"
+    term_timeout = settings["max_execution_time"] + 5
+    return f"""[global]
 pid = /run/bluecloude-php-{account_name}/fpm.pid
 error_log = {home}/.logs/php-fpm.log
 daemonize = no
@@ -197,24 +231,53 @@ listen = /run/bluecloude-php-{account_name}/fpm.sock
 listen.mode = 0660
 listen.acl_users = www-data
 pm = ondemand
-pm.max_children = 4
+pm.max_children = {settings['pm_max_children']}
 pm.process_idle_timeout = 15s
 pm.max_requests = 200
-request_terminate_timeout = 30s
+request_terminate_timeout = {term_timeout}s
 clear_env = yes
 security.limit_extensions = .php
 catch_workers_output = yes
-php_admin_flag[display_errors] = off
+php_admin_flag[display_errors] = {disp}
 php_admin_flag[log_errors] = on
 php_admin_value[error_log] = {home}/.logs/php-error.log
 php_admin_value[open_basedir] = {home}:/tmp
-php_admin_value[memory_limit] = 128M
-php_admin_value[max_execution_time] = 30
-php_admin_value[upload_max_filesize] = 32M
-php_admin_value[post_max_size] = 32M
+php_admin_value[memory_limit] = {settings['memory_limit_mb']}M
+php_admin_value[max_execution_time] = {settings['max_execution_time']}
+php_admin_value[upload_max_filesize] = {settings['upload_max_filesize_mb']}M
+php_admin_value[post_max_size] = {settings['post_max_size_mb']}M
 php_admin_value[expose_php] = 0
 """
-    atomic_config(conf_dir / "fpm.conf", fpm_conf.encode("utf-8"))
+
+
+def write_fpm_config(account_name: str, home: pathlib.Path, db_path: pathlib.Path = DATABASE) -> dict:
+    PHP_CONF_BASE.mkdir(mode=0o755, exist_ok=True)
+    checked_dir(PHP_CONF_BASE)
+    conf_dir = PHP_CONF_BASE / account_name
+    conf_dir.mkdir(mode=0o755, exist_ok=True)
+    checked_dir(conf_dir)
+    pw = pwd.getpwnam(account_name)
+    ensure_tenant_directory(home, ".logs", pw.pw_uid, pw.pw_gid)
+    account_id = int(account_name.removeprefix("bcacct-"))
+    settings = read_php_settings(account_id, db_path)
+    fpm_conf = render_fpm_config(account_name, home, settings).encode("utf-8")
+    target = conf_dir / "fpm.conf"
+    if os.path.lexists(target):
+        checked_file(target)
+    fd, temp = tempfile.mkstemp(prefix=".bluecloude-fpm-", dir=conf_dir)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(fpm_conf)
+            stream.flush()
+            os.fchmod(stream.fileno(), 0o644)
+            os.fsync(stream.fileno())
+        if os.path.exists("/usr/sbin/php-fpm8.3"):
+            run(["/usr/sbin/php-fpm8.3", "-t", "-y", temp])
+        os.replace(temp, target)
+    finally:
+        if os.path.lexists(temp):
+            os.unlink(temp)
+    return settings
 
 
 def ensure_nginx_group_dropin(account_name: str) -> None:
@@ -407,6 +470,32 @@ def main() -> int:
         return 0
     if sys.argv[1:] == ["--harden"]:
         harden_existing()
+        return 0
+    if len(sys.argv) == 3 and sys.argv[1] in ("--apply-settings", "--reload-php"):
+        aid = int(sys.argv[2])
+        if not 1 <= aid <= 999999999:
+            die("Invalid account ID.")
+        account_name = f"bcacct-{aid}"
+        home = pathlib.Path("/home") / account_name
+        svc = f"bluecloude-php-account@{account_name}.service"
+        with hosting_lock():
+            with sqlite3.connect(DATABASE.as_uri() + "?mode=ro", uri=True) as db:
+                row = db.execute("SELECT u.enabled FROM hosting_accounts h JOIN users u ON u.id=h.user_id WHERE h.user_id=?", (aid,)).fetchone()
+                if not row or not row[0]:
+                    raise ValueError("Enabled hosting account required")
+                has_lc = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hosting_account_lifecycle'").fetchone()
+                if has_lc and db.execute("SELECT 1 FROM hosting_account_lifecycle WHERE user_id=? AND phase<>'active'", (aid,)).fetchone():
+                    raise ValueError("Account lifecycle blocks PHP change")
+            applied = False
+            if sys.argv[1] == "--apply-settings" and home.is_dir() and not home.is_symlink():
+                write_fpm_config(account_name, home)
+                applied = True
+            restarted = False
+            if subprocess.run(["systemctl", "is-active", "--quiet", svc], check=False).returncode == 0:
+                run(["systemctl", "restart", svc])
+                run(["systemctl", "is-active", "--quiet", svc])
+                restarted = True
+            print(json.dumps({"account": account_name, "applied": applied, "restarted": restarted}))
         return 0
     parser = argparse.ArgumentParser(description="Enable isolated account PHP-FPM for an owned domain.")
     parser.add_argument("account_id", type=int)
