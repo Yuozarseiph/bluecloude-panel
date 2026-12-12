@@ -478,24 +478,23 @@ def main() -> int:
         account_name = f"bcacct-{aid}"
         home = pathlib.Path("/home") / account_name
         svc = f"bluecloude-php-account@{account_name}.service"
-        with hosting_lock():
-            with sqlite3.connect(DATABASE.as_uri() + "?mode=ro", uri=True) as db:
-                row = db.execute("SELECT u.enabled FROM hosting_accounts h JOIN users u ON u.id=h.user_id WHERE h.user_id=?", (aid,)).fetchone()
-                if not row or not row[0]:
-                    raise ValueError("Enabled hosting account required")
-                has_lc = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hosting_account_lifecycle'").fetchone()
-                if has_lc and db.execute("SELECT 1 FROM hosting_account_lifecycle WHERE user_id=? AND phase<>'active'", (aid,)).fetchone():
-                    raise ValueError("Account lifecycle blocks PHP change")
-            applied = False
-            if sys.argv[1] == "--apply-settings" and home.is_dir() and not home.is_symlink():
-                write_fpm_config(account_name, home)
-                applied = True
-            restarted = False
-            if subprocess.run(["systemctl", "is-active", "--quiet", svc], check=False).returncode == 0:
-                run(["systemctl", "restart", svc])
-                run(["systemctl", "is-active", "--quiet", svc])
-                restarted = True
-            print(json.dumps({"account": account_name, "applied": applied, "restarted": restarted}))
+        with sqlite3.connect(DATABASE.as_uri() + "?mode=ro", uri=True) as db:
+            row = db.execute("SELECT u.enabled FROM hosting_accounts h JOIN users u ON u.id=h.user_id WHERE h.user_id=?", (aid,)).fetchone()
+            if not row or not row[0]:
+                raise ValueError("Enabled hosting account required")
+            has_lc = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hosting_account_lifecycle'").fetchone()
+            if has_lc and db.execute("SELECT 1 FROM hosting_account_lifecycle WHERE user_id=? AND phase<>'active'", (aid,)).fetchone():
+                raise ValueError("Account lifecycle blocks PHP change")
+        applied = False
+        if sys.argv[1] == "--apply-settings" and home.is_dir() and not home.is_symlink():
+            write_fpm_config(account_name, home)
+            applied = True
+        restarted = False
+        if subprocess.run(["systemctl", "is-active", "--quiet", svc], check=False).returncode == 0:
+            run(["systemctl", "restart", svc])
+            run(["systemctl", "is-active", "--quiet", svc])
+            restarted = True
+        print(json.dumps({"account": account_name, "applied": applied, "restarted": restarted}))
         return 0
     parser = argparse.ArgumentParser(description="Enable isolated account PHP-FPM for an owned domain.")
     parser.add_argument("account_id", type=int)
