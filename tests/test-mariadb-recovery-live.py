@@ -67,10 +67,12 @@ def test_mariadb_backup_and_restore() -> None:
     db_name = f"bc_{acct_id}_{suffix}"
     with tempfile.TemporaryDirectory(prefix="bc-mdb-bak-") as tmp:
         dump_file = pathlib.Path(tmp) / "dump.sql"
+        created = False
         try:
             out = json.loads(
                 run_cmd([sys.executable, "-I", str(MANAGE), "create", str(acct_id), suffix, "--skip-quota"]).stdout
             )
+            created = True
             env = os.environ.copy()
             env["MYSQL_PWD"] = out["password"]
             run_cmd(
@@ -99,7 +101,8 @@ def test_mariadb_backup_and_restore() -> None:
             assert val == "restored-ok", f"Unexpected restored value: {val!r}"
             print(f"PASS: MariaDB logical backup and restore verified ({db_name}).")
         finally:
-            subprocess.run([sys.executable, "-I", str(MANAGE), "drop", str(acct_id), suffix], check=False, capture_output=True)
+            if created:
+                subprocess.run([sys.executable, "-I", str(MANAGE), "drop", str(acct_id), suffix], check=False, capture_output=True)
 
 
 def api_req(port: int, ctx: ssl.SSLContext, method: str, path: str, cookie: str = "", csrf: str = "", body: dict | None = None):

@@ -197,16 +197,7 @@ func update(reader *bufio.Scanner, pull bool) error {
 }
 func test(reader *bufio.Scanner, kind string) error {
 	if kind == "all" {
-		if !confirm(reader, "Full disposable-environment acceptance creates QA data and may restart services. Stops on the first failure.", "DEV") {
-			return errors.New("cancelled")
-		}
-		for _, suite := range []string{"backend", "live", "native", "backup"} {
-			fmt.Printf("\n=== Acceptance: %s ===\n", suite)
-			if err := runTest(reader, suite, true); err != nil {
-				return fmt.Errorf("%s: %w", suite, err)
-			}
-		}
-		return nil
+		return testAll(reader)
 	}
 	return runTest(reader, kind, false)
 }
@@ -336,7 +327,7 @@ func menu() error {
 	}
 	reader := bufio.NewScanner(os.Stdin)
 	for {
-		fmt.Print("\n=== BlueCloude Control Center ===\n1) Panel status\n2) Doctor / diagnostics\n3) Safe repair (account registry)\n4) Update from main\n5) Backend tests\n6) Live authentication tests\n7) Native account tests\n8) Backup live tests\n9) Service status\n10) Logs\n11) Restart panel API\n12) Access URLs\n13) Reconcile current installation\n14) Manage services\n15) Reset administrator password\n16) Backup center\n17) Prepare browser tests\n18) Save diagnostic report\n19) Start inactive managed services\n20) Recovery guidance\n21) Uninstall inventory (dry-run only)\n22) Targeted logs\n23) Standard development test suites\n24) Account ID inventory\n0) Exit\nSelect: ")
+		fmt.Print("\n=== BlueCloude Control Center ===\n1) Panel status\n2) Doctor / diagnostics\n3) Safe repair (account registry)\n4) Update from main\n5) Backend tests\n6) Live authentication tests\n7) Native account tests\n8) Backup live tests\n9) Service status\n10) Logs\n11) Restart panel API\n12) Access URLs\n13) Reconcile current installation\n14) Manage services\n15) Reset administrator password\n16) Backup center\n17) Prepare browser tests\n18) Save diagnostic report\n19) Start inactive managed services\n20) Recovery guidance\n21) Uninstall inventory (dry-run only)\n22) Targeted logs\n23) All development tests + report\n24) Account ID inventory\n0) Exit\nSelect: ")
 		if !reader.Scan() {
 			return reader.Err()
 		}
