@@ -4,7 +4,8 @@ set -Eeuo pipefail
 [[ $EUID != 0 && -t 0 ]] || { echo 'Run interactively as the regular SSH user.' >&2; exit 1; }
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd "$ROOT"
-[[ $# == 0 ]] || { echo 'Usage: bash tests/test-auth-live.sh' >&2; exit 1; }
+prepare_only=0
+if [[ $# == 1 && $1 == --prepare-only ]]; then prepare_only=1; elif [[ $# != 0 ]]; then echo 'Usage: bash tests/test-auth-live.sh [--prepare-only]' >&2; exit 1; fi
 [[ $(cat /etc/hosting-panel/phase0-installed) == 0.7.0 ]]
 if [[ -f /opt/hosting-panel/current/build-manifest/git-commit ]]; then
     deployed=$(cat /opt/hosting-panel/current/build-manifest/git-commit)
@@ -13,12 +14,14 @@ if [[ -f /opt/hosting-panel/current/build-manifest/git-commit ]]; then
         checkout=$(mktemp -d)
         git worktree add --detach "$checkout" "$deployed"
         trap 'git worktree remove --force "$checkout"' EXIT
-        bash "$checkout/tests/test-auth-live.sh"
+        bash "$checkout/tests/test-auth-live.sh" "$@"
         exit $?
     fi
 fi
-python3 tests/test-release-consistency.py
-sudo bash tests/test-vm.sh
+if [[ $prepare_only == 0 ]]; then
+    python3 tests/test-release-consistency.py
+    sudo bash tests/test-vm.sh
+fi
 port=$(cat /etc/hosting-panel/port)
 [[ $port =~ ^[0-9]{4,5}$ ]]
 cert=/etc/hosting-panel/tls/cert.pem
@@ -27,8 +30,7 @@ credential_dir=''
 trap 'rm -rf -- "$work"; if [[ -n $credential_dir ]]; then rm -rf -- "$credential_dir"; fi' EXIT
 # A password file is needed only for the isolated Playwright worker. Keep it
 # in a private tmpfs directory; never write credentials to the checkout.
-credential_dir=$(mktemp -d /dev/shm/bluecloude-e2e.XXXXXXXX)
-[[ $(stat -f -c %T "$credential_dir") == tmpfs ]] || { echo 'Private tmpfs required for credentials.' >&2; exit 1; }
+
 if [[ -f /opt/hosting-panel/current/build-manifest/git-commit ]]; then
     [[ $(git rev-parse HEAD) == "$(cat /opt/hosting-panel/current/build-manifest/git-commit)" ]] || { echo 'Checkout differs from deployed commit.' >&2; exit 1; }
 fi
@@ -36,8 +38,12 @@ mkdir "$work/source"
 git archive --format=tar HEAD | tar -xf - -C "$work/source"
 cd "$work/source"
 source installer/prepare-node.sh "$work"
-(cd panel-ui && npm ci --no-audit --no-fund && npm test && ./node_modules/.bin/playwright install chromium)
+(cd panel-ui && npm ci --no-audit --no-fund && bash ../tests/prepare-browser.sh)
+if [[ $prepare_only == 1 ]]; then exit 0; fi
+(cd panel-ui && npm test)
 sudo -v
+credential_dir=$(mktemp -d /dev/shm/bluecloude-e2e.XXXXXXXX)
+[[ $(stat -f -c %T "$credential_dir") == tmpfs ]] || { echo 'Private tmpfs required for credentials.' >&2; exit 1; }
 # The private file contains real credentials only during this interactive test.
 # Neither credentials nor session tokens are printed or passed as CLI arguments.
 python3 - "$port" "$cert" "$credential_dir/credentials.json" <<'PY'

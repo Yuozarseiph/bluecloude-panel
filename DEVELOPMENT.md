@@ -1,6 +1,6 @@
 # BlueCloude — Development workflow and AI handoff
 
-Last handoff: 2026-12-12, WSL2 operator CLI increment from source export `85e042a`. This document records the established workflow and current development checkpoint; it does not authorize a production release. The prior handoff was absent from the new export, so the owner-approved commands were recovered from the previously delivered documentation. Review any newer local copy before replacement.
+Last handoff: 2026-12-12, WSL2 operator maintenance increment on reconstructed owner checkpoint `79c9275`. This document records the established workflow and current development checkpoint; it does not authorize a production release. The prior handoff was absent from the new export, so the owner-approved commands were recovered from the previously delivered documentation. Review any newer local copy before replacement.
 
 ## 1. Instructions for future AI assistants and contributors
 
@@ -49,14 +49,14 @@ The global `bluecloude` command opens a numbered menu. It is an extension of the
 | `bluecloude test backend` | Independent backend tests, optional confirmed installation of build-essential if GCC missing |
 | `bluecloude test live` / `bluecloude test native` / `bluecloude test backup` | Explicit disposable-environment confirmation and matching source/build/provision markers, then real QA scripts |
 
-Tests never run during build/install/update. For the new offline regression, run `sudo python3 -I -B tests/test-operator-provision.py` (root-owned temporary fixture with mocked services); operator Go unit tests are also in the backend suite. Keep the existing status/version/bootstrap commands compatible. The first release of the operator CLI is not a full tenant/account/backup management interface or arbitrary command runner.
+Tests never run during build/install/update. For the new offline regression, run `sudo python3 -I -B tests/test-operator-provision.py` (root-owned temporary fixture with mocked services); operator Go unit tests are also in the backend suite. Keep the existing status/version/bootstrap commands compatible. The maintenance CLI is not a full tenant/account management interface or arbitrary command runner.
 
 ### WSL-specific troubleshooting
 
 - Use Ubuntu 24.04 WSL2 with systemd, cgroup v2, and the Linux ext4 filesystem. The owner has confirmed the Windows VPN handles Linux downloads without a manual proxy.
 - On mirrored networking the Windows MariaDB listener on port 3306 conflicted with WSL despite an empty Linux `ss` result. The operator added `ignoredPorts=3306` under `[experimental]` in the existing Windows `.wslconfig`, shut down and restarted WSL, and verified the Linux MariaDB service and SQL query. Do not automate this Windows setting, change the host database, or overwrite existing ignored ports. Other hosts may need a different operator decision.
 - The original fresh install ran phpMyAdmin before php8.3-fpm existed, giving status 203/EXEC and HTTP 502; manual ordered provisioning fixed it. It also duplicated phpMyAdmin on resume. The new shared provisioning path orders PHP CLI/extensions, FPM and phpMyAdmin and records the provision marker only after success.
-- The original account socket reported 226/NAMESPACE because `/var/lib/hosting-panel-homes` was missing. The owner created it with mode 0700. The final native retry did not authenticate because the login contained unintended characters; the successful operation has not been demonstrated yet. Never change authentication or bypass tests for that error.
+- The original account socket reported 226/NAMESPACE because `/var/lib/hosting-panel-homes` was missing. The owner created it with mode 0700. The initial native retry did not authenticate because the login contained unintended characters. On deployed commit `79c9275`, the owner confirmed native account creation, lifecycle and recovery via option 7. Never change authentication or bypass tests for that error.
 - WSL is not a production hosting acceptance environment; independent Ubuntu clean-install/reboot, resource limits and end-to-end gates remain required.
 
 ## 3. Git workflow — workstation / source checkout
@@ -77,7 +77,7 @@ Replace the example commit message with a specific description of the patch. The
 
 ## 4. Canonical update — existing Linux installation
 
-Run as the regular SSH user (not as root; the updater requests sudo where necessary). First verify the checkout is on `main` with no unintended local changes, and take a disposable VM checkpoint. The following is the owner's standard command:
+Run as the regular SSH user (not as root; the updater requests sudo where necessary). First verify the checkout is on `main` with no unintended local changes, and take a disposable VM checkpoint. The preferred owner command is now `bluecloude update` (type DEV). The equivalent lower-level fallback is:
 
 ```bash
 cd ~/hosting-panel
@@ -238,3 +238,28 @@ Also run the standard backend and authenticated live suites in section 7 if acce
 - Complete real kernel disk/inode/I/O quota on a suitable disposable filesystem, and remaining account termination/transfer/legacy/database-aware suspension.
 - Real phpMyAdmin tenant isolation/session acceptance, retained WordPress upgrade/reboot and independent clean-install drill. The existing installer retains its development opt-in; do not claim these gates passed based solely on a source version marker or historical smoke tests.
 - Follow `docs/production-roadmap.md` toward v1.0; public DNS/ACME, SFTP, monitoring, MFA/security and other production features need explicit scoped milestones. Continue on `main` and preserve the current panel design.
+
+
+## 10. Operator maintenance checkpoint (2026-12-12)
+
+Owner evidence for `79c92754c6d3a3c5b3d368e6eb9a71edf08f8434`: production build, update, re-provision, all 14 required units, backend (including integration/race/vet), 23 UI unit tests, live API/PHP/security tests through logout, and native account/lifecycle/recovery succeeded. Chromium launch failed because libnspr4.so was absent; the E2E suite did not pass. Backup creation returned HTTP 503; worker journal only recorded the generic confined-child failure, not its underlying cause. Do not mark Backup accepted yet.
+
+The next incremental patch retains version 0.7.0/schema 11 and adds the following commands (all old menu numbers remain stable):
+
+| Menu | Command / purpose |
+| --- | --- |
+| 14 | `bluecloude service start\|stop\|restart ALIAS` — fixed Linux service allowlist, explicit YES |
+| 15 | `bluecloude reset-admin LOGIN` — existing enabled admin only, RESET confirmation, hidden password and session revocation |
+| 16 | `bluecloude backup list\|create ACCOUNT_ID`; `bluecloude backup restore\|delete ACCOUNT_ID BACKUP_ID` — root-only existing backup worker; confirm mutations; retention and archive validation apply |
+| 17 | `bluecloude test browser` — pinned browser launch preflight, optional YES to install missing Chromium OS dependencies |
+| 18 | `bluecloude report` — private mode-0600 doctor report, no raw journal |
+| 19 | `bluecloude repair services` — start inactive managed units, excludes MariaDB and Windows |
+| 20 | `bluecloude recovery` — recovery guidance, no automatic downgrade |
+| 21 | `bluecloude uninstall-plan` — inventory only, no removal |
+| 22 | `bluecloude logs backup` (also all/account/php/database/api) — targeted local journal |
+| 23 | `bluecloude test all` — standard development suites, sequential, stop first failure |
+| 24 | `bluecloude accounts` — read-only account IDs and state |
+
+Use the existing installation; after committing the reviewed patch to main, run `bluecloude update`, then `bluecloude` and options 2, 5, 6, 8. Type DEV for disposable live QA and YES only to approve the browser dependency installation. Option 6 now performs browser launch preflight before authenticated QA mutations. If backup fails, use option 22 then 2, or `bluecloude logs backup`, and share only relevant sanitized errors. The confined child now reports a fixed phase, exception category and errno/signal; the old 503 was not reproduced locally, so the repair is not yet proven on WSL. Do not weaken confinement or use root to read tenant files to force acceptance. Option 7 already passed on the prior checkpoint; rerun as needed for a new full acceptance cycle. Option 23 is not a complete production release gate. Password recovery integration tests run in option 5 using synthetic data; do not reset the real admin just to test it.
+
+See ADR 0028 and PLAN.md. Next panel development priorities remain filesystem quota/inode/I/O enforcement and account termination/transfer, then the documented production roadmap. No public deployment, automatic destructive rollback, actual uninstall or general tenant CRUD through CLI in this increment.

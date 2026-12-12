@@ -35,9 +35,10 @@ func run() error {
 	flags.SetOutput(io.Discard)
 	login := flags.String("login", "", "administrator login")
 	ensure := flags.Bool("ensure", false, "interactively create an admin only if no users exist")
+	recoverLogin := flags.String("recover", "", "reset an existing enabled administrator password locally")
 	stateDir := flags.String("state-dir", "", "absolute private state directory")
-	if err := flags.Parse(os.Args[1:]); err != nil || flags.NArg() != 0 || *stateDir == "" || (*ensure == (*login != "")) {
-		return errors.New("usage: panel-admin-bootstrap --state-dir /absolute/private/directory (--login admin | --ensure) (interactive terminal required)")
+	if err := flags.Parse(os.Args[1:]); err != nil || flags.NArg() != 0 || *stateDir == "" || (*ensure && (*login != "" || *recoverLogin != "")) || (!*ensure && ((*login == "") == (*recoverLogin == ""))) {
+		return errors.New("usage: panel-admin-bootstrap --state-dir /absolute/private/directory (--login admin | --ensure | --recover admin) (interactive terminal required)")
 	}
 	if !term.IsTerminal(int(os.Stdin.Fd())) {
 		return errors.New("interactive terminal required; passwords are never accepted from arguments, environment or a pipe")
@@ -86,6 +87,10 @@ func run() error {
 			return errors.New("users exist but no enabled administrator; explicit recovery required")
 		}
 	}
+	if *recoverLogin != "" {
+		*login = *recoverLogin
+		fmt.Fprintln(tty, "Local administrator recovery: existing enabled admin only; all existing sessions will be revoked.")
+	}
 	reader := bufio.NewReader(os.Stdin)
 	name, password, err := promptCredentials(tty, func() (string, error) {
 		return reader.ReadString('\n')
@@ -98,11 +103,28 @@ func run() error {
 	defer clear(password)
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	s, err := storage.Open(ctx, *stateDir)
+	openState := storage.Open
+	if *recoverLogin != "" {
+		openState = storage.OpenCurrent
+	}
+	s, err := openState(ctx, *stateDir)
 	if err != nil {
 		return fmt.Errorf("open private state: %w", err)
 	}
 	defer s.Close()
+	if *recoverLogin != "" {
+		hash, err := auth.HashPassword(ctx, name, password)
+		clear(password)
+		if err != nil {
+			return err
+		}
+		id, err := s.RecoverAdministrator(ctx, name, hash, time.Now())
+		if err != nil {
+			return err
+		}
+		fmt.Printf("Administrator password reset (ID %d). Existing sessions revoked.\n", id)
+		return nil
+	}
 	id, err := auth.BootstrapAdmin(ctx, s, name, password)
 	clear(password)
 	if err != nil {

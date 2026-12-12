@@ -79,6 +79,7 @@ func doctor() error {
 		fmt.Printf("[ OK ] Provisioning revision: %s\n", commit)
 	}
 	check("Account registry", registryState(registry))
+	check("Private backup storage", registryState("/var/lib/bluecloude-backups"))
 	for _, path := range []string{"/usr/sbin/php-fpm8.3", "/usr/sbin/nginx", "/usr/sbin/mariadbd"} {
 		_, e := os.Stat(path)
 		check(path, e)
@@ -98,10 +99,13 @@ func doctor() error {
 	if _, err := exec.LookPath("gcc"); err != nil {
 		fmt.Println("[WARN] Test dependency gcc missing. Install build-essential only when running development tests.")
 	}
+	if libs, err := bounded("/sbin/ldconfig", "-p"); err != nil || !strings.Contains(libs, "libnspr4.so") {
+		fmt.Println("[WARN] Chromium runtime library libnspr4 missing or unverified. Run bluecloude test browser before live QA.")
+	}
 	check("HTTPS API", status())
 	check("Service health", services())
 	if failed {
-		fmt.Println("Use bluecloude logs for details; bluecloude repair only repairs the missing account registry. For provisioning use bluecloude reconcile (matching source) or bluecloude update.")
+		fmt.Println("Use bluecloude logs SCOPE for details; bluecloude repair repairs the missing account registry. For inactive managed units use bluecloude repair services. For provisioning use bluecloude reconcile (matching source) or bluecloude update.")
 		return errors.New("diagnostics found issues")
 	}
 	return nil
@@ -132,13 +136,6 @@ func privileged(action string) error {
 			return e
 		}
 		return doctor()
-	case "logs":
-		args := []string{"-b", "-n", "80", "--no-pager"}
-		for _, u := range units {
-			args = append(args, "-u", u)
-		}
-		args = append(args, "-u", "bluecloude-account@*.service", "-u", "bluecloude-home-files@*.service")
-		return runInteractive("/", "/usr/bin/journalctl", args...)
 	case "restart-api-confirmed":
 		if e := runInteractive("/", "/usr/bin/systemctl", "restart", "hosting-panel-api.service"); e != nil {
 			return e
@@ -199,6 +196,21 @@ func update(reader *bufio.Scanner, pull bool) error {
 	return runInteractive(root, "/usr/bin/env", "BLUECLOUDE_DEVELOPMENT_VM=1", "/bin/bash", "installer/update.sh")
 }
 func test(reader *bufio.Scanner, kind string) error {
+	if kind == "all" {
+		if !confirm(reader, "Full disposable-environment acceptance creates QA data and may restart services. Stops on the first failure.", "DEV") {
+			return errors.New("cancelled")
+		}
+		for _, suite := range []string{"backend", "live", "native", "backup"} {
+			fmt.Printf("\n=== Acceptance: %s ===\n", suite)
+			if err := runTest(reader, suite, true); err != nil {
+				return fmt.Errorf("%s: %w", suite, err)
+			}
+		}
+		return nil
+	}
+	return runTest(reader, kind, false)
+}
+func runTest(reader *bufio.Scanner, kind string, confirmed bool) error {
 	root, e := repo()
 	if e != nil {
 		return e
@@ -214,14 +226,17 @@ func test(reader *bufio.Scanner, kind string) error {
 		}
 		return runInteractive(root, "/bin/bash", "tests/test-sessions.sh")
 	}
+	if kind == "browser" {
+		return runInteractive(root, "/bin/bash", "tests/test-auth-live.sh", "--prepare-only")
+	}
 	if kind != "live" && kind != "native" && kind != "backup" {
-		return errors.New("usage: bluecloude test backend|live|native|backup")
+		return errors.New("usage: bluecloude test backend|browser|live|native|backup|all")
 	}
 	head, e := bounded("/usr/bin/git", "-C", root, "rev-parse", "HEAD")
 	if e != nil || head == "" || head != readTrim("/opt/hosting-panel/current/build-manifest/git-commit") || head != readTrim("/etc/hosting-panel/hosting-provision-commit") {
 		return errors.New("source, binary and provisioning revision must match before live tests")
 	}
-	if !confirm(reader, "Live QA creates test accounts/data and may restart services. Disposable environment only.", "DEV") {
+	if !confirmed && !confirm(reader, "Live QA creates test accounts/data and may restart services. Disposable environment only.", "DEV") {
 		return errors.New("cancelled")
 	}
 	switch kind {
@@ -240,6 +255,28 @@ func urls() {
 }
 func dispatch(args []string) error {
 	reader := bufio.NewScanner(os.Stdin)
+	if len(args) > 0 && args[0] == "_operator" {
+		return rootDispatch(args[1:])
+	}
+	if len(args) > 0 && args[0] == "service" {
+		if len(args) == 1 {
+			showServiceAliases()
+			return nil
+		}
+		return manageService(reader, args[1:])
+	}
+	if len(args) > 0 && args[0] == "backup" {
+		return backupOperation(reader, args[1:])
+	}
+	if len(args) == 2 && args[0] == "logs" {
+		return scopedLogs(args[1])
+	}
+	if len(args) == 2 && args[0] == "reset-admin" {
+		return resetAdministrator(reader, args[1])
+	}
+	if len(args) == 2 && args[0] == "repair" && args[1] == "services" {
+		return repairServices(reader)
+	}
 	if len(args) == 2 && args[0] == "test" {
 		return test(reader, args[1])
 	}
@@ -248,7 +285,7 @@ func dispatch(args []string) error {
 	}
 	switch args[0] {
 	case "help", "--help", "-h":
-		fmt.Println("bluecloude: interactive operator menu\nstatus | doctor | services | repair | update | reconcile | logs | restart-api | urls | version | test backend|live|native|backup")
+		fmt.Println("bluecloude: interactive operator menu\nstatus | doctor | services | repair [services] | update | reconcile | logs [all|backup|account|php|database|api] | restart-api | urls | version | test backend|browser|live|native|backup|all\nservice [start|stop|restart ALIAS] | reset-admin LOGIN | backup list|create ACCOUNT_ID | backup restore|delete ACCOUNT_ID BACKUP_ID | accounts | report | recovery | uninstall-plan")
 		return nil
 	case "status":
 		return status()
@@ -256,8 +293,19 @@ func dispatch(args []string) error {
 		return doctor()
 	case "services":
 		return services()
-	case "repair", "logs":
+	case "repair":
 		return privileged(args[0])
+	case "logs":
+		return scopedLogs("all")
+	case "accounts":
+		return rootCommand("accounts")
+	case "report":
+		return report()
+	case "recovery":
+		recoveryGuidance()
+		return nil
+	case "uninstall-plan":
+		return rootCommand("uninstall-plan")
 	case "restart-api":
 		if !confirm(reader, "Restart panel API?", "YES") {
 			return errors.New("cancelled")
@@ -288,7 +336,7 @@ func menu() error {
 	}
 	reader := bufio.NewScanner(os.Stdin)
 	for {
-		fmt.Print("\n=== BlueCloude Control Center ===\n1) Panel status\n2) Doctor / diagnostics\n3) Safe repair (account registry)\n4) Update from main\n5) Backend tests\n6) Live authentication tests\n7) Native account tests\n8) Backup live tests\n9) Service status\n10) Logs\n11) Restart panel API\n12) Access URLs\n13) Reconcile current installation\n0) Exit\nSelect: ")
+		fmt.Print("\n=== BlueCloude Control Center ===\n1) Panel status\n2) Doctor / diagnostics\n3) Safe repair (account registry)\n4) Update from main\n5) Backend tests\n6) Live authentication tests\n7) Native account tests\n8) Backup live tests\n9) Service status\n10) Logs\n11) Restart panel API\n12) Access URLs\n13) Reconcile current installation\n14) Manage services\n15) Reset administrator password\n16) Backup center\n17) Prepare browser tests\n18) Save diagnostic report\n19) Start inactive managed services\n20) Recovery guidance\n21) Uninstall inventory (dry-run only)\n22) Targeted logs\n23) Standard development test suites\n24) Account ID inventory\n0) Exit\nSelect: ")
 		if !reader.Scan() {
 			return reader.Err()
 		}
@@ -315,7 +363,7 @@ func menu() error {
 		case "9":
 			e = services()
 		case "10":
-			e = privileged("logs")
+			e = scopedLogs("all")
 		case "11":
 			if confirm(reader, "Restart panel API?", "YES") {
 				e = privileged("restart-api-confirmed")
@@ -324,6 +372,39 @@ func menu() error {
 			urls()
 		case "13":
 			e = update(reader, false)
+		case "14":
+			e = serviceMenu(reader)
+		case "15":
+			fmt.Print("Existing administrator login: ")
+			if !reader.Scan() {
+				return reader.Err()
+			}
+			e = resetAdministrator(reader, strings.TrimSpace(reader.Text()))
+		case "16":
+			e = backupMenu(reader)
+		case "17":
+			e = test(reader, "browser")
+		case "18":
+			e = report()
+		case "19":
+			e = repairServices(reader)
+		case "20":
+			recoveryGuidance()
+		case "21":
+			e = rootCommand("uninstall-plan")
+		case "22":
+			fmt.Print("1) All\n2) Backup\n3) Accounts\n4) PHP\n5) Database\n6) API\n0) Back\nSelect: ")
+			if !reader.Scan() {
+				return reader.Err()
+			}
+			selection := strings.TrimSpace(reader.Text())
+			if selection != "0" {
+				e = scopedLogs(map[string]string{"1": "all", "2": "backup", "3": "account", "4": "php", "5": "database", "6": "api"}[selection])
+			}
+		case "23":
+			e = test(reader, "all")
+		case "24":
+			e = rootCommand("accounts")
 		default:
 			fmt.Println("Invalid selection.")
 			continue

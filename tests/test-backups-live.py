@@ -22,7 +22,7 @@ def main():
     if os.geteuid() != 0:
         raise SystemExit('Run only on the disposable VM with sudo.')
     commit = subprocess.check_output(['git', '-c', f'safe.directory={ROOT}', '-C', str(ROOT), 'rev-parse', 'HEAD'], text=True).strip()
-    if pathlib.Path('/opt/hosting-panel/current/build-manifest/git-commit').read_text().strip() != commit:
+    if any(pathlib.Path(p).read_text().strip() != commit for p in ('/opt/hosting-panel/current/build-manifest/git-commit', '/etc/hosting-panel/hosting-provision-commit')):
         raise SystemExit('Deploy the matching source commit first.')
     etc = pathlib.Path('/etc/hosting-panel')
     if (etc / 'phase0-installed').read_text().strip() != '0.7.0':
@@ -52,7 +52,9 @@ def main():
             if code == 429 and result in ({'status': 'hosting_busy'}, {'status': 'file_busy'}) and time.monotonic() < deadline:
                 time.sleep(.5)
                 continue
-            raise AssertionError(f'{method} {path}: HTTP {code}, expected {expected}')
+            status = result.get('status') if isinstance(result, dict) else None
+            safe_status = status if isinstance(status, str) and status.isascii() and status.replace('_', '').isalnum() and len(status) < 80 else 'unknown'
+            raise AssertionError(f'{method} {path}: HTTP {code}, expected {expected}; status={safe_status}. Inspect bluecloude logs backup.')
 
     def import_sql(sql):
         return call('POST', '/account/databases/import', actor, {'db_name': db_name, 'sql_base64': base64.b64encode(sql.encode()).decode('ascii')})

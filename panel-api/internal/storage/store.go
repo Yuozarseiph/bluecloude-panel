@@ -26,6 +26,16 @@ type Store struct{ db *sql.DB }
 // modernc.org/sqlite driver must be registered by the caller. No DSN or
 // filename is accepted from a request, and the directory must already exist.
 func Open(ctx context.Context, stateDir string) (*Store, error) {
+	return openPrivate(ctx, stateDir, false)
+}
+
+// OpenCurrent is for local recovery only. Refuse missing databases or old,
+// unknown or modified migration ledgers instead of creating or migrating state.
+func OpenCurrent(ctx context.Context, stateDir string) (*Store, error) {
+	return openPrivate(ctx, stateDir, true)
+}
+
+func openPrivate(ctx context.Context, stateDir string, currentOnly bool) (*Store, error) {
 	path, err := privatePath(stateDir)
 	if err != nil {
 		return nil, err
@@ -33,7 +43,15 @@ func Open(ctx context.Context, stateDir string) (*Store, error) {
 	if !hasDriver() {
 		return nil, errors.New("SQLite driver not registered")
 	}
-	if err := prepareFile(path); err != nil {
+	if currentOnly {
+		if err := checkStateFiles(path); err != nil {
+			return nil, err
+		}
+		info, err := os.Lstat(path)
+		if err != nil || !privateRegularFile(info) {
+			return nil, errors.New("existing private database required for recovery")
+		}
+	} else if err := prepareFile(path); err != nil {
 		return nil, err
 	}
 	db, err := sql.Open("sqlite", sqliteDSN(path))
@@ -42,7 +60,15 @@ func Open(ctx context.Context, stateDir string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(1)
-	if err := initialize(ctx, db, embeddedMigrations()); err != nil {
+	if currentOnly {
+		err = checkConnection(ctx, db)
+		if err == nil {
+			err = verifyCurrentLedger(ctx, db, embeddedMigrations())
+		}
+	} else {
+		err = initialize(ctx, db, embeddedMigrations())
+	}
+	if err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -90,7 +116,7 @@ func privatePath(dir string) (string, error) {
 
 // Existing files are never chmod'ed or silently replaced. The directory is
 // assumed to have been provisioned and owned by the API identity, not tenants.
-func prepareFile(path string) error {
+func checkStateFiles(path string) error {
 	for _, suffix := range []string{"", "-journal", "-wal", "-shm"} {
 		info, err := os.Lstat(path + suffix)
 		if errors.Is(err, os.ErrNotExist) {
@@ -107,6 +133,13 @@ func prepareFile(path string) error {
 		if suffix == "-wal" || suffix == "-shm" {
 			return errors.New("unexpected WAL sidecar; manual recovery required")
 		}
+	}
+	return nil
+}
+
+func prepareFile(path string) error {
+	if err := checkStateFiles(path); err != nil {
+		return err
 	}
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if errors.Is(err, os.ErrExist) {
@@ -148,6 +181,13 @@ func sqliteDSN(path string) string {
 }
 
 func initialize(ctx context.Context, db *sql.DB, migrations []migration) error {
+	if err := checkConnection(ctx, db); err != nil {
+		return err
+	}
+	return migrate(ctx, db, migrations)
+}
+
+func checkConnection(ctx context.Context, db *sql.DB) error {
 	var fk int
 	if err := db.QueryRowContext(ctx, `PRAGMA foreign_keys`).Scan(&fk); err != nil {
 		return fmt.Errorf("check foreign keys: %w", err)
@@ -162,5 +202,33 @@ func initialize(ctx context.Context, db *sql.DB, migrations []migration) error {
 	if !strings.EqualFold(journal, "delete") {
 		return fmt.Errorf("unsupported SQLite journal mode: %s", journal)
 	}
-	return migrate(ctx, db, migrations)
+	return nil
+}
+
+// Verify the exact embedded migration ledger without changing any schema.
+func verifyCurrentLedger(ctx context.Context, db *sql.DB, migrations []migration) error {
+	rows, err := db.QueryContext(ctx, `SELECT version,checksum FROM schema_migrations ORDER BY version`)
+	if err != nil {
+		return fmt.Errorf("recovery requires the current schema ledger: %w", err)
+	}
+	defer rows.Close()
+	count := 0
+	for rows.Next() {
+		var version int
+		var digest string
+		if err := rows.Scan(&version, &digest); err != nil {
+			return err
+		}
+		if count >= len(migrations) || version != migrations[count].version || digest != checksum(migrations[count].source) {
+			return errors.New("schema ledger mismatch; recovery refused")
+		}
+		count++
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if count != len(migrations) {
+		return errors.New("incomplete schema; recovery refused")
+	}
+	return nil
 }

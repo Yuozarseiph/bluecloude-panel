@@ -141,6 +141,41 @@ class ConfinedBackupTest(unittest.TestCase):
         self.assertTrue(victim.is_symlink())
         self.assertEqual(self.secret.read_bytes(), b'outside-secret')
 
+    def test_fresh_worker_interpreter_and_no_new_privileges(self):
+        # Avoid unittest's imports hiding lazy standard-library imports. Use
+        # the same C locale, isolated interpreter, pipe stdio and no-new-privs
+        # as account-request.py (mount namespaces still require a real VM).
+        code = """import importlib.util,sys,pathlib,tempfile
+spec=importlib.util.spec_from_file_location('backup_worker',sys.argv[1])
+m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+with tempfile.TemporaryFile() as f:
+    m.isolated_home(pathlib.Path(sys.argv[2]),int(sys.argv[3]),int(sys.argv[4]),f.fileno(),False)
+    f.seek(0)
+    with m.tarfile.open(fileobj=f,mode='r:') as tf:
+        assert tf.extractfile('files/public_html/index.php').read()==b'original'
+"""
+        r = subprocess.run(['/usr/bin/setpriv','--no-new-privs','/usr/bin/python3','-I','-B','-c',code,str(ROOT/'installer/manage-backups.py'),str(self.home),str(self.UID),str(self.GID)], env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C','HOME':'/root'}, stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
+        self.assertEqual(r.returncode,0,r.stderr.decode(errors='replace'))
+
+    def test_child_diagnostic_is_bounded_and_path_free(self):
+        with tempfile.TemporaryFile() as f, patch.object(mod, 'walk_home', side_effect=PermissionError(13, 'private tenant secret', '/sensitive/path')):
+            with self.assertRaisesRegex(ValueError, 'read-tree: os-error errno=13') as error:
+                mod.isolated_home(self.home, self.UID, self.GID, f.fileno(), False)
+        self.assertNotIn('private tenant secret', str(error.exception))
+        self.assertNotIn('/sensitive/path', str(error.exception))
+
+    def test_real_unicode_and_trash_under_root_owned_home(self):
+        trash = self.home / '.bluecloude-trash'
+        trash.mkdir(mode=0o700)
+        os.chown(trash, self.UID, self.GID)
+        name = self.public / 'آزمایش-é.txt'
+        name.write_bytes(b'UTF8')
+        os.chown(name, self.UID, self.GID)
+        created = mod.create_backup(7)
+        name.write_bytes(b'CHANGED')
+        mod.restore_backup(7, created['backup_id'])
+        self.assertEqual(name.read_bytes(), b'UTF8')
+
     def test_restore_refuses_symlink_parent_and_leaf(self):
         (self.public / 'escape').symlink_to(self.outside, target_is_directory=True)
         (self.public / 'leaf').symlink_to(self.secret)
@@ -221,6 +256,16 @@ class ConfinedBackupTest(unittest.TestCase):
         items = mod.list_backups(7)
         self.assertEqual(sum(m['restore_eligible'] for m in items), 5)
         self.assertIn(legacy['backup_id'], {m['backup_id'] for m in items})
+
+    def test_local_operator_refuses_busy_global_lock(self):
+        lock = self.base/'hosting.lock'
+        lock.touch(mode=0o644)
+        with lock.open('rb') as fd, patch.object(mod,'LOCK',lock), patch.object(mod.sys,'argv',['manage-backups.py','--operator','create','7']):
+            mod.fcntl.flock(fd,mod.fcntl.LOCK_EX|mod.fcntl.LOCK_NB)
+            with patch.object(mod,'create_backup') as create:
+                with self.assertRaises(SystemExit): mod.main()
+                create.assert_not_called()
+            self.assertFalse(self.bdir.exists())
 
     def test_private_backup_path_and_account_lock(self):
         with mod.backup_lock(7):

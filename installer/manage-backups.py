@@ -2,6 +2,8 @@
 """Create, list, restore, and delete per-account backups (.tar.gz + SHA-256 manifest)."""
 import argparse
 import contextlib
+import codecs
+import errno
 import fcntl
 import hashlib
 import io
@@ -145,7 +147,7 @@ def walk_home(tf: tarfile.TarFile, fd: int, prefix: str = "", device: int | None
                 raise ValueError("Backup exceeds entry limit")
             if name == '.logs':
                 continue
-            info = entry.stat(follow_symlinks=False)
+            info = os.stat(name, dir_fd=fd, follow_symlinks=False)
             if info.st_dev != device or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
                 continue
             relative = f"{prefix}/{name}" if prefix else name
@@ -186,11 +188,17 @@ def restore_home(tf: tarfile.TarFile, root_fd: int) -> None:
         try:
             directories = parts if m.isdir() else parts[:-1]
             for part in directories:
+                # Open existing directories without requiring write access to
+                # the immutable, root-owned home itself. Only create a missing
+                # child as the tenant, and always reopen with O_NOFOLLOW.
                 try:
-                    os.mkdir(part, mode=0o750, dir_fd=parent)
-                except FileExistsError:
-                    pass
-                child = os.open(part, DIR_FLAGS, dir_fd=parent)
+                    child = os.open(part, DIR_FLAGS, dir_fd=parent)
+                except FileNotFoundError:
+                    try:
+                        os.mkdir(part, mode=0o750, dir_fd=parent)
+                    except FileExistsError:
+                        pass
+                    child = os.open(part, DIR_FLAGS, dir_fd=parent)
                 os.close(parent)
                 parent = child
                 if os.fstat(parent).st_dev != device:
@@ -222,53 +230,106 @@ def restore_home(tf: tarfile.TarFile, root_fd: int) -> None:
             os.close(parent)
 
 
-def isolated_home(home: pathlib.Path, uid: int, gid: int, archive_fd: int, restore: bool) -> None:
-    """Only the archive descriptor is carried across the chroot boundary.
+def warm_archive_runtime() -> None:
+    # Python can lazily load codecs and compression support. Resolve these
+    # before the stdlib becomes inaccessible inside the tenant chroot.
+    for encoding in ('ascii', 'utf-8', 'latin-1', 'cp437', sys.getfilesystemencoding()):
+        codecs.lookup(encoding)
+    data = io.BytesIO()
+    with tarfile.open(fileobj=data, mode='w:gz') as archive:
+        item = tarfile.TarInfo('files/\u00e9.txt')
+        item.size = 1
+        archive.addfile(item, io.BytesIO(b'x'))
+    data.seek(0)
+    with tarfile.open(fileobj=data, mode='r:gz') as archive:
+        archive.extractfile(archive.next()).read()
 
-    Parent remains privileged for MariaDB and private archive publication;
-    it never reads or modifies tenant content itself.
+
+def isolated_home(home: pathlib.Path, uid: int, gid: int, archive_fd: int, restore: bool) -> None:
+    """The child retains only the home lock, archive and bounded diagnostic pipe.
+
+    Never report tenant filenames, file content, or arbitrary exception text.
+    The parent never reads or writes tenant content directly.
     """
+    warm_archive_runtime()
     home_fd = os.open(home, DIR_FLAGS)
     try:
         info = os.fstat(home_fd)
         if uid < 1000 or gid < 1000 or info.st_uid != 0 or info.st_gid != gid or stat.S_IMODE(info.st_mode) != 0o750:
             raise ValueError("Unsafe managed home")
         fcntl.flock(home_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        pid = os.fork()
-        if pid == 0:
-            try:
-                # No host-directory, DB, or worker socket descriptors survive.
-                for name in os.listdir('/proc/self/fd'):
-                    fd = int(name)
-                    if fd > 2 and fd not in (home_fd, archive_fd):
-                        try:
-                            os.close(fd)
-                        except OSError:
-                            pass
-                null = os.open('/dev/null', os.O_RDWR | os.O_CLOEXEC)
-                for fd in (0, 1, 2):
-                    os.dup2(null, fd)
-                if null > 2:
-                    os.close(null)
-                os.fchdir(home_fd)
-                os.chroot('.')
-                os.chdir('/')
-                os.setgroups([])
-                os.setgid(gid)
-                os.setuid(uid)
-                os.umask(0o027)
-                with os.fdopen(os.dup(archive_fd), 'rb' if restore else 'wb') as stream:
-                    with tarfile.open(fileobj=stream, mode='r:gz' if restore else 'w:') as tf:
-                        if restore:
-                            restore_home(tf, home_fd)
-                        else:
-                            walk_home(tf, home_fd)
-                os._exit(0)
-            except BaseException:
-                os._exit(1)
-        _, status = os.waitpid(pid, 0)
-        if status != 0:
-            raise ValueError("Confined home backup/restore failed; inspect tenant permissions or concurrent changes")
+        # Prepare descriptor inventory and /dev/null while the host is visible.
+        # In particular don't rely on procfs access after the privilege drop.
+        null_fd = os.open('/dev/null', os.O_RDWR | os.O_CLOEXEC)
+        error_r, error_w = os.pipe2(os.O_CLOEXEC)
+        try:
+            inherited = [int(name) for name in os.listdir('/proc/self/fd')]
+            pid = os.fork()
+            if pid == 0:
+                stage = 'descriptors'
+                try:
+                    for fd in inherited:
+                        if fd > 2 and fd not in (home_fd, archive_fd, error_w, null_fd):
+                            try:
+                                os.close(fd)
+                            except OSError as exc:
+                                if exc.errno != errno.EBADF:
+                                    raise
+                    for fd in (0, 1, 2):
+                        os.dup2(null_fd, fd)
+                    if null_fd > 2:
+                        os.close(null_fd)
+                    stage = 'chroot'
+                    os.fchdir(home_fd)
+                    os.chroot('.')
+                    os.chdir('/')
+                    stage = 'drop-identity'
+                    os.setgroups([])
+                    os.setgid(gid)
+                    os.setuid(uid)
+                    os.umask(0o027)
+                    stage = 'open-home'
+                    root_fd = os.open('/', DIR_FLAGS)
+                    try:
+                        pinned = os.fstat(root_fd)
+                        if (pinned.st_dev, pinned.st_ino) != (info.st_dev, info.st_ino):
+                            raise ValueError('Home inode changed')
+                        stage = 'open-archive'
+                        with os.fdopen(os.dup(archive_fd), 'rb' if restore else 'wb') as stream:
+                            with tarfile.open(fileobj=stream, mode='r:gz' if restore else 'w:') as tf:
+                                stage = 'restore-tree' if restore else 'read-tree'
+                                if restore:
+                                    restore_home(tf, root_fd)
+                                else:
+                                    walk_home(tf, root_fd)
+                                stage = 'close-archive'
+                    finally:
+                        os.close(root_fd)
+                    os._exit(0)
+                except BaseException as exc:
+                    # No path, exception string, traceback or tenant input in this channel.
+                    category = ('os-error' if isinstance(exc, OSError) else
+                                'import-error' if isinstance(exc, ImportError) else
+                                'invalid-tree' if isinstance(exc, ValueError) else
+                                'archive-error' if isinstance(exc, tarfile.TarError) else 'internal-error')
+                    number = exc.errno if isinstance(exc, OSError) and isinstance(exc.errno, int) else 0
+                    try:
+                        os.write(error_w, f'{stage}: {category} errno={number}'.encode('ascii'))
+                    finally:
+                        os._exit(1)
+            os.close(error_w)
+            error_w = -1
+            _, status = os.waitpid(pid, 0)
+            detail = os.read(error_r, 160).decode('ascii', errors='replace')
+            if status != 0:
+                if os.WIFSIGNALED(status):
+                    detail = f'signal={os.WTERMSIG(status)}'
+                raise ValueError(f"Confined home backup/restore failed ({detail or 'unknown child failure'}); inspect tenant permissions or concurrent changes")
+        finally:
+            if error_w >= 0:
+                os.close(error_w)
+            os.close(error_r)
+            os.close(null_fd)
     finally:
         os.close(home_fd)
 
@@ -276,10 +337,12 @@ def isolated_home(home: pathlib.Path, uid: int, gid: int, archive_fd: int, resto
 def account_home(account_id: int) -> tuple[pathlib.Path, int, int] | None:
     name = f'bcacct-{account_id}'
     home = pathlib.Path('/home') / name
+    registry = pathlib.Path('/var/lib/hosting-panel-homes') / f'{account_id}.json'
     if not os.path.lexists(home):
+        if os.path.lexists(registry):
+            raise ValueError('Registered account home is missing; refusing incomplete backup')
         return None
     pw = pwd.getpwnam(name)
-    registry = pathlib.Path('/var/lib/hosting-panel-homes') / f'{account_id}.json'
     private_directory(registry.parent, False)
     safe_backup_file(registry)
     if pw.pw_dir != str(home) or json.loads(registry.read_text(encoding='ascii')) != {"user_id": account_id, "uid": pw.pw_uid, "gid": pw.pw_gid}:
@@ -584,17 +647,36 @@ def main() -> int:
     parser.add_argument("action", choices=("list", "create", "restore", "delete", "scheduled"))
     parser.add_argument("account_id", nargs="?", type=int, default=0)
     parser.add_argument("backup_id", nargs="?", default="")
+    parser.add_argument("--operator", action="store_true", help="Acquire the global hosting mutation lock for local root operations")
     args = parser.parse_args()
     if args.action == "scheduled":
+        if args.operator or args.account_id or args.backup_id:
+            die("Invalid scheduled arguments.")
         rep = run_scheduled()
         print(json.dumps(rep))
         return 1 if rep["failed"] else 0
     if not 1 <= args.account_id <= 999999999:
         die("Invalid account ID.")
-    if args.action == "list":
-        print(json.dumps({"backups": list_backups(args.account_id)}))
-    else:
-        with backup_lock(args.account_id):
+    if args.action in ('list', 'create') and args.backup_id:
+        die('Unexpected backup ID.')
+    if args.action in ('restore', 'delete') and not BACKUP_ID_RE.fullmatch(args.backup_id):
+        die('Invalid backup ID.')
+    with contextlib.ExitStack() as stack:
+        if args.operator and args.action != 'list':
+            fd = os.open(LOCK, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+            stack.callback(os.close, fd)
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_nlink != 1 or info.st_mode & 0o022:
+                die('Unsafe hosting lock.')
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                die('Hosting operation in progress; no changes made.')
+            verify_account_enabled(args.account_id)
+        if args.action == 'list':
+            print(json.dumps({'backups': list_backups(args.account_id)}))
+        else:
+            stack.enter_context(backup_lock(args.account_id))
             if args.action == "create":
                 print(json.dumps(create_backup(args.account_id)))
             elif args.action == "restore":
