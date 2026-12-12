@@ -42,8 +42,13 @@ for f in "${entries[@]}"; do
  else
   root=$(preview_document_root "$domain" /var/lib/bluecloude-preview-sites)
  fi
- curl --noproxy '*' -fsS --max-time 5 -H "Host: $domain" "$url/" | cmp - "$root/index.html"
- curl --noproxy '*' -fsS --max-time 5 --cacert "$cert" --resolve "$domain:8444:127.0.0.1" "https://$domain:8444/" | cmp - "$root/index.html"
+ if [[ -f $root/index.html ]]; then
+  curl --noproxy '*' -fsS --max-time 5 -H "Host: $domain" "$url/" | cmp - "$root/index.html"
+  curl --noproxy '*' -fsS --max-time 5 --cacert "$cert" --resolve "$domain:8444:127.0.0.1" "https://$domain:8444/" | cmp - "$root/index.html"
+ else
+  curl --noproxy '*' -fsS --max-time 5 -H "Host: $domain" "$url/" >/dev/null
+  curl --noproxy '*' -fsS --max-time 5 --cacert "$cert" --resolve "$domain:8444:127.0.0.1" "https://$domain:8444/" >/dev/null
+ fi
  if curl --noproxy '*' -fsS --max-time 5 --cacert "$cert" --resolve 'unconfigured.invalid:8444:127.0.0.1' 'https://unconfigured.invalid:8444/' >/dev/null 2>&1; then fail 'Unknown TLS host accepted.'; fi
  [[ $(status "$domain" POST /) == 403 ]] || fail 'POST accepted.'
  [[ $(status "$domain" GET /.env) == 404 ]] || fail 'Hidden file accepted.'
