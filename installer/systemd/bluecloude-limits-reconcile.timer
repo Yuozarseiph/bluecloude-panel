@@ -1,0 +1,11 @@
+[Unit]
+Description=Periodically reconcile BlueCloude account cgroup limits
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=5min
+AccuracySec=10s
+Unit=bluecloude-limits-reconcile.service
+
+[Install]
+WantedBy=timers.target

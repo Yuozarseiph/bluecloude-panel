@@ -49,13 +49,13 @@ restore_paused(){
     fi
 }
 trap 'rc=$?; if (( rc )); then restore_paused || true; fi; cleanup_work; exit "$rc"' EXIT
-for socket in bluecloude-root-recovery.timer bluecloude-site-create.socket bluecloude-static-publish.socket bluecloude-mariadb.socket bluecloude-account.socket bluecloude-home-files.socket; do
+for socket in bluecloude-root-recovery.timer bluecloude-limits-reconcile.timer bluecloude-site-create.socket bluecloude-static-publish.socket bluecloude-mariadb.socket bluecloude-account.socket bluecloude-home-files.socket; do
     if systemctl is-active --quiet "$socket"; then
         paused+=("$socket")
         sudo systemctl stop "$socket"
     fi
 done
-if [[ -n $(systemctl list-units --type=service --state=running,activating 'bluecloude-site-create@*.service' 'bluecloude-static-publish@*.service' 'bluecloude-mariadb@*.service' 'bluecloude-account@*.service' 'bluecloude-home-files@*.service' 'bluecloude-root-recovery.service' --no-legend --plain) ]]; then
+if [[ -n $(systemctl list-units --type=service --state=running,activating 'bluecloude-site-create@*.service' 'bluecloude-static-publish@*.service' 'bluecloude-mariadb@*.service' 'bluecloude-account@*.service' 'bluecloude-home-files@*.service' 'bluecloude-root-recovery.service' 'bluecloude-limits-reconcile.service' --no-legend --plain) ]]; then
     echo 'A hosting operation is in progress; retry after it completes.' >&2; exit 1
 fi
 # Preflight and upgrade only the exact old dynamic vhosts. This runs before

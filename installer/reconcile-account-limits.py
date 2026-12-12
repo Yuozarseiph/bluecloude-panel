@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Automatically reconcile account cgroup v2 limits with SQLite desired state.
+
+Runs from bluecloude-limits-reconcile.timer after boot and periodically. Only
+active, enabled hosting accounts are considered; suspended or transitioning
+accounts are left to the lifecycle worker. An account is re-applied only when
+the kernel readback differs from the desired package/override values, and every
+re-apply is verified by apply-account-limits.py itself.
+"""
+import fcntl
+import importlib.util
+import json
+import os
+import pathlib
+import sqlite3
+import subprocess
+import sys
+
+HERE = pathlib.Path(__file__).resolve().parent
+LOCK = pathlib.Path("/run/lock/bluecloude-preview-sites.lock")
+DEFAULT_DB = pathlib.Path("/var/lib/hosting-panel/panel.sqlite3")
+
+
+def load_applier():
+    spec = importlib.util.spec_from_file_location("apply_account_limits", HERE / "apply-account-limits.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def active_accounts(db_path: pathlib.Path) -> list[tuple[int, int, int, int]]:
+    uri = db_path.resolve().as_uri() + "?mode=ro"
+    with sqlite3.connect(uri, uri=True) as conn:
+        has_lifecycle = conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='hosting_account_lifecycle'"
+        ).fetchone()
+        lifecycle = (
+            " AND NOT EXISTS(SELECT 1 FROM hosting_account_lifecycle l WHERE l.user_id=h.user_id AND l.phase<>'active')"
+            if has_lifecycle else ""
+        )
+        return [tuple(map(int, r)) for r in conn.execute(
+            "SELECT h.user_id, h.cpu_quota_percent, h.memory_max_mb, h.tasks_max "
+            "FROM hosting_accounts h JOIN users u ON u.id=h.user_id WHERE u.enabled=1" + lifecycle +
+            " ORDER BY h.user_id"
+        ).fetchall()]
+
+
+def in_sync(applier, account_id: int, cpu: int, mem_mb: int, tasks: int) -> bool:
+    # verify_slice_config raises SystemExit (via die) on any mismatch or missing controller.
+    try:
+        applier.verify_slice_config(applier.slice_name(account_id), cpu, mem_mb, tasks)
+        return True
+    except SystemExit:
+        return False
+
+
+def reconcile(db_path: pathlib.Path, applier, apply_cmd) -> dict:
+    report = {"checked": 0, "in_sync": [], "reapplied": [], "failed": []}
+    for account_id, cpu, mem_mb, tasks in active_accounts(db_path):
+        report["checked"] += 1
+        if in_sync(applier, account_id, cpu, mem_mb, tasks):
+            report["in_sync"].append(account_id)
+            continue
+        res = apply_cmd(account_id)
+        if res.returncode == 0:
+            report["reapplied"].append(account_id)
+        else:
+            report["failed"].append({"account_id": account_id, "error": (res.stderr or res.stdout).strip()[-300:]})
+    return report
+
+
+def main() -> int:
+    if os.geteuid() != 0:
+        print("ERROR: Run as root.", file=sys.stderr)
+        return 1
+    db_path = DEFAULT_DB
+    if not db_path.is_file() or db_path.is_symlink():
+        print("No panel database; nothing to reconcile.")
+        return 0
+    fd = os.open(LOCK, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            # A hosting operation owns the lock; the timer retries on the next tick.
+            print(json.dumps({"status": "busy"}))
+            return 0
+        applier = load_applier()
+
+        def apply_cmd(account_id: int):
+            return subprocess.run(
+                [sys.executable, "-I", str(HERE / "apply-account-limits.py"), str(account_id)],
+                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
+            )
+
+        report = reconcile(db_path, applier, apply_cmd)
+    finally:
+        os.close(fd)
+    print(json.dumps(report))
+    return 1 if report["failed"] else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

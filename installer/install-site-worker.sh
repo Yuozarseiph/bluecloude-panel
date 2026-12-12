@@ -7,7 +7,7 @@ ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 release=$1
 [[ $release == /opt/hosting-panel/releases/0.6.0 && -d $release && ! -L $release && $(stat -c '%u:%g' "$release") == 0:0 && $(readlink -f /opt/hosting-panel/current) == "$release" ]] || exit 1
 install -d -m 0755 "$release/hosting-tools/installer/systemd" "$release/hosting-tools/panel-agent/drivers/nginx"
-for f in preview-sites.sh provision-preview-tls.sh site-create-request.py static-publish-request.py provision-hosting-home.py stage-hosting-layout.py switch-hosting-root.py batch-hosting-roots.py manage-mariadb.py mariadb-request.py apply-account-limits.py account-request.py enable-account-php.py managed-domain-request.py home-files-request.py; do
+for f in preview-sites.sh provision-preview-tls.sh site-create-request.py static-publish-request.py provision-hosting-home.py stage-hosting-layout.py switch-hosting-root.py batch-hosting-roots.py manage-mariadb.py mariadb-request.py apply-account-limits.py reconcile-account-limits.py account-request.py enable-account-php.py managed-domain-request.py home-files-request.py; do
     install -m 0644 "$ROOT/installer/$f" "$release/hosting-tools/installer/$f"
 done
 install -m 0644 "$ROOT/installer/systemd/bluecloude-preview-nginx.service" "$release/hosting-tools/installer/systemd/bluecloude-preview-nginx.service"
@@ -15,7 +15,7 @@ install -m 0644 "$ROOT/panel-agent/drivers/nginx/preview-config.sh" "$release/ho
 backup=/var/lib/bluecloude-preview-sites/.bluecloude-backups
 if [[ ! -e $backup && ! -L $backup ]]; then mkdir -m 0700 -- "$backup"; fi
 [[ -d $backup && ! -L $backup && $(stat -c '%u:%g:%a' "$backup") == 0:0:700 ]] || { echo 'Unsafe static backup directory.' >&2; exit 1; }
-for f in bluecloude-site-create.socket bluecloude-site-create@.service bluecloude-static-publish.socket bluecloude-static-publish@.service bluecloude-mariadb.socket bluecloude-mariadb@.service bluecloude-account.socket bluecloude-account@.service bluecloude-home-files.socket bluecloude-home-files@.service bluecloude-php-account@.service bluecloude-root-recovery.service bluecloude-root-recovery.timer; do
+for f in bluecloude-site-create.socket bluecloude-site-create@.service bluecloude-static-publish.socket bluecloude-static-publish@.service bluecloude-mariadb.socket bluecloude-mariadb@.service bluecloude-account.socket bluecloude-account@.service bluecloude-home-files.socket bluecloude-home-files@.service bluecloude-php-account@.service bluecloude-root-recovery.service bluecloude-root-recovery.timer bluecloude-limits-reconcile.service bluecloude-limits-reconcile.timer; do
     target="/etc/systemd/system/$f"
     if [[ -e $target || -L $target ]]; then
         [[ -f $target && ! -L $target && $(stat -c '%u:%a:%h' "$target") == 0:644:1 ]] || { echo "Unexpected existing worker unit: $target" >&2; exit 1; }
@@ -38,4 +38,4 @@ done
 install -m 0644 "$ROOT/installer/systemd/bluecloude-panel.tmpfiles" /etc/tmpfiles.d/bluecloude-panel.conf
 systemd-tmpfiles --create /etc/tmpfiles.d/bluecloude-panel.conf
 systemctl daemon-reload
-systemctl enable --now bluecloude-root-recovery.timer bluecloude-mariadb.socket bluecloude-account.socket bluecloude-home-files.socket
+systemctl enable --now bluecloude-root-recovery.timer bluecloude-limits-reconcile.timer bluecloude-mariadb.socket bluecloude-account.socket bluecloude-home-files.socket

@@ -1,0 +1,9 @@
+[Unit]
+Description=Reconcile BlueCloude account cgroup limits with desired state
+
+[Service]
+Type=oneshot
+User=root
+UMask=0077
+TimeoutStartSec=600
+ExecStart=/usr/bin/python3 -I /opt/hosting-panel/current/hosting-tools/installer/reconcile-account-limits.py

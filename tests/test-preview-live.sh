@@ -35,7 +35,13 @@ for f in "${entries[@]}"; do
   echo "PASS: $domain dynamic HTTP/TLS routing and private path restrictions (not application health)."
   continue
  fi
- root=$(preview_document_root "$domain" /var/lib/bluecloude-preview-sites)
+ if [[ -f /etc/hosting-panel/managed-domains/$domain && ! -L /etc/hosting-panel/managed-domains/$domain ]]; then
+  # Native account domains serve from the account home; compare with the actual vhost root.
+  root=$(awk '$1=="root"{sub(/;$/,"",$2); print $2}' "$f")
+  [[ $root == /var/lib/bluecloude-preview-sites/.account-homes/bcacct-*/* && $(wc -l <<<"$root") == 1 ]] || fail 'Unexpected native document root.'
+ else
+  root=$(preview_document_root "$domain" /var/lib/bluecloude-preview-sites)
+ fi
  curl --noproxy '*' -fsS --max-time 5 -H "Host: $domain" "$url/" | cmp - "$root/index.html"
  curl --noproxy '*' -fsS --max-time 5 --cacert "$cert" --resolve "$domain:8444:127.0.0.1" "https://$domain:8444/" | cmp - "$root/index.html"
  if curl --noproxy '*' -fsS --max-time 5 --cacert "$cert" --resolve 'unconfigured.invalid:8444:127.0.0.1' 'https://unconfigured.invalid:8444/' >/dev/null 2>&1; then fail 'Unknown TLS host accepted.'; fi
