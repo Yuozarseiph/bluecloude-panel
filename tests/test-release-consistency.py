@@ -45,7 +45,7 @@ for name in (
 ):
     versions = set(re.findall(r"(?<![\d.])" + VERSION + r"(?![\d.])", read(name)))
     # The independent agent remains 0.2.0; only panel release markers are relevant.
-    versions = {v for v in versions if v.startswith(("0.5.", "0.6."))}
+    versions = {v for v in versions if v.startswith(("0.5.", "0.6.", "0.7."))}
     if versions != {expected}:
         raise SystemExit(f"FAIL: {name}: {sorted(versions)}; expected only {expected}")
     print(f"PASS: {name}: {expected}")

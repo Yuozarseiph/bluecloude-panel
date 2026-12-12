@@ -36,7 +36,7 @@ func run() error {
 		return fmt.Errorf("usage: panel-cli status | version | bootstrap LOGIN")
 	}
 	if flag.Arg(0) == "version" {
-		fmt.Println("0.6.0")
+		fmt.Println("0.7.0")
 		return nil
 	}
 	if flag.Arg(0) != "status" {

@@ -6,21 +6,21 @@ fail(){ echo "ERROR: $*" >&2; exit 1; }
 [[ $EUID == 0 && $# == 3 ]] || fail 'Use installer/update.sh as your regular user.'
 build=$1; commit=$2; unit_source=$3
 [[ $commit =~ ^[0-9a-f]{40}$ ]] || fail 'Invalid Git revision.'
-base=/opt/hosting-panel; etc=/etc/hosting-panel; new=$base/releases/0.6.0
+base=/opt/hosting-panel; etc=/etc/hosting-panel; new=$base/releases/0.7.0
 unit=/etc/systemd/system/hosting-panel-api.service
 state=/var/lib/hosting-panel
 exec 9>/run/lock/hosting-panel-install.lock
 flock -n 9 || fail 'Another deployment is running.'
 previous=$(cat "$etc/phase0-installed")
-case $previous in
-    0.5.27) ;;
-    *) fail 'Expected active v0.5.27.' ;;
-esac
-previous_schema=8
 old=$base/releases/$previous
+case $previous in
+    0.5.27) previous_schema=8 ;;
+    0.6.0) previous_schema=$(cat "$old/build-manifest/schema-version" 2>/dev/null || echo 11) ;;
+    *) fail 'Expected active v0.5.27 or v0.6.0.' ;;
+esac
 [[ $(readlink -f "$base/current") == "$old" ]] || fail 'Release marker and active path disagree.'
 [[ -d $old && ! -L $old && -f $unit && ! -L $unit ]] || fail 'Invalid installed paths.'
-[[ ! -e $new && ! -L $new ]] || fail 'v0.6.0 release already exists; preserve it for review before redeployment.'
+[[ ! -e $new && ! -L $new ]] || fail 'v0.7.0 release already exists; preserve it for review before redeployment.'
 [[ $(stat -c '%U:%G' "$old") == root:root ]] || fail 'Previous release is not root-owned.'
 [[ $(runuser -u hosting-panel-api -- "$old/bin/panel-api" --version) == "$previous" && $(runuser -u hosting-panel-api -- "$old/bin/panel-agent" --version) == 0.2.0 ]] || fail 'Unexpected existing binary version.'
 port=$(cat "$etc/port"); [[ $port =~ ^[0-9]{4,5}$ ]] && ((10#$port >= 1024 && 10#$port <= 65535)) || fail 'Invalid port.'
@@ -78,8 +78,8 @@ install -m 0644 "$unit_source" "$stage/build-manifest/api.service"
 printf '%s\n' "$commit" > "$stage/build-manifest/git-commit"
 printf '11\n' > "$stage/build-manifest/schema-version"
 # Do not run newly built programs as root, even for version checks.
-[[ $(runuser -u hosting-panel-api -- "$stage/bin/panel-api" --version) == 0.6.0 ]] || fail 'Wrong API version.'
-[[ $(runuser -u hosting-panel-api -- "$stage/bin/panel-cli" version) == 0.6.0 ]] || fail 'Wrong CLI version.'
+[[ $(runuser -u hosting-panel-api -- "$stage/bin/panel-api" --version) == 0.7.0 ]] || fail 'Wrong API version.'
+[[ $(runuser -u hosting-panel-api -- "$stage/bin/panel-cli" version) == 0.7.0 ]] || fail 'Wrong CLI version.'
 # Stop the API before copying SQLite. No live database file copy.
 mv -T "$stage" "$new"; published=1
 unit_changed=1
@@ -96,7 +96,7 @@ chmod 0600 "$new/build-manifest/migration-backup/panel.sqlite3"
 python3 - "$new/build-manifest/migration-backup/panel.sqlite3" "$ROOT/panel-api/internal/storage/migrations" "$previous_schema" <<'BACKUPCHECK'
 import hashlib, pathlib, sqlite3, sys
 root = pathlib.Path(sys.argv[2])
-files = ['0001_identity.sql', '0002_roles.sql', '0003_hosting.sql', '0004_hosting_layouts.sql', '0005_resource_limits.sql', '0006_disk_quotas.sql', '0007_databases.sql', '0008_database_states.sql'][:int(sys.argv[3])]
+files = sorted(p.name for p in root.glob('[0-9][0-9][0-9][0-9]_*.sql'))[:int(sys.argv[3])]
 expected = [(i, hashlib.sha256((root / name).read_bytes().replace(b'\r\n', b'\n')).hexdigest()) for i, name in enumerate(files, 1)]
 with sqlite3.connect(pathlib.Path(sys.argv[1]).as_uri()+'?mode=ro', uri=True) as db:
     if db.execute('pragma quick_check').fetchall() != [('ok',)]:
@@ -119,6 +119,6 @@ done
 [[ $(curl --noproxy '*' --cacert "$cert" -sS --max-time 8 -o /dev/null -w '%{http_code}' "$url/api/v1/admin/users") == 401 ]] || fail 'Anonymous management access is not denied.'
 [[ $(curl --noproxy '*' --cacert "$cert" -sS --max-time 8 -o /dev/null -w '%{http_code}' "$url/api/v1/admin/preview-sites") == 401 ]] || fail 'Anonymous preview inventory access is not denied.'
 # Verify the v8 migration, not just HTTP startup.
-runuser -u hosting-panel-api -- python3 -c 'import sqlite3; c=sqlite3.connect("file:/var/lib/hosting-panel/panel.sqlite3?mode=ro",uri=True); assert c.execute("select max(version) from schema_migrations").fetchone()==(10,)'
-metadata 0.6.0
-printf '[deploy] Active v0.6.0; v%s retained. Agent stays on 0.2.0.\n' "$previous"
+runuser -u hosting-panel-api -- python3 -c 'import sqlite3; c=sqlite3.connect("file:/var/lib/hosting-panel/panel.sqlite3?mode=ro",uri=True); assert c.execute("select max(version) from schema_migrations").fetchone()==(11,)'
+metadata 0.7.0
+printf '[deploy] Active v0.7.0; v%s retained. Agent stays on 0.2.0.\n' "$previous"

@@ -81,7 +81,7 @@ PYRESERVE
     printf 'Created %s; verified HTTP response. Document root: %s\n' "$domain" "$site"
     # The HTTP transaction has committed. TLS reconciliation uses the same lock.
     flock -u 9
-    if [[ $(cat "$base/phase0-installed") == 0.6.0 ]]; then
+    if [[ $(cat "$base/phase0-installed") == 0.7.0 ]]; then
         bash "$ROOT/installer/provision-preview-tls.sh" || fail 'HTTP site retained; retry update to provision its TLS certificate.'
     fi
     ;;

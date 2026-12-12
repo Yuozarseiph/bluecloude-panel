@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Development candidate: 0.5.27 -> 0.6.0; 0.6.0 committed development refresh.
+# Development candidate: 0.5.27 -> 0.7.0; 0.7.0 committed development refresh.
 set -Eeuo pipefail
 [[ ${BLUECLOUDE_DEVELOPMENT_VM:-} == 1 ]] || { echo "Development candidate: use only on a disposable snapshot with BLUECLOUDE_DEVELOPMENT_VM=1; not a final release." >&2; exit 1; }
 [[ $EUID != 0 ]] || { echo 'Run as your regular SSH user, without sudo.' >&2; exit 1; }
@@ -10,8 +10,9 @@ commit=$(git rev-parse HEAD)
 installed=$(cat /etc/hosting-panel/phase0-installed)
 case $installed in
     0.5.27) upgrade=1 ;;
-    0.6.0) upgrade=0 ;;
-    *) echo 'This updater supports 0.5.27 -> 0.6.0 or 0.6.0 development refresh.' >&2; exit 1 ;;
+    0.6.0) upgrade=1 ;;
+    0.7.0) upgrade=0 ;;
+    *) echo 'This updater supports 0.5.27/0.7.0 -> 0.7.0 or 0.7.0 development refresh.' >&2; exit 1 ;;
 esac
 [[ $(cat /etc/hosting-panel/port) != 8080 && $(cat /etc/hosting-panel/port) != 8444 ]] || { echo "Panel port conflicts with reserved preview ports 8080/8444." >&2; exit 1; }
 installed_commit=$(cat /opt/hosting-panel/current/build-manifest/git-commit 2>/dev/null || true)
@@ -32,7 +33,7 @@ if (( rebuild )); then
     printf '[update] Building committed source %s\n' "$commit"
     bash installer/build.sh
     # Do not stop hosting workers until both built artifacts match the deployment target.
-    [[ $(build/panel-api --version) == 0.6.0 && $(build/panel-cli version) == 0.6.0 ]] || { echo 'Build release does not match v0.6.0; existing services left untouched.' >&2; exit 1; }
+    [[ $(build/panel-api --version) == 0.7.0 && $(build/panel-cli version) == 0.7.0 ]] || { echo 'Build release does not match v0.7.0; existing services left untouched.' >&2; exit 1; }
 fi
 # Quiesce every API worker before changing /opt/hosting-panel/current.
 paused=()
@@ -79,7 +80,7 @@ if ! sudo bash installer/provision-nginx.sh; then
     echo '[update] Panel release retained. Nginx provisioning failed; retry update after resolving the reported issue.' >&2
     exit 1
 fi
-sudo bash installer/install-site-worker.sh /opt/hosting-panel/releases/0.6.0
+sudo bash installer/install-site-worker.sh /opt/hosting-panel/releases/0.7.0
 sudo bash installer/provision-mariadb.sh
 sudo bash installer/provision-phpmyadmin.sh
 sudo bash installer/provision-php-extensions.sh
@@ -93,4 +94,4 @@ sudo systemctl enable --now bluecloude-site-create.socket bluecloude-static-publ
 sudo systemctl start bluecloude-limits-reconcile.timer bluecloude-backup.timer
 # Record infrastructure reconciliation independently of the binary build revision.
 printf '%s\n' "$commit" | sudo tee /etc/hosting-panel/hosting-provision-commit >/dev/null
-printf '\n[update] v0.6.0 active. Existing accounts retained. Open the existing SSH-forwarded HTTPS URL; run tests/test-auth-live.sh separately.\n'
+printf '\n[update] v0.7.0 active. Existing accounts retained. Open the existing SSH-forwarded HTTPS URL; run tests/test-auth-live.sh separately.\n'

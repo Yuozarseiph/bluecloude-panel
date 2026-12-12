@@ -15,7 +15,7 @@ OLD, NEW = 'a' * 40, 'b' * 40
 
 MOCK = r'''#!/bin/sh
 name=${0##*/}; active=$FAKE_ROOT/api-active
-release=$FAKE_ROOT/opt/hosting-panel/releases/0.6.0
+release=$FAKE_ROOT/opt/hosting-panel/releases/0.7.0
 case "$name" in
 systemctl)
     case "$1" in
@@ -60,7 +60,7 @@ class DeployRefresh(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root = pathlib.Path(self.temp.name)
-        self.release = self.root/'opt/hosting-panel/releases/0.6.0'
+        self.release = self.root/'opt/hosting-panel/releases/0.7.0'
         self.manifest = self.release/'build-manifest'
         self.etc = self.root/'etc/hosting-panel'
         self.db = self.root/'var/lib/hosting-panel/panel.sqlite3'
@@ -72,7 +72,7 @@ class DeployRefresh(unittest.TestCase):
                      self.release/'contracts/agent/v1', self.root/'run/lock', self.repo/'installer'):
             path.mkdir(parents=True, exist_ok=True)
         (self.release.parent.parent/'current').symlink_to(self.release)
-        (self.etc/'phase0-installed').write_text('0.6.0\n')
+        (self.etc/'phase0-installed').write_text('0.7.0\n')
         (self.etc/'port').write_text('8443\n')
         (self.root/'api-active').touch()
         (self.manifest/'git-commit').write_text(OLD+'\n')
@@ -82,7 +82,7 @@ class DeployRefresh(unittest.TestCase):
         self.unit.write_text('old unit')
         self.new_unit = self.root/'new.unit'; self.new_unit.write_text('new unit')
         for folder in (self.release/'bin', self.build):
-            for name, ver in (('panel-api','0.6.0'),('panel-cli','0.6.0'),('panel-admin-bootstrap','0.6.0'),('panel-agent','0.2.0')):
+            for name, ver in (('panel-api','0.7.0'),('panel-cli','0.7.0'),('panel-admin-bootstrap','0.7.0'),('panel-agent','0.2.0')):
                 file = folder/name
                 file.write_text(f'#!/bin/sh\n# {folder.name}\nprintf "{ver}\\n"\n'); file.chmod(0o755)
         for name in ('go.mod','go.sum','package-lock.json'):

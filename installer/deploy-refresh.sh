@@ -8,23 +8,23 @@ fail(){ echo "ERROR: $*" >&2; exit 1; }
 build=$1; commit=$2; unit_source=$3; expected_old=$4
 [[ $commit =~ ^[0-9a-f]{40}$ && ( -z $expected_old || $expected_old =~ ^[0-9a-f]{40}$ ) && $commit != "$expected_old" ]] || fail 'Invalid or unchanged Git revision.'
 base=/opt/hosting-panel; etc=/etc/hosting-panel; state=/var/lib/hosting-panel
-release=$base/releases/0.6.0
+release=$base/releases/0.7.0
 unit=/etc/systemd/system/hosting-panel-api.service
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 exec 9>/run/lock/hosting-panel-install.lock
 flock -n 9 || fail 'Another deployment is running.'
-[[ $(cat "$etc/phase0-installed") == 0.6.0 && $(readlink -f "$base/current") == "$release" ]] || fail 'Expected active v0.6.0.'
+[[ $(cat "$etc/phase0-installed") == 0.7.0 && $(readlink -f "$base/current") == "$release" ]] || fail 'Expected active v0.7.0.'
 [[ -d $release && ! -L $release && $(stat -c '%U:%G' "$release") == root:root && -f $unit && ! -L $unit ]] || fail 'Invalid installed paths.'
 read_commit(){ cat "$1/build-manifest/git-commit" 2>/dev/null || true; }
 [[ $(read_commit "$release") == "$expected_old" ]] || fail 'Active revision changed; rerun update.'
-# Legacy v0.6.0 releases did not have this marker; their only schema was v9.
+# Legacy v0.7.0 releases did not have this marker; their only schema was v9.
 previous_schema=9
 if [[ -e $release/build-manifest/schema-version ]]; then
     previous_schema=$(cat "$release/build-manifest/schema-version")
 fi
 [[ $previous_schema == 9 || $previous_schema == 10 || $previous_schema == 11 ]] || fail 'Unsupported installed schema marker.'
 target_schema=11
-[[ $(runuser -u hosting-panel-api -- "$release/bin/panel-api" --version) == 0.6.0 && $(runuser -u hosting-panel-api -- "$release/bin/panel-agent" --version) == 0.2.0 ]] || fail 'Unexpected existing binary version.'
+[[ $(runuser -u hosting-panel-api -- "$release/bin/panel-api" --version) == 0.7.0 && $(runuser -u hosting-panel-api -- "$release/bin/panel-agent" --version) == 0.2.0 ]] || fail 'Unexpected existing binary version.'
 port=$(cat "$etc/port"); [[ $port =~ ^[0-9]{4,5}$ ]] && ((10#$port >= 1024 && 10#$port <= 65535)) || fail 'Invalid port.'
 # Allow retry if the API is stopped (e.g. following a failed health check), but
 # never replace a listening service on an unexpected interface.
@@ -114,7 +114,7 @@ install -m 0644 "$unit" "$stage/build-manifest/refresh-previous-api.service"
 install -m 0644 "$unit_source" "$stage/build-manifest/api.service"
 printf '%s\n' "$commit" > "$stage/build-manifest/git-commit"
 printf '%s\n' "$target_schema" > "$stage/build-manifest/schema-version"
-[[ $(runuser -u hosting-panel-api -- "$stage/bin/panel-api" --version) == 0.6.0 && $(runuser -u hosting-panel-api -- "$stage/bin/panel-cli" version) == 0.6.0 ]] || fail 'Wrong refreshed binary version.'
+[[ $(runuser -u hosting-panel-api -- "$stage/bin/panel-api" --version) == 0.7.0 && $(runuser -u hosting-panel-api -- "$stage/bin/panel-cli" version) == 0.7.0 ]] || fail 'Wrong refreshed binary version.'
 # Stop the API before snapshotting. Replace only the staged refresh backup,
 # never the original v8 migration backup or the active release's backup.
 stopped=1
@@ -142,4 +142,4 @@ done
 [[ $(stat -c '%U:%G:%a' "$state/panel.sqlite3") == hosting-panel-api:hosting-panel-api:600 ]] || fail 'Invalid state file permissions.'
 [[ $(ss -H -ltn "sport = :$port" | awk '{print $4}') == "127.0.0.1:$port" ]] || fail 'Refreshed API must be loopback-only.'
 verify_ledger "$state/panel.sqlite3" "$target_schema"
-printf '[refresh] Active v0.6.0 commit %s; previous release retained at %s. Agent stays on 0.2.0.\n' "$commit" "$stage"
+printf '[refresh] Active v0.7.0 commit %s; previous release retained at %s. Agent stays on 0.2.0.\n' "$commit" "$stage"
