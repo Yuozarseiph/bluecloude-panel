@@ -92,38 +92,72 @@ systemctl daemon-reload
 systemctl enable --now bluecloude-phpmyadmin.service
 systemctl restart bluecloude-phpmyadmin.service
 
-cat >/etc/hosting-panel/preview-tls-conf/phpmyadmin.conf <<'NGINX'
-server {
-    listen 127.0.0.1:8445 ssl;
-    server_name _;
-    ssl_certificate /etc/bluecloude-phpmyadmin/tls/cert.pem;
-    ssl_certificate_key /etc/bluecloude-phpmyadmin/tls/key.pem;
-    ssl_protocols TLSv1.2 TLSv1.3;
-    root /usr/share/phpmyadmin;
-    index index.php;
-    client_max_body_size 16m;
+rm -f /etc/hosting-panel/preview-tls-conf/phpmyadmin.conf
 
-    location ~ /\. {
-        deny all;
-        return 404;
-    }
+cat >/etc/bluecloude-phpmyadmin/nginx.conf <<'NGINX'
+user www-data;
+worker_processes 1;
+pid /run/bluecloude-phpmyadmin-nginx.pid;
+error_log /var/log/nginx/phpmyadmin-error.log warn;
 
-    location / {
-        try_files $uri $uri/ =404;
-    }
+events {
+    worker_connections 128;
+}
 
-    location ~ \.php$ {
-        try_files $uri =404;
-        include /etc/nginx/fastcgi_params;
-        fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
-        fastcgi_pass unix:/run/bluecloude-phpmyadmin/fpm.sock;
+http {
+    include /etc/nginx/mime.types;
+    default_type application/octet-stream;
+    access_log off;
+
+    server {
+        listen 127.0.0.1:8445 ssl;
+        server_name _;
+        ssl_certificate /etc/bluecloude-phpmyadmin/tls/cert.pem;
+        ssl_certificate_key /etc/bluecloude-phpmyadmin/tls/key.pem;
+        ssl_protocols TLSv1.2 TLSv1.3;
+        root /usr/share/phpmyadmin;
+        index index.php;
+        client_max_body_size 16m;
+
+        location ~ /\. {
+            deny all;
+            return 404;
+        }
+
+        location / {
+            try_files $uri $uri/ =404;
+        }
+
+        location ~ \.php$ {
+            try_files $uri =404;
+            include /etc/nginx/fastcgi_params;
+            fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+            fastcgi_pass unix:/run/bluecloude-phpmyadmin/fpm.sock;
+        }
     }
 }
 NGINX
-chmod 0644 /etc/hosting-panel/preview-tls-conf/phpmyadmin.conf
+chmod 0644 /etc/bluecloude-phpmyadmin/nginx.conf
+nginx -t -c /etc/bluecloude-phpmyadmin/nginx.conf >/dev/null
 
-nginx -t -c /etc/hosting-panel/preview-nginx.conf >/dev/null
-systemctl reload bluecloude-preview-nginx.service
+cat >/etc/systemd/system/bluecloude-phpmyadmin-nginx.service <<'UNIT'
+[Unit]
+Description=BlueCloude isolated phpMyAdmin loopback HTTPS proxy
+After=network.target bluecloude-phpmyadmin.service
+
+[Service]
+Type=simple
+ExecStart=/usr/sbin/nginx -c /etc/bluecloude-phpmyadmin/nginx.conf -g "daemon off;"
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+chmod 0644 /etc/systemd/system/bluecloude-phpmyadmin-nginx.service
+systemctl daemon-reload
+systemctl enable --now bluecloude-phpmyadmin-nginx.service
+systemctl restart bluecloude-phpmyadmin-nginx.service
 sleep 1
 curl --noproxy '*' -fsS --cacert /etc/bluecloude-phpmyadmin/tls/cert.pem https://127.0.0.1:8445/ | grep -qi 'phpMyAdmin'
 echo '[phpmyadmin] Active and loopback-only on https://127.0.0.1:8445/ (AllowRoot=false, cookie auth).'
