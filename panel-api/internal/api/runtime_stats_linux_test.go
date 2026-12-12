@@ -28,7 +28,7 @@ func TestRuntimeStatistics(t *testing.T) {
 	dir := fixtureRuntime(t, root, "app.test")
 	fixtureRuntime(t, root, "not-visible.test")
 	sites := []PreviewSite{{Domain: "app.test", PHPPreview: true}, {Domain: "static.test"}, {Domain: "missing.test", PHPPreview: true}}
-	out, e := collectRuntimeStats(context.Background(), root, sites, map[string]int64{"app.test": 8}, time.Millisecond)
+	out, e := collectRuntimeStats(context.Background(), root, sites, map[string]int64{"app.test": 8}, nil, time.Millisecond)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -45,7 +45,7 @@ func TestRuntimeStatistics(t *testing.T) {
 	if e = os.WriteFile(filepath.Join(dir, "memory.current"), []byte("invalid"), 0644); e != nil {
 		t.Fatal(e)
 	}
-	out, e = collectRuntimeStats(context.Background(), root, sites, nil, time.Millisecond)
+	out, e = collectRuntimeStats(context.Background(), root, sites, nil, nil, time.Millisecond)
 	if e != nil || out.Sites[0].State != "unavailable" {
 		t.Fatal("malformed counter not rejected")
 	}
@@ -55,10 +55,10 @@ func TestRuntimeCancellationAndInvalidDomain(t *testing.T) {
 	fixtureRuntime(t, root, "app.test")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, e := collectRuntimeStats(ctx, root, []PreviewSite{{Domain: "app.test", PHPPreview: true}}, nil, time.Second); e == nil {
+	if _, e := collectRuntimeStats(ctx, root, []PreviewSite{{Domain: "app.test", PHPPreview: true}}, nil, nil, time.Second); e == nil {
 		t.Fatal("cancelled request accepted")
 	}
-	if _, e := collectRuntimeStats(context.Background(), root, []PreviewSite{{Domain: "../app.test"}}, nil, 0); e == nil {
+	if _, e := collectRuntimeStats(context.Background(), root, []PreviewSite{{Domain: "../app.test"}}, nil, nil, 0); e == nil {
 		t.Fatal("invalid domain accepted")
 	}
 }
@@ -129,7 +129,7 @@ func TestAccountSliceRuntimeStatistics(t *testing.T) {
 			}
 		}
 	}
-	out, e := collectRuntimeStats(context.Background(), root, []PreviewSite{{Domain: "acct.test", PHPPreview: true}}, map[string]int64{"acct.test": 42}, time.Millisecond)
+	out, e := collectRuntimeStats(context.Background(), root, []PreviewSite{{Domain: "acct.test", PHPPreview: true}}, map[string]int64{"acct.test": 42}, map[int64]runtimeAccountTarget{42: {150, 256, 64, 1, false}}, time.Millisecond)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -138,5 +138,116 @@ func TestAccountSliceRuntimeStatistics(t *testing.T) {
 	}
 	if len(out.Accounts) != 1 || out.Accounts[0].UserID != 42 || out.Accounts[0].State != "active" || out.Accounts[0].Metrics == nil || *out.Accounts[0].Metrics.MemoryLimitBytes != 268435456 || *out.Accounts[0].Metrics.TaskLimit != 64 {
 		t.Fatalf("account aggregate slice not collected: %+v", out.Accounts)
+	}
+}
+
+func TestAccountLimitReadback(t *testing.T) {
+	root := t.TempDir()
+	uid := int64(42)
+	dir := accountSliceCgroup(root, uid)
+	if e := os.MkdirAll(dir, 0755); e != nil {
+		t.Fatal(e)
+	}
+	write := func(dir, n, v string) {
+		t.Helper()
+		if e := os.WriteFile(filepath.Join(dir, n), []byte(v), 0644); e != nil {
+			t.Fatal(e)
+		}
+	}
+	write(dir, "cpu.max", "75000 100000")
+	write(dir, "memory.max", "201326592")
+	write(dir, "pids.max", "48")
+	target := runtimeAccountTarget{75, 192, 48, 0, false}
+	check := func(expected string, sites []PreviewSite, owners map[string]int64) {
+		t.Helper()
+		v := accountLimitStatus(root, uid, target, sites, owners)
+		if v.State != expected {
+			t.Fatalf("want %s, got %+v", expected, v)
+		}
+	}
+	check("idle", nil, nil)
+	if v := accountLimitStatus(root, uid, target, nil, nil); v.Kernel == nil || *v.Kernel.CPUPercent != 75 || *v.Desired.MemoryBytes != 201326592 {
+		t.Fatal("wrong caps")
+	}
+	target.OwnedSites = 2
+	sites := []PreviewSite{{Domain: "one.test", PHPDynamic: true, Managed: true}, {Domain: "two.test", PHPDynamic: true, Managed: true}}
+	owners := map[string]int64{"one.test": uid, "two.test": uid}
+	check("membership_unverified", sites, owners)
+	child := filepath.Join(dir, accountPHPUnitName(uid))
+	if e := os.MkdirAll(child, 0755); e != nil {
+		t.Fatal(e)
+	}
+	write(child, "cgroup.events", "populated 1")
+	check("matched", sites, owners)
+	// A legacy preview outside the slice must not inherit a matching claim.
+	sites[1].PHPDynamic = false
+	sites[1].PHPPreview = true
+	check("membership_unverified", sites, owners)
+	sites[1].PHPDynamic = true
+	sites[1].PHPPreview = false
+	write(dir, "cpu.max", "max 100000")
+	check("mismatch", sites, owners)
+	if v := accountLimitStatus(root, uid, target, sites, owners); v.Kernel == nil || v.Kernel.CPUPercent != nil {
+		t.Fatal("unlimited confused with unavailable")
+	}
+	write(dir, "cpu.max", "74600 100000")
+	check("mismatch", sites, owners)
+	write(dir, "cpu.max", "75000 100000")
+	check("unavailable", sites[:1], owners)
+	sites[1].RoutePending = true
+	check("transitioning", sites, owners)
+	sites[1].RoutePending = false
+	target.Transitioning = true
+	check("transitioning", sites, owners)
+	target.Transitioning = false
+	if e := os.Remove(filepath.Join(dir, "pids.max")); e != nil {
+		t.Fatal(e)
+	}
+	check("unavailable", sites, owners)
+	if v := accountLimitStatus(root, uid, target, sites, owners); v.Kernel != nil {
+		t.Fatal("partial kernel readback published")
+	}
+}
+
+func TestSharedPHPAndEmptyAccountStatistics(t *testing.T) {
+	root := t.TempDir()
+	dir := accountSliceCgroup(root, 42)
+	if e := os.MkdirAll(dir, 0755); e != nil {
+		t.Fatal(e)
+	}
+	for n, v := range map[string]string{"cpu.stat": "usage_usec 5000\nnr_throttled 1\n", "cpu.max": "75000 100000", "memory.current": "12345", "memory.max": "201326592", "pids.current": "3", "pids.max": "48", "memory.events": "oom_kill 0", "pids.events": "max 0", "cgroup.events": "populated 1"} {
+		if e := os.WriteFile(filepath.Join(dir, n), []byte(v), 0644); e != nil {
+			t.Fatal(e)
+		}
+	}
+	child := filepath.Join(dir, accountPHPUnitName(42))
+	if e := os.MkdirAll(child, 0755); e != nil {
+		t.Fatal(e)
+	}
+	if e := os.WriteFile(filepath.Join(child, "cgroup.events"), []byte("populated 1"), 0644); e != nil {
+		t.Fatal(e)
+	}
+	sites := []PreviewSite{{Domain: "one.test", PHPDynamic: true}, {Domain: "two.test", PHPDynamic: true}, {Domain: "static.test"}}
+	owners := map[string]int64{"one.test": 42, "two.test": 42, "static.test": 42}
+	targets := map[int64]runtimeAccountTarget{42: {75, 192, 48, 3, false}, 43: {50, 128, 32, 0, false}}
+	out, e := collectRuntimeStats(context.Background(), root, sites, owners, targets, time.Millisecond)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if len(out.Accounts) != 2 || out.Accounts[0].UserID != 42 || out.Accounts[0].Metrics == nil || out.Accounts[0].Limits.State != "matched" || out.Accounts[0].Metrics.MemoryBytes != 12345 || out.Accounts[1].UserID != 43 || out.Accounts[1].Metrics != nil || out.Accounts[1].Limits.State != "unavailable" {
+		t.Fatalf("unexpected account samples: %+v", out.Accounts)
+	}
+	for _, s := range out.Sites[:2] {
+		if s.State != "shared" || s.Metrics != nil {
+			t.Fatalf("double counted shared runtime: %+v", s)
+		}
+	}
+	if out.Sites[2].State != "static" {
+		t.Fatal("static route reported as dynamic")
+	}
+	// Only supplied authorized account IDs are sampled, even if another cgroup exists.
+	out, e = collectRuntimeStats(context.Background(), root, nil, nil, map[int64]runtimeAccountTarget{43: {50, 128, 32, 0, false}}, time.Millisecond)
+	if e != nil || len(out.Accounts) != 1 || out.Accounts[0].UserID != 43 {
+		t.Fatal("peer aggregate escaped authorization scope")
 	}
 }

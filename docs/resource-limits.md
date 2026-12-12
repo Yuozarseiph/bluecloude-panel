@@ -1,6 +1,6 @@
 # Hosting packages, resource limits and Statistics requirements
 
-This contract records the complete owner-requested inventory, including cPanel/CloudLinux-style resource statistics. It is not a claim that the features are implemented. Current scope (schema v8): assigned website/database counts, account CPU/RAM/task cgroup limits, and native File Manager disk/inode checks are implemented. The table below retains the original requirement inventory; the status entries are updated where implementation is established. Kernel disk/inode enforcement for PHP writes remains unimplemented.
+This contract records the complete owner-requested inventory, including cPanel/CloudLinux-style resource statistics. It is not a claim that the features are implemented. Current scope (schema v10 development candidate): assigned website/database counts, account CPU/RAM/task cgroup limits, and native File Manager disk/inode checks are implemented. The table below retains the original requirement inventory; the status entries are updated where implementation is established. Kernel disk/inode enforcement for PHP writes remains unimplemented.
 
 | Resource / feature | Units and semantics | Enforcement / source of usage | Status |
 | --- | --- | --- | --- |
@@ -53,3 +53,19 @@ Read-only cgroup CPU sampling, memory, tasks, per-site caps, optional accounted 
 The static file manifest reports actual file sizes and total bytes for the selected site. The 8 MiB compressed/32 MiB expanded/256-entry import limits and one-version rollback retention are safety bounds for this operator-only upload operation, not a package storage entitlement, inode quota, or account-level resource limit. All required account-level CPU/RAM/process/EP, I/O/IOPS, disk/inode, bandwidth and service counts remain on the roadmap.
 
 The v0.5.6 individual file transfer bound is 1 MiB and the browser text editor bound is 256 KiB. These are operation safety limits, not plan-level storage quota. Actual file manifest bytes and SHA-256 revision do not measure inode quota, account disk usage or account-level CPU/RAM/process enforcement.
+
+
+## v0.6.0 development checkpoint — kernel readback and shared runtime accounting
+
+The existing statistics routes now return an authorized account sample for each hosting account, even without domains. The `limits.desired` fields are finite CPU percentage (one core = 100), memory bytes and kernel tasks. `limits.kernel` is present only after all three local cgroup cap files are read successfully; a null member means the kernel reports no local cap, not missing data. Statuses:
+
+- `matched`: local CPU/memory/tasks caps match, the authorized route inventory is complete and every expected active routed PHP service is populated under the account slice.
+- `idle`: caps match but there are no active routed PHP services to verify. This does not certify service shutdown or zero resource consumption.
+- `mismatch`: one or more local caps differ, including an unexpected unlimited value.
+- `membership_unverified`: caps match but an expected service could not be verified in the slice (for example it is stopped or outside that slice).
+- `transitioning`: account or managed-route transition; no positive enforcement claim.
+- `unavailable`: missing/incomplete inventory or cgroup cap readback.
+
+Usage sampling requires a populated cgroup and stable counters. Native and legacy dynamic routes sharing the account PHP service are marked `shared` without per-domain metrics. The slice aggregate is sampled once; any legacy per-site fallback remains a per-site measurement, never a shared entitlement. Local caps may be further restricted by ancestor cgroups. No I/O rate limit, disk/inode kernel quota or automatic reconciliation loop is introduced here. The privileged limit worker now refuses to report success if the expected account cgroup or any of its three cap files cannot be verified; resaving the existing account/package remains the explicit reconciliation procedure.
+
+On the matching deployed disposable Ubuntu candidate, run `sudo python3 -I -B tests/test-native-domains-live.py --test-resource-readback` to test package propagation to a live shared account and a separate idle account, owner-only statistics, kernel caps and two working HTTP/TLS PHP routes. The optional flag creates and retains synthetic accounts/package and routes' files. This is not the complete resource-enforcement acceptance gate (exhaustion, reboot, kernel disk/inode and I/O controls remain open).

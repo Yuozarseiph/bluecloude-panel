@@ -9,6 +9,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -37,9 +38,30 @@ type RuntimeValues struct {
 }
 
 type AccountRuntimeSample struct {
-	UserID  int64          `json:"user_id"`
+	UserID  int64               `json:"user_id"`
+	State   string              `json:"state"`
+	Metrics *RuntimeValues      `json:"metrics,omitempty"`
+	Limits  *AccountLimitStatus `json:"limits,omitempty"`
+}
+
+// Desired quotas are finite; kernel nil values mean unlimited only if the
+// entire readback was successful. The scope is the local account slice.
+type AccountLimits struct {
+	CPUPercent  *float64 `json:"cpu_percent"`
+	MemoryBytes *uint64  `json:"memory_bytes"`
+	Tasks       *uint64  `json:"tasks"`
+}
+type AccountLimitStatus struct {
 	State   string         `json:"state"`
-	Metrics *RuntimeValues `json:"metrics,omitempty"`
+	Desired AccountLimits  `json:"desired"`
+	Kernel  *AccountLimits `json:"kernel,omitempty"`
+}
+type runtimeAccountTarget struct {
+	CPUPercent    int
+	MemoryMB      int
+	Tasks         int
+	OwnedSites    int
+	Transitioning bool
 }
 
 type RuntimeStatistics struct {
@@ -224,6 +246,104 @@ func readRuntimeCPUCap(dir string) (*float64, error) {
 	v := 100 * float64(q) / float64(period)
 	return &v, nil
 }
+
+// Read local kernel caps even for an empty slice; do not infer usage from them.
+func readAccountCaps(dir string) (*AccountLimits, error) {
+	before, err := os.Lstat(dir)
+	if err != nil || !before.IsDir() {
+		return nil, fmt.Errorf("account cgroup unavailable")
+	}
+	cpu, err := readRuntimeCPUCap(dir)
+	if err != nil {
+		return nil, err
+	}
+	mem, err := readRuntimeLimit(dir, "memory.max")
+	if err != nil {
+		return nil, err
+	}
+	tasks, err := readRuntimeLimit(dir, "pids.max")
+	if err != nil {
+		return nil, err
+	}
+	after, err := os.Lstat(dir)
+	if err != nil || !os.SameFile(before, after) {
+		return nil, fmt.Errorf("account cgroup changed")
+	}
+	return &AccountLimits{cpu, mem, tasks}, nil
+}
+
+func accountPHPUnitName(uid int64) string {
+	return fmt.Sprintf("bluecloude-php-account@bcacct-%d.service", uid)
+}
+
+func populatedRuntime(dir string) bool {
+	st, err := os.Lstat(dir)
+	if err != nil || !st.IsDir() {
+		return false
+	}
+	n, err := readRuntimeKey(dir, "cgroup.events", "populated")
+	return err == nil && n == 1
+}
+
+// A matching parent is not evidence that a running workload belongs to it.
+// A native PHP service is shared: it must never be copied into every site's
+// counters. Membership is verified only for expected, currently routed PHP.
+func accountLimitStatus(root string, uid int64, target runtimeAccountTarget, sites []PreviewSite, owners map[string]int64) *AccountLimitStatus {
+	cpu, mem, tasks := float64(target.CPUPercent), uint64(target.MemoryMB)*1048576, uint64(target.Tasks)
+	out := &AccountLimitStatus{State: "unavailable", Desired: AccountLimits{&cpu, &mem, &tasks}}
+	dir := accountSliceCgroup(root, uid)
+	out.Kernel, _ = readAccountCaps(dir)
+	if target.Transitioning {
+		out.State = "transitioning"
+		return out
+	}
+	seen, workloads := 0, 0
+	missing := false
+	checked := map[string]bool{}
+	for _, site := range sites {
+		if owners[site.Domain] != uid {
+			continue
+		}
+		seen++
+		if site.RoutePending {
+			out.State = "transitioning"
+			return out
+		}
+		if site.Suspended || (!site.PHPPreview && !site.PHPDynamic) {
+			continue
+		}
+		unit := runtimeUnitName(site.Domain)
+		if site.PHPDynamic {
+			unit = accountPHPUnitName(uid)
+		}
+		if !checked[unit] {
+			checked[unit] = true
+			workloads++
+			if !populatedRuntime(filepath.Join(dir, unit)) {
+				missing = true
+			}
+		}
+	}
+	if seen != target.OwnedSites || out.Kernel == nil {
+		return out
+	}
+	k := out.Kernel
+	if k.CPUPercent == nil || k.MemoryBytes == nil || k.Tasks == nil || math.Abs(*k.CPUPercent-cpu) > 0.01 || *k.MemoryBytes != mem || *k.Tasks != tasks {
+		out.State = "mismatch"
+		return out
+	}
+	if missing {
+		out.State = "membership_unverified"
+		return out
+	}
+	if workloads == 0 {
+		out.State = "idle"
+		return out
+	}
+	out.State = "matched"
+	return out
+}
+
 func readRuntime(dir string) (r runtimeReading, e error) {
 	r.stat, e = os.Lstat(dir)
 	if e != nil {
@@ -275,11 +395,11 @@ func readRuntime(dir string) (r runtimeReading, e error) {
 // Caller supplies only its already-authorized inventory. The same sampling
 // window is used for all running sites and active account slices; no per-site
 // sleep or unbounded goroutine.
-func collectRuntimeStats(ctx context.Context, root string, sites []PreviewSite, owners map[string]int64, window time.Duration) (RuntimeStatistics, error) {
+func collectRuntimeStats(ctx context.Context, root string, sites []PreviewSite, owners map[string]int64, targets map[int64]runtimeAccountTarget, window time.Duration) (RuntimeStatistics, error) {
 	out := RuntimeStatistics{Scope: "php_preview_per_site", Sites: make([]RuntimeSample, 0, len(sites))}
 	first := map[int]runtimeReading{}
 	siteDirs := map[int]string{}
-	seenAccounts := map[int64]bool{}
+
 	accountFirst := map[int]runtimeReading{}
 	for _, s := range sites {
 		if err := ctx.Err(); err != nil {
@@ -290,7 +410,16 @@ func collectRuntimeStats(ctx context.Context, root string, sites []PreviewSite, 
 		}
 		uid := owners[s.Domain]
 		item := RuntimeSample{Domain: s.Domain, UserID: uid, State: "static"}
-		if s.PHPPreview {
+		if s.RoutePending {
+			item.State = "unavailable"
+		} else if s.Suspended {
+			item.State = "static"
+		} else if s.PHPDynamic {
+			item.State = "unavailable"
+			if uid > 0 && populatedRuntime(filepath.Join(accountSliceCgroup(root, uid), accountPHPUnitName(uid))) {
+				item.State = "shared"
+			}
+		} else if s.PHPPreview {
 			item.State = "unavailable"
 			dir := runtimeCgroupForSite(root, s.Domain, uid)
 			if r, e := readRuntime(dir); e == nil {
@@ -300,15 +429,26 @@ func collectRuntimeStats(ctx context.Context, root string, sites []PreviewSite, 
 			}
 		}
 		out.Sites = append(out.Sites, item)
-		if uid > 0 && !seenAccounts[uid] {
-			seenAccounts[uid] = true
-			if r, e := readRuntime(accountSliceCgroup(root, uid)); e == nil {
-				idx := len(out.Accounts)
-				accountFirst[idx] = r
-				out.Accounts = append(out.Accounts, AccountRuntimeSample{UserID: uid, State: "inactive"})
-			}
+	}
+	ids := make([]int64, 0, len(targets))
+	for uid := range targets {
+		if uid < 1 || uid > 999999999 {
+			return out, fmt.Errorf("invalid account inventory")
+		}
+		ids = append(ids, uid)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	for _, uid := range ids {
+		if err := ctx.Err(); err != nil {
+			return out, err
+		}
+		idx := len(out.Accounts)
+		out.Accounts = append(out.Accounts, AccountRuntimeSample{UserID: uid, State: "inactive"})
+		if r, e := readRuntime(accountSliceCgroup(root, uid)); e == nil {
+			accountFirst[idx] = r
 		}
 	}
+
 	if len(first) > 0 || len(accountFirst) > 0 {
 		timer := time.NewTimer(window)
 		defer timer.Stop()
@@ -359,6 +499,21 @@ func collectRuntimeStats(ctx context.Context, root string, sites []PreviewSite, 
 		b.sample.IO = ioRate(a.io, b.io)
 		acct.Metrics = &b.sample
 		out.Accounts[i] = acct
+	}
+	for i := range out.Accounts {
+		if err := ctx.Err(); err != nil {
+			return out, err
+		}
+		a := &out.Accounts[i]
+		a.Limits = accountLimitStatus(root, a.UserID, targets[a.UserID], sites, owners)
+	}
+	// Recheck the shared service after the common sampling window; never expose
+	// an aggregate as a per-domain measurement, even when it is the sole site.
+	for i := range out.Sites {
+		item := &out.Sites[i]
+		if item.State == "shared" && !populatedRuntime(filepath.Join(accountSliceCgroup(root, item.UserID), accountPHPUnitName(item.UserID))) {
+			item.State = "unavailable"
+		}
 	}
 	out.SampledAt = time.Now().UTC()
 	return out, nil

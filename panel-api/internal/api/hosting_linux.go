@@ -146,7 +146,11 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 			for _, o := range v.Owners {
 				ownerIDs[o.Domain] = o.UserID
 			}
-			stats, e := collectRuntimeStats(ctx, "/sys/fs/cgroup", visible, ownerIDs, 250*time.Millisecond)
+			targets := map[int64]runtimeAccountTarget{}
+			for _, a := range v.Accounts {
+				targets[a.UserID] = runtimeAccountTarget{CPUPercent: a.CPUQuotaPercent, MemoryMB: a.MemoryMaxMB, Tasks: a.TasksMax, OwnedSites: a.UsedSites, Transitioning: a.LifecycleState == "suspending" || a.LifecycleState == "resuming"}
+			}
+			stats, e := collectRuntimeStats(ctx, "/sys/fs/cgroup", visible, ownerIDs, targets, 250*time.Millisecond)
 			if e != nil {
 				authStatus(w, 503, "runtime_statistics_unavailable")
 				return true
@@ -156,12 +160,52 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 			if e != nil {
 				return fail(e)
 			}
+			// All aggregate targets, including empty accounts, are authorized
+			// by both inventory snapshots. Reject changes to quotas or lifecycle
+			// rather than compare a kernel reading to stale desired limits.
+			if len(v.Accounts) != len(latest.Accounts) || len(v.Owners) != len(latest.Owners) {
+				authStatus(w, 409, "hosting_changed")
+				return true
+			}
+			for i, a := range v.Accounts {
+				if a != latest.Accounts[i] {
+					authStatus(w, 409, "hosting_changed")
+					return true
+				}
+			}
+			for i, o := range v.Owners {
+				if o != latest.Owners[i] {
+					authStatus(w, 409, "hosting_changed")
+					return true
+				}
+			}
 			current := map[string]int64{}
 			for _, o := range latest.Owners {
 				current[o.Domain] = o.UserID
 			}
 			for _, item := range stats.Sites {
 				if current[item.Domain] != item.UserID || (!admin && current[item.Domain] == 0) {
+					authStatus(w, 409, "hosting_changed")
+					return true
+				}
+			}
+			freshSites, err := listPreviewSites(previewConfigDir, 0)
+			if err != nil {
+				authStatus(w, 503, "preview_inventory_unavailable")
+				return true
+			}
+			fresh := map[string]PreviewSite{}
+			for _, site := range freshSites {
+				if !ReservedPanelDomain(site.Domain, m.panelDomain) && (admin || current[site.Domain] != 0) {
+					fresh[site.Domain] = site
+				}
+			}
+			if len(fresh) != len(visible) {
+				authStatus(w, 409, "hosting_changed")
+				return true
+			}
+			for _, site := range visible {
+				if next, ok := fresh[site.Domain]; !ok || next != site {
 					authStatus(w, 409, "hosting_changed")
 					return true
 				}

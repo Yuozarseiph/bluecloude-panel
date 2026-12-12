@@ -53,6 +53,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--test-recovery',action='store_true',help='On a disposable VM, stop the API and inject a lost completion for the newly created QA domain only.')
     parser.add_argument('--test-account-lifecycle',action='store_true',help='Suspend and restore the newly created native-only QA account.')
+    parser.add_argument('--test-resource-readback',action='store_true',help='Verify two linked QA accounts, live kernel cap propagation and shared-runtime accounting.')
     args=parser.parse_args()
     if os.geteuid()!=0:raise SystemExit('Run on the disposable VM with sudo.')
     root=pathlib.Path(__file__).resolve().parents[1]
@@ -86,11 +87,15 @@ def main():
                 if int(code)==expect and (text is None or text in body):break
                 time.sleep(.25)
             else:raise AssertionError((name,path,code,expect,body[:100]))
+    package=f'qa-res-{tag}'
     try:
+        if args.test_resource_readback:
+            call('POST','/admin/hosting/package',admin,{'name':package,'max_sites':2})
         for name in names:
             password=secrets.token_hex(16);passwords.append(password)
             u=call('POST','/admin/users/create',admin,{'login':name,'password':password,'role':'user'},201);ids.append(u['id'])
-            call('POST','/admin/hosting/account',admin,{'login':name,'max_sites':2})
+            quota={'package_name':package} if args.test_resource_readback else {'max_sites':2}
+            call('POST','/admin/hosting/account',admin,dict(login=name,**quota))
             users.append(h.login(port,ctx,name,password))
         a,b=users
         call('GET','/account/domains',None,expect=401)
@@ -163,6 +168,38 @@ with sqlite3.connect('file:/var/lib/hosting-panel/panel.sqlite3?mode=rw',uri=Tru
         change('configure',sub,relative_root=sub,primary=False,mode='php')
         call('POST','/account/home-files/op',a,{'action':'create','path':sub+'/live.php','content':'<?php echo "SIBLING_PHP_OK"; ?>'})
         web(sub,'/live.php',text='SIBLING_PHP_OK')
+        if args.test_resource_readback:
+            def verify_limits(actor, uid, expected, state, shared_domains):
+                snapshot=call('GET','/account/statistics',actor)
+                assert len(snapshot.get('accounts',[]))==1,snapshot
+                sample=snapshot['accounts'][0]
+                assert sample['user_id']==uid,sample
+                assert sample['limits']==dict(state=state,desired=expected,kernel=expected),sample
+                assert {r['domain'] for r in snapshot['sites']}==set(shared_domains),snapshot
+                for r in snapshot['sites']:
+                    assert r['state']=='shared' and 'metrics' not in r,r
+                if shared_domains:
+                    assert sample['state']=='active' and sample['metrics']['memory_bytes']>0,sample
+                    assert sample['metrics']['cpu_limit_percent']==expected['cpu_percent'],sample
+                    assert sample['metrics']['memory_limit_bytes']==expected['memory_bytes'],sample
+                    assert sample['metrics']['task_limit']==expected['tasks'],sample
+                else:
+                    assert sample['state']=='inactive' and 'metrics' not in sample,sample
+            initial=dict(cpu_percent=50,memory_bytes=128*1048576,tasks=32)
+            verify_limits(a,ids[0],initial,'matched',[domain,sub])
+            verify_limits(b,ids[1],initial,'idle',[])
+            call('GET','/admin/hosting/statistics',b,expect=403)
+            call('POST','/admin/hosting/package',admin,dict(name=package,max_sites=2,cpu_quota_percent=75,memory_max_mb=192,tasks_max=48))
+            changed=dict(cpu_percent=75,memory_bytes=192*1048576,tasks=48)
+            verify_limits(a,ids[0],changed,'matched',[domain,sub])
+            verify_limits(b,ids[1],changed,'idle',[])
+            all_stats=call('GET','/admin/hosting/statistics',admin)
+            for uid in ids:
+                sample=next(r for r in all_stats['accounts'] if r['user_id']==uid)
+                assert sample['limits']['kernel']==changed,sample
+            web(domain,'/live.php',text='NATIVE_PHP_OK');web(sub,'/live.php',text='SIBLING_PHP_OK')
+            runtime(True)
+            print('PASS: linked package propagation to live and idle kernel slices, shared-runtime accounting and peer isolation.')
         change('suspend',domain);web(domain,'/live.php',expect=503);runtime(True)
         web(sub,'/live.php',text='SIBLING_PHP_OK')
         change('suspend',sub);web(sub,'/live.php',expect=503);runtime(False)
@@ -223,5 +260,6 @@ with sqlite3.connect('file:/var/lib/hosting-panel/panel.sqlite3?mode=rw',uri=Tru
         # are retained explicitly for journal investigation/retry.
         if created:print('Retained QA routes for inspection:',', '.join(created))
         print('QA accounts retained:',', '.join(names))
+        if args.test_resource_readback:print('QA package retained:',package)
 
 if __name__=='__main__':main()

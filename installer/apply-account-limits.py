@@ -153,21 +153,29 @@ def verify_slice_config(unit: str, cpu: int, mem_mb: int, tasks: int) -> dict:
     if props.get("TasksMax") != str(tasks):
         die(f"Slice TasksMax mismatch: got {props.get('TasksMax')!r}, expected {tasks}")
 
-    cg_rel = props.get("ControlGroup", "").lstrip("/")
-    cg = CGROUP_ROOT / cg_rel if cg_rel else None
-    if cg and cg.is_dir():
-        cpu_raw = (cg / "cpu.max").read_text(encoding="utf-8").strip().split()
+    # A configured unit is not proof of enforcement. The expected hierarchy
+    # must exist and all three controllers must report the requested caps.
+    expected_group = f"/bluecloude.slice/bluecloude-acct.slice/{unit}"
+    if props.get("ControlGroup") != expected_group:
+        die("Account slice ControlGroup missing or unexpected")
+    cg = CGROUP_ROOT / expected_group.lstrip("/")
+    if not cg.is_dir() or cg.is_symlink():
+        die("Account kernel cgroup unavailable")
+    try:
+        cpu_raw = (cg / "cpu.max").read_text(encoding="utf-8").split()
         if len(cpu_raw) != 2 or cpu_raw[0] == "max":
             die(f"Unexpected cpu.max: {cpu_raw!r}")
-        actual_cpu = round(100.0 * int(cpu_raw[0]) / int(cpu_raw[1]))
-        if actual_cpu != cpu:
-            die(f"Kernel cpu.max mismatch: got {actual_cpu}%, expected {cpu}%")
+        quota, period = map(int, cpu_raw)
+        if quota <= 0 or period <= 0 or abs(100 * quota / period - cpu) > 0.01:
+            die("Kernel cpu.max mismatch")
         mem_raw = (cg / "memory.max").read_text(encoding="utf-8").strip()
         if mem_raw == "max" or int(mem_raw) != expected_mem:
-            die(f"Kernel memory.max mismatch: got {mem_raw!r}, expected {expected_mem}")
+            die("Kernel memory.max mismatch")
         pids_raw = (cg / "pids.max").read_text(encoding="utf-8").strip()
         if pids_raw == "max" or int(pids_raw) != tasks:
-            die(f"Kernel pids.max mismatch: got {pids_raw!r}, expected {tasks}")
+            die("Kernel pids.max mismatch")
+    except (OSError, ValueError) as exc:
+        die(f"Account kernel limit readback failed: {exc}")
 
     return {
         "slice": unit,

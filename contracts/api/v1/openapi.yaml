@@ -1621,34 +1621,64 @@ components:
             properties:
               domain: {type: string}
               user_id: {type: integer, format: int64, minimum: 0, description: Zero is administrator-managed unassigned site}
-              state: {type: string, enum: [static, unavailable, active]}
-              metrics:
+              state: {type: string, enum: [static, unavailable, active, shared]}
+              metrics: {$ref: '#/components/schemas/RuntimeValues'}
+        accounts:
+          type: array
+          maxItems: 100
+          description: Authorized account slices, including accounts without sites. Shared domain counters are not attributed per domain.
+          items:
+            type: object
+            additionalProperties: false
+            required: [user_id, state, limits]
+            properties:
+              user_id: {type: integer, format: int64, minimum: 1}
+              state: {type: string, enum: [active, inactive], description: Active means a populated slice was successfully sampled; inactive means no usable usage sample.}
+              metrics: {$ref: '#/components/schemas/RuntimeValues'}
+              limits:
                 type: object
-                description: Present only for active samples. Null limits mean no local cgroup cap; ancestor constraints may still apply.
-                required: [cpu_percent, cpu_limit_percent, memory_bytes, memory_limit_bytes, tasks, task_limit, cpu_throttled_periods, memory_oom_kills, task_limit_hits, sample_ms]
                 additionalProperties: false
+                required: [state, desired]
                 properties:
-                  cpu_percent: {type: number, minimum: 0, description: Sampled CPU rate; 100 is one core}
-                  cpu_limit_percent: {type: number, nullable: true, minimum: 0}
-                  memory_bytes: {type: integer, format: int64, minimum: 0}
-                  memory_limit_bytes: {type: integer, format: int64, nullable: true, minimum: 0}
-                  tasks: {type: integer, format: int64, minimum: 0}
-                  task_limit: {type: integer, format: int64, nullable: true, minimum: 0}
-                  cpu_throttled_periods: {type: integer, format: int64, minimum: 0}
-                  memory_oom_kills: {type: integer, format: int64, minimum: 0}
-                  task_limit_hits: {type: integer, format: int64, minimum: 0}
-                  sample_ms: {type: integer, minimum: 1}
-                  io:
-                    type: object
-                    description: Optional sum of accounted block-device counters per second; omitted when unavailable or reset. Not an enforced I/O quota.
-                    required: [read_bytes_per_second, write_bytes_per_second, read_ops_per_second, write_ops_per_second, sample_ms]
-                    additionalProperties: false
-                    properties:
-                      read_bytes_per_second: {type: number, minimum: 0}
-                      write_bytes_per_second: {type: number, minimum: 0}
-                      read_ops_per_second: {type: number, minimum: 0}
-                      write_ops_per_second: {type: number, minimum: 0}
-                      sample_ms: {type: integer, minimum: 1}
+                  state: {type: string, enum: [matched, idle, mismatch, membership_unverified, transitioning, unavailable]}
+                  desired: {$ref: '#/components/schemas/AccountRuntimeCaps'}
+                  kernel: {$ref: '#/components/schemas/AccountRuntimeCaps'}
+                description: Local CPU, memory and task cap comparison. Matched additionally verifies populated cgroups of currently routed PHP workloads, not other services or ancestor limits. Kernel is omitted on failed readback; null cap means unlimited locally.
+    AccountRuntimeCaps:
+      type: object
+      additionalProperties: false
+      required: [cpu_percent, memory_bytes, tasks]
+      properties:
+        cpu_percent: {type: number, nullable: true, minimum: 0}
+        memory_bytes: {type: integer, format: int64, nullable: true, minimum: 0}
+        tasks: {type: integer, format: int64, nullable: true, minimum: 0}
+    RuntimeValues:
+      type: object
+      description: Present only for active samples. Null limits mean no local cgroup cap; ancestor constraints may still apply.
+      required: [cpu_percent, cpu_limit_percent, memory_bytes, memory_limit_bytes, tasks, task_limit, cpu_throttled_periods, memory_oom_kills, task_limit_hits, sample_ms]
+      additionalProperties: false
+      properties:
+        cpu_percent: {type: number, minimum: 0, description: Sampled CPU rate; 100 is one core}
+        cpu_limit_percent: {type: number, nullable: true, minimum: 0}
+        memory_bytes: {type: integer, format: int64, minimum: 0}
+        memory_limit_bytes: {type: integer, format: int64, nullable: true, minimum: 0}
+        tasks: {type: integer, format: int64, minimum: 0}
+        task_limit: {type: integer, format: int64, nullable: true, minimum: 0}
+        cpu_throttled_periods: {type: integer, format: int64, minimum: 0}
+        memory_oom_kills: {type: integer, format: int64, minimum: 0}
+        task_limit_hits: {type: integer, format: int64, minimum: 0}
+        sample_ms: {type: integer, minimum: 1}
+        io:
+          type: object
+          description: Optional sum of accounted block-device counters per second; omitted when unavailable or reset. Not an enforced I/O quota.
+          required: [read_bytes_per_second, write_bytes_per_second, read_ops_per_second, write_ops_per_second, sample_ms]
+          additionalProperties: false
+          properties:
+            read_bytes_per_second: {type: number, minimum: 0}
+            write_bytes_per_second: {type: number, minimum: 0}
+            read_ops_per_second: {type: number, minimum: 0}
+            write_ops_per_second: {type: number, minimum: 0}
+            sample_ms: {type: integer, minimum: 1}
     HostingInventory:
       type: object
       required: [accounts, owners, sites, packages]
