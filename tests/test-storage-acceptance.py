@@ -118,6 +118,31 @@ f(sys.argv[2],299991,299991,'local')'''
         self.assertEqual(list(pub.iterdir()), [])
 
 
+class FixtureErrors(unittest.TestCase):
+    def fixture(self, status, response):
+        f = fixture['Fixture'].__new__(fixture['Fixture'])
+        f.port = 8443
+        f.ctx = None
+        f.cookie = f.csrf = 'synthetic'
+        f.uid = 42
+        f.helpers = {'api_req': lambda *args: (status, response, {})}
+        return f
+
+    def test_explicit_expected_denial(self):
+        f = self.fixture(400, {'status': 'protected_path'})
+        self.assertEqual(f.files('POST', 'op', {'action': 'mkdir', 'path': 'new-root'}, expected=400),
+                         {'status': 'protected_path'})
+        with self.assertRaisesRegex(RuntimeError, r'HTTP 400 \(protected_path\), expected 200'):
+            f.files('POST', 'op', {'action': 'mkdir', 'path': 'new-root'})
+
+    def test_unreviewed_response_never_disclosed(self):
+        f = self.fixture(503, {'status': 'secret-test-value', 'password': 'secret-test-password'})
+        with self.assertRaises(RuntimeError) as error:
+            f.files('POST', 'op', {'action': 'mkdir', 'path': 'new-root'})
+        self.assertNotIn('secret-test', str(error.exception))
+        self.assertIn('HTTP 503', str(error.exception))
+
+
 class RootProbe(unittest.TestCase):
     def fake(self, mismatch=False, wrong_root=False):
         class Fixture:
@@ -126,6 +151,7 @@ class RootProbe(unittest.TestCase):
             home = pathlib.Path('/home/bcacct-42')
             def __init__(self):
                 self.data = {}
+                self.directories = {'public_html'}
                 self.relative = 'public_html'
                 self.generation = 1
             def call(self, method, route, body=None, expected=200):
@@ -134,6 +160,8 @@ class RootProbe(unittest.TestCase):
                         assert body['user_id'] == self.uid and body['domain'] == 'qa-root-' + self.tag + '.test'
                         if body['action'] == 'configure':
                             assert body['generation'] == self.generation
+                            assert body['relative_root'] not in self.directories
+                            self.directories.add(body['relative_root'])
                             self.relative = body['relative_root']
                             self.generation += 1
                         return {'status': 'ok'}
@@ -142,10 +170,16 @@ class RootProbe(unittest.TestCase):
                                           'state': 'active', 'mode': 'static', 'primary': True, 'suspended': False}]}
                 assert route == '/admin/preview-sites'
                 return {'sites': [{'domain': 'qa-root-' + self.tag + '.test', 'document_root': '/wrong' if wrong_root else str(self.home/self.relative)}]}
-            def files(self, method, operation, body=None, **query):
+            def files(self, method, operation, body=None, *, expected=200, **query):
                 if operation == 'read':
                     return {'content': self.data[query['path']]}
+                if body['action'] == 'mkdir':
+                    assert '/' not in body['path'] and expected == 400
+                    assert body['path'] not in self.directories
+                    return {'status': 'protected_path'}
+                assert expected == 200
                 if body['action'] == 'create':
+                    assert body['path'].rsplit('/', 1)[0] in self.directories
                     self.data[body['path']] = body['content']
                 elif body['action'] == 'delete':
                     for p in body['paths']:
@@ -170,6 +204,7 @@ class RootProbe(unittest.TestCase):
             self.assertEqual(root['automatic'](), 0)
             self.assertEqual(call.call_count, 10)
             self.assertEqual(f.data, {})
+            self.assertEqual(f.directories, {'public_html', 'qa-web-' + f.tag})
 
     def test_exact_content_required(self):
         _, disposable, web = self.fake(mismatch=True)

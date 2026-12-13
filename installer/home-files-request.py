@@ -207,6 +207,11 @@ def op_mkdir(home: pathlib.Path, req: dict, disk_mb: int, inode_q: int) -> None:
     target = resolve_inside(home, req.get("path", ""))
     if target.exists():
         fail("already_exists")
+    # The account home is intentionally root-owned and non-writable.
+    # Native domain provisioning creates top-level document roots through
+    # its validated privileged helper, never through the tenant file worker.
+    if target.parent == home:
+        fail("protected_path")
     if not target.parent.is_dir():
         fail("not_found")
     target.mkdir(mode=0o700 if target.name.startswith(".") else 0o755)

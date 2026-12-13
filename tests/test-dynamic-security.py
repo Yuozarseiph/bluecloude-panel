@@ -109,6 +109,26 @@ else: m[action](home,req)
         header,_,body=proc.stdout.partition(b"\n")
         return json.loads(header),body
 
+    def test_top_level_document_root_requires_domain_provisioning(self):
+        # Match the real protected account-home boundary rather than a mock
+        # filesystem that would incorrectly allow a tenant's top-level mkdir.
+        before = self.home.stat()
+        result, _ = self.worker("op_mkdir", {"path": "qa-web-fixture"})
+        self.assertEqual(result, {"status": "error", "error": "protected_path"})
+        self.assertFalse((self.home / "qa-web-fixture").exists())
+        self.assertEqual(self.worker("op_create", {"path": "public_html/old.html", "content": "OLD"})[0]["status"], "ok")
+        # The real native domain worker invokes this validated helper.
+        PHP.ensure_tenant_directory(self.home, "qa-web-fixture", self.uid, self.gid)
+        root = self.home / "qa-web-fixture"
+        st = root.stat()
+        self.assertEqual((st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode)), (self.uid, self.gid, 0o750))
+        self.assertEqual(self.worker("op_mkdir", {"path": "qa-web-fixture/nested"})[0]["status"], "ok")
+        self.assertEqual(self.worker("op_create", {"path": "qa-web-fixture/new.html", "content": "NEW"})[0]["status"], "ok")
+        self.assertEqual((root / "new.html").read_text(), "NEW")
+        self.assertEqual((self.home / "public_html/old.html").read_text(), "OLD")
+        after = self.home.stat()
+        self.assertEqual((before.st_uid, before.st_gid, before.st_mode), (after.st_uid, after.st_gid, after.st_mode))
+
     def test_usage_readonly_inside_tenant_root(self):
         (self.home/'escape').symlink_to(self.outside, target_is_directory=True)
         result,_ = self.worker('op_usage',{})

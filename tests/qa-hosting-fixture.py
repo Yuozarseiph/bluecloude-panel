@@ -80,8 +80,16 @@ class Fixture:
                     and data['status'] in allowed and time.monotonic() < deadline):
                 time.sleep(.5)
                 continue
-            # Response bodies can contain credentials. Do not print them.
-            raise RuntimeError(f'{method} {base}: HTTP {status}, expected {expected}')
+            # Response bodies can contain credentials. Log only reviewed,
+            # fixed error codes, never an arbitrary response body.
+            safe_statuses = {'protected_path', 'file_operation_failed', 'file_worker_unavailable',
+                             'storage_usage_unavailable', 'storage_quota_exceeded',
+                             'inode_quota_exceeded', 'file_busy', 'hosting_busy',
+                             'not_found', 'already_exists', 'invalid_path',
+                             'invalid_request', 'account_suspended'}
+            code = data.get('status') if isinstance(data, dict) else None
+            detail = f' ({code})' if isinstance(code, str) and code in safe_statuses else ''
+            raise RuntimeError(f'{method} {base}: HTTP {status}{detail}, expected {expected}')
 
     @property
     def home(self):
@@ -120,9 +128,9 @@ class Fixture:
             raise RuntimeError('Fixture identity or home does not match the reservation.')
         return user
 
-    def files(self, method, operation, body=None, **query):
+    def files(self, method, operation, body=None, *, expected=200, **query):
         route = '/admin/hosting/home-files/' + operation + '?' + urllib.parse.urlencode({'account_id': self.uid, **query})
-        return self.call(method, route, body)
+        return self.call(method, route, body, expected=expected)
 
     def terminate(self):
         # The API independently checks the exact newly created login/ID pair.

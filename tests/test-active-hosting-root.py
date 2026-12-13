@@ -69,7 +69,12 @@ def automatic():
         # Explicit root switch on this new fixture only. Old content must remain
         # on disk, but must no longer be served by the active HTTP/TLS route.
         relative = 'qa-web-' + f.tag
-        f.files('POST', 'op', {'action': 'mkdir', 'path': relative})
+        # A tenant may not create direct children of the root-owned home.
+        # Assert that the File Manager refuses the operation with the existing
+        # protected-path contract, then let the domain worker provision it.
+        rejected = f.files('POST', 'op', {'action': 'mkdir', 'path': relative}, expected=400)
+        if rejected != {'status': 'protected_path'}:
+            raise AssertionError('File Manager did not explicitly reject a top-level mkdir.')
         f.call('POST', '/admin/hosting/domains', {
             'action': 'configure', 'domain': domain, 'user_id': f.uid,
             'generation': generation, 'relative_root': relative,
