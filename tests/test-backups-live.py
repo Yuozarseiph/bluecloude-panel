@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Disposable VM only: real account files + MariaDB backup/restore through API."""
 import base64
-import getpass
+import runpy
 import importlib.util
 import os
 import pathlib
@@ -29,7 +29,7 @@ def main():
         raise SystemExit('v0.7.0 development VM required.')
     port = int((etc / 'port').read_text())
     ctx = ssl.create_default_context(cafile=str(etc / 'tls/cert.pem'))
-    admin = h.login(port, ctx, input('Administrator username [admin]: ').strip() or 'admin', getpass.getpass('Administrator password (hidden): '))
+    admin = h.login(port, ctx, *runpy.run_path(str(pathlib.Path(__file__).with_name('qa_credentials.py')))['credentials']())
     tag = secrets.token_hex(4)
     login = f'qa-backup-{tag}'
     password = secrets.token_hex(16)
@@ -59,6 +59,22 @@ def main():
                 print('Recent backup worker diagnostics (private QA report):', flush=True)
                 try:
                     subprocess.run(['/usr/bin/journalctl', '-u', 'bluecloude-account@*.service', '--since', f'@{started_at}', '-n', '100', '--no-pager'], check=False, timeout=15)
+                    # Inspect effective unit policy without starting a service or
+                    # weakening the worker's capabilities. File Manager is a
+                    # known working identity-drop comparison on the same host.
+                    for unit in ('bluecloude-account@qa-diagnostics.service', 'bluecloude-home-files@qa-diagnostics.service'):
+                        print(f'Effective unit policy: {unit}', flush=True)
+                        subprocess.run(['/usr/bin/systemctl', 'show', unit, '--no-pager',
+                                        '-p', 'FragmentPath', '-p', 'DropInPaths', '-p', 'User', '-p', 'Group',
+                                        '-p', 'CapabilityBoundingSet', '-p', 'AmbientCapabilities', '-p', 'NoNewPrivileges',
+                                        '-p', 'PrivateUsers', '-p', 'SecureBits'], check=False, timeout=10)
+                    try:
+                        for line in pathlib.Path('/proc/1/status').read_text().splitlines():
+                            if line.startswith(('CapBnd:', 'CapEff:')):
+                                mask = int(line.split()[1], 16)
+                                print(f'PID 1 {line.split(":")[0]}: setgid={int(bool(mask & (1 << 6)))} setuid={int(bool(mask & (1 << 7)))}', flush=True)
+                    except (OSError, ValueError, IndexError):
+                        print('PID 1 capability comparison unavailable.', flush=True)
                 except (OSError, subprocess.SubprocessError):
                     print('Unable to capture worker journal; run bluecloude logs backup.', flush=True)
             raise AssertionError(f'{method} {path}: HTTP {code}, expected {expected}; status={safe_status}. Inspect bluecloude logs backup.')

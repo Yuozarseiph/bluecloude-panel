@@ -4,7 +4,7 @@
 2. API-to-MariaDB worker-down durable state recovery (failed & deleting states).
 3. Isolated SQLite v0.5.22 (schema v7) -> v0.5.23 (schema v8) migration verification.
 """
-import getpass
+import runpy
 import http.client
 import json
 import os
@@ -130,10 +130,10 @@ def api_req(port: int, ctx: ssl.SSLContext, method: str, path: str, cookie: str 
 def test_worker_down_recovery() -> None:
     port = int(pathlib.Path("/etc/hosting-panel/port").read_text(encoding="utf-8").strip())
     ctx = ssl.create_default_context(cafile="/etc/hosting-panel/tls/cert.pem")
-    admin_user = input("Administrator username [admin]: ").strip() or "admin"
-    admin_pw = getpass.getpass("Administrator password (hidden): ")
+    qa_auth = runpy.run_path(str(pathlib.Path(__file__).with_name('qa_credentials.py')))
+    admin_user, admin_pw = qa_auth['credentials']()
 
-    st, data, sc = api_req(port, ctx, "POST", "/api/v1/auth/login", body={"login": admin_user, "password": admin_pw})
+    st, data, sc = qa_auth['retry_login'](lambda: api_req(port, ctx, "POST", "/api/v1/auth/login", body={"login": admin_user, "password": admin_pw}))
     assert st == 200, f"Admin login failed: {st} {data}"
     cookie = sc.split(";", 1)[0]
     st, sess, _ = api_req(port, ctx, "GET", "/api/v1/auth/session", cookie)

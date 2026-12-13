@@ -12,7 +12,7 @@ Zero-SSH hosting workflow via BlueCloude Panel APIs:
    persistence (Nginx + PHP-FPM + MariaDB), and MariaDB backup/restore!
 """
 import argparse
-import getpass
+import runpy
 import http.client
 import http.cookiejar
 import json
@@ -191,8 +191,7 @@ def main() -> int:
     ctx = ssl.create_default_context(cafile="/etc/hosting-panel/tls/cert.pem")
     ctx.check_hostname = False
 
-    admin_user = input("Administrator username [admin]: ").strip() or "admin"
-    admin_pass = getpass.getpass("Administrator password (hidden): ")
+    admin_user, admin_pass = runpy.run_path(str(pathlib.Path(__file__).with_name('qa_credentials.py')))['credentials']()
     admin_cookie, admin_csrf = login(port, ctx, admin_user, admin_pass)
 
     wp_zip = ensure_wp_zip()

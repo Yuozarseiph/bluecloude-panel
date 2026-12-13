@@ -5,7 +5,7 @@ MariaDB CRUD over loopback, WordPress PHP extensions, URL rewrites, cross-tenant
 and panel isolation, dotfile blocking, account cgroup slice membership, and
 non-download of .php source when FPM is stopped (HTTP 502).
 """
-import getpass
+import runpy
 import http.client
 import importlib.util
 import json
@@ -77,8 +77,7 @@ def main() -> int:
 
     port = int(pathlib.Path("/etc/hosting-panel/port").read_text(encoding="utf-8").strip())
     ctx = ssl.create_default_context(cafile="/etc/hosting-panel/tls/cert.pem")
-    admin_user = input("Administrator username [admin]: ").strip() or "admin"
-    admin_pw = getpass.getpass("Administrator password (hidden): ")
+    admin_user, admin_pw = runpy.run_path(str(pathlib.Path(__file__).with_name('qa_credentials.py')))['credentials']()
 
     cookie, csrf = _login.login(port, ctx, admin_user, admin_pw)
 

@@ -4,6 +4,9 @@ set -Eeuo pipefail
 [[ $EUID != 0 && -t 0 ]] || { echo 'Run interactively as the regular SSH user.' >&2; exit 1; }
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd "$ROOT"
+qa_shared=${BLUECLOUDE_QA_SOCKET+x}
+qa_socket=${BLUECLOUDE_QA_SOCKET-}
+unset BLUECLOUDE_QA_SOCKET
 prepare_only=0
 if [[ $# == 1 && $1 == --prepare-only ]]; then prepare_only=1; elif [[ $# != 0 ]]; then echo 'Usage: bash tests/test-auth-live.sh [--prepare-only]' >&2; exit 1; fi
 [[ $(cat /etc/hosting-panel/phase0-installed) == 0.7.0 ]]
@@ -14,7 +17,11 @@ if [[ -f /opt/hosting-panel/current/build-manifest/git-commit ]]; then
         checkout=$(mktemp -d)
         git worktree add --detach "$checkout" "$deployed"
         trap 'git worktree remove --force "$checkout"' EXIT
-        bash "$checkout/tests/test-auth-live.sh" "$@"
+        if [[ $qa_shared == x ]]; then
+            BLUECLOUDE_QA_SOCKET="$qa_socket" bash "$checkout/tests/test-auth-live.sh" "$@"
+        else
+            bash "$checkout/tests/test-auth-live.sh" "$@"
+        fi
         exit $?
     fi
 fi
@@ -46,8 +53,10 @@ credential_dir=$(mktemp -d /dev/shm/bluecloude-e2e.XXXXXXXX)
 [[ $(stat -f -c %T "$credential_dir") == tmpfs ]] || { echo 'Private tmpfs required for credentials.' >&2; exit 1; }
 # The private file contains real credentials only during this interactive test.
 # Neither credentials nor session tokens are printed or passed as CLI arguments.
-python3 - "$port" "$cert" "$credential_dir/credentials.json" <<'PY'
-import concurrent.futures, getpass, http.client, json, os, ssl, subprocess, sys, time, secrets, io, zipfile, base64
+qa_env=()
+if [[ $qa_shared == x ]]; then qa_env=("BLUECLOUDE_QA_SOCKET=$qa_socket"); fi
+/usr/bin/env "${qa_env[@]}" python3 - "$port" "$cert" "$credential_dir/credentials.json" <<'PY'
+import concurrent.futures, runpy, http.client, json, os, ssl, subprocess, sys, time, secrets, io, zipfile, base64
 port, cert, credential_file = sys.argv[1:]
 port = int(port)
 origin = f'https://127.0.0.1:{port}'
@@ -75,13 +84,14 @@ def expect(response, status, label):
     print(f'PASS: {label} (HTTP {status})', flush=True)
     return response
 expect(call('GET','agent/ping'),401,'anonymous agent access denied')
-for attempt in range(2):
-    print('Administrator username (required): ',end='',flush=True)
-    with open('/dev/tty', 'r') as tty: login = tty.readline().strip()
-    if not login:
-        print('Administrator username cannot be empty.', flush=True)
+shared = 'BLUECLOUDE_QA_SOCKET' in os.environ
+read_credentials = runpy.run_path('tests/qa_credentials.py')['credentials']
+for attempt in range(1 if shared else 2):
+    try:
+        login, password = read_credentials()
+    except ValueError:
+        print('Administrator username/password required.', flush=True)
         continue
-    password = getpass.getpass('Administrator password (hidden): ')
     expect(call('POST','auth/login',{'login':login,'password':password},origin_header='https://invalid.example'),403,'foreign origin denied')
     r = call('POST','auth/login',{'login':login,'password':password})
     for wait_attempt in range(5):

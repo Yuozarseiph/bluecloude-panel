@@ -67,6 +67,7 @@ func qaSuites() []qaSuite {
 		shellSuite("Nginx preview config", "test-preview-nginx.sh", false, false),
 		shellSuite("PHP config", "test-php-config.sh", false, false),
 		pythonSuite("QA fixture guard regression", "test-qa-fixtures.py", false, false),
+		pythonSuite("QA credential transport", "test-qa-credentials.py", false, false),
 		shellSuite("Installed VM smoke", "test-vm.sh", true, true),
 		shellSuite("API / browser E2E", "test-auth-live.sh", false, true),
 		shellSuite("Hosting HTTP/TLS preview", "test-preview-live.sh", true, true),
@@ -253,17 +254,26 @@ func testAll(reader *bufio.Scanner, hostingOnly bool) error {
 	fmt.Fprintf(out, "BlueCloude development QA (%s)\nUTC: %s\nSource: %s\nInstalled: %s\nProvisioned: %s\nReport: %s\nPrivate raw test output; may include sensitive fixture/error details. Review before sharing.\n", scope, time.Now().UTC().Format(time.RFC3339), head, readTrim("/opt/hosting-panel/current/build-manifest/git-commit"), readTrim("/etc/hosting-panel/hosting-provision-commit"), f.Name())
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	var credentials []byte
+	defer func() { clear(credentials) }()
 	run := func(argv []string) error {
 		if len(argv) == 0 {
 			return errors.New("empty QA command")
 		}
 		fmt.Fprintf(out, "Command: %s\n", strings.Join(argv, " "))
-		cmd := exec.Command(argv[0], argv[1:]...)
-		cmd.Dir = root
-		cmd.Stdin = os.Stdin
-		cmd.Stdout = out
-		cmd.Stderr = out
-		return cmd.Run()
+		launch := func(args, env []string) error {
+			cmd := exec.Command(args[0], args[1:]...)
+			cmd.Dir, cmd.Stdin, cmd.Stdout, cmd.Stderr, cmd.Env = root, os.Stdin, out, out, env
+			return cmd.Run()
+		}
+		if qaNeedsCredentials(argv) {
+			_, _, uid := qaCredentialCommand(argv, "")
+			return qaServeCredentials(credentials, uid, func(path string) error {
+				args, env, _ := qaCredentialCommand(argv, path)
+				return launch(args, env)
+			})
+		}
+		return launch(argv, qaCleanEnv())
 	}
 	revision := func() error {
 		current, e := repo()
@@ -282,6 +292,22 @@ func testAll(reader *bufio.Scanner, hostingOnly bool) error {
 	suites := qaInventory(root, qaSuites())
 	if hostingOnly {
 		suites = hostingQA(suites)
+	}
+	// Prompt once, outside the report writer. Other suites remain runnable if
+	// verification fails. Do not collect credentials for a mismatched revision.
+	var credentialErr error
+	if credentialErr = revision(); credentialErr == nil && ctx.Err() == nil {
+		fmt.Fprintln(out, "Authenticate the QA administrator once for this run (password hidden).")
+		credentials, credentialErr = qaPrompt(root)
+	}
+	if credentialErr != nil || ctx.Err() != nil {
+		for i := range suites {
+			if qaNeedsCredentials(suites[i].argv) {
+				suites[i].blocked = "Shared administrator verification unavailable; no authenticated QA attempted"
+			}
+		}
+	} else {
+		fmt.Fprintln(out, "QA administrator verified; authenticated suites will reuse the in-memory credentials for independent real logins.")
 	}
 	results := collectQA(ctx, out, suites, revision, run)
 	result := qaSummary(out, results)

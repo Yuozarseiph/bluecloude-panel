@@ -4,7 +4,7 @@ No destructive cleanup of account files: route removal retains QA homes.
 Run separately from build. No internet or WordPress downloads required.
 """
 import argparse
-import getpass
+import runpy
 import http.client
 import importlib.util
 import os
@@ -63,7 +63,7 @@ def main():
     etc=pathlib.Path('/etc/hosting-panel')
     if (etc/'phase0-installed').read_text().strip() not in ('0.6.0','0.7.0'):raise SystemExit('Development candidate required.')
     port=int((etc/'port').read_text());ctx=ssl.create_default_context(cafile=str(etc/'tls/cert.pem'))
-    admin=h.login(port,ctx,input('Administrator username [admin]: ').strip() or 'admin',getpass.getpass('Administrator password (hidden): '))
+    admin=h.login(port,ctx,*runpy.run_path(str(pathlib.Path(__file__).with_name('qa_credentials.py')))['credentials']())
     tag=secrets.token_hex(4);names=[f'qa-native-a-{tag}',f'qa-native-b-{tag}'];users=[];ids=[];passwords=[]
     domain=f'qa-native-{tag}.test';sub=f'sub.{domain}';created=[]
     def call(method,path,actor=None,body=None,expect=200,csrf=True):

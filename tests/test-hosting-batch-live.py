@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Installed batch activation, SIGKILL recovery, and rollback for disposable sites."""
 import base64
-import getpass
+import runpy
 import http.client
 import importlib.util
 import json
@@ -29,11 +29,20 @@ class Panel:
         self.port = int((BASE / "port").read_text())
         self.ssl = ssl.create_default_context(cafile=str(BASE / "tls/cert.pem"))
         self.cookie = self.csrf = None
-        if sys.stdin.isatty():
-            credentials = {"login": input("Panel administrator: "), "password": getpass.getpass("Panel password: ")}
+        if sys.stdin.isatty() or "BLUECLOUDE_QA_SOCKET" in os.environ:
+            login, password = runpy.run_path(str(Path(__file__).with_name('qa_credentials.py')))['credentials']()
+            credentials = {"login": login, "password": password}
         else:
             credentials = json.load(sys.stdin)
-        _, header = self.call("POST", "auth/login", credentials, headers=True)
+        for attempt in range(6):
+            try:
+                _, header = self.call("POST", "auth/login", credentials, headers=True)
+                break
+            except RuntimeError as exc:
+                if str(exc) != "auth/login returned 429, expected 200" or attempt == 5:
+                    raise
+                print("QA login rate limited; waiting 60 seconds (bounded retry).", flush=True)
+                time.sleep(60)
         self.cookie = header.split(";", 1)[0]
         self.csrf = self.call("GET", "auth/session")["csrf_token"]
 

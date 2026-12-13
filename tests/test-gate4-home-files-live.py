@@ -8,7 +8,7 @@ Verifies Native Account File Manager directly on /home/bcacct-<id>:
 - Security: path traversal denial, symlink escape denial, cross-user 403, storage quota 409
 - Zero-SSH PHP enablement via POST /api/v1/account/php/enable
 """
-import getpass
+import runpy
 import http.client
 import io
 import json
@@ -77,8 +77,7 @@ def main() -> int:
     ctx = ssl.create_default_context(cafile="/etc/hosting-panel/tls/cert.pem")
     ctx.check_hostname = False
 
-    admin_user = input("Administrator username [admin]: ").strip() or "admin"
-    admin_pass = getpass.getpass("Administrator password (hidden): ")
+    admin_user, admin_pass = runpy.run_path(str(pathlib.Path(__file__).with_name('qa_credentials.py')))['credentials']()
     admin_cookie, admin_csrf = login(port, ctx, admin_user, admin_pass)
 
     tag = secrets.token_hex(4)
