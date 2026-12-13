@@ -134,7 +134,12 @@ def main() -> int:
         finally:
             link.unlink()
         # Enable dynamic PHP-FPM for A's domain
-        res = subprocess.run([sys.executable, "-I", str(ENABLE_PHP), str(uid_a), domain, "public_html"], capture_output=True, text=True, check=True)
+        res = subprocess.run([sys.executable, "-I", str(ENABLE_PHP), str(uid_a), domain, "public_html"], capture_output=True, text=True, timeout=60)
+        if res.returncode != 0:
+            # This helper has only fixture IDs/paths as arguments, not credentials.
+            print("Legacy PHP conversion diagnostics (private QA report):", flush=True)
+            print(res.stderr[-4000:], file=sys.stderr, flush=True)
+            raise AssertionError(f"PHP conversion failed: exit {res.returncode}")
         info = json.loads(res.stdout)
         assert info["status"] == "active"
         st, _, _ = api_req(port, ctx, "POST", "/api/v1/admin/hosting/assign", cookie, csrf, {"domain": domain, "user_id": uid_b})

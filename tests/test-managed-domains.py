@@ -83,6 +83,33 @@ class Journal(unittest.TestCase):
             m.apply('native.test',3,42);m.apply('native.test',3,42)
         self.assertEqual(m.pair('native.test'),(None,None));self.assertIsNone(m.load_record('native.test'))
 
+    def test_legacy_php_conversion_with_native_peer(self):
+        route=value(mode='php')
+        m.store_record('native.test',dict(generation=1,current=route,next=None,pending=False))
+        for path,data in zip(m.php.vhost_paths('native.test'),m.render(route)):
+            m.put(path,data)
+        # Production registry is PANEL_DIR / managed-domains. Use the same
+        # temporary journal for both workers and exercise real template checks.
+        registry=m.php.PANEL_DIR/'managed-domains'
+        m.REGISTRY.rename(registry)
+        with patch.object(m,'REGISTRY',registry),patch.object(m.php,'load_native_routes',return_value=m):
+            with self.assertRaises(ValueError):
+                m.php.dynamic_vhost('native.test')
+            before=m.pair('native.test')
+            m.php.check_root_conflicts('bcacct-43','legacy.test','public_html')
+            self.assertEqual(m.pair('native.test'),before)
+            with self.assertRaisesRegex(ValueError,'Native managed account'):
+                m.php.check_root_conflicts('bcacct-42','legacy.test','other')
+            with self.assertRaisesRegex(ValueError,'Native managed account'):
+                m.php.check_root_conflicts('bcacct-43','native.test','public_html')
+            m.store_record('native.test',dict(generation=2,current=route,next=value(mode='static'),pending=True))
+            with self.assertRaisesRegex(ValueError,'recovery pending'):
+                m.php.check_root_conflicts('bcacct-43','legacy.test','public_html')
+            m.store_record('native.test',dict(generation=1,current=route,next=None,pending=False))
+            m.put(m.php.vhost_paths('native.test')[0],before[0]+b'# drift\n')
+            with self.assertRaisesRegex(ValueError,'differs from its manifest'):
+                m.php.check_root_conflicts('bcacct-43','legacy.test','public_html')
+
     def test_route_verification_rejects_drift(self):
         route=value(suspended=True)
         m.store_record('native.test',dict(generation=1,current=route,next=None,pending=False))

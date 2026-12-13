@@ -185,12 +185,12 @@ with sqlite3.connect('file:/var/lib/hosting-panel/panel.sqlite3?mode=rw',uri=Tru
                     assert sample['metrics']['task_limit']==expected['tasks'],sample
                 else:
                     assert sample['state']=='inactive' and 'metrics' not in sample,sample
-            initial=dict(cpu_percent=50,memory_bytes=128*1048576,tasks=32)
+            initial=dict(cpu_percent=50,memory_bytes=128*1048576,tasks=32,io_bandwidth_bytes=None,io_iops_max=None)
             verify_limits(a,ids[0],initial,'matched',[domain,sub])
             verify_limits(b,ids[1],initial,'idle',[])
             call('GET','/admin/hosting/statistics',b,expect=403)
             call('POST','/admin/hosting/package',admin,dict(name=package,max_sites=2,cpu_quota_percent=75,memory_max_mb=192,tasks_max=48))
-            changed=dict(cpu_percent=75,memory_bytes=192*1048576,tasks=48)
+            changed=dict(cpu_percent=75,memory_bytes=192*1048576,tasks=48,io_bandwidth_bytes=None,io_iops_max=None)
             verify_limits(a,ids[0],changed,'matched',[domain,sub])
             verify_limits(b,ids[1],changed,'idle',[])
             all_stats=call('GET','/admin/hosting/statistics',admin)

@@ -6,6 +6,7 @@ the account's systemd cgroup v2 slice (bluecloude-acct-<id>.slice).
 import argparse
 import contextlib
 import fcntl
+import importlib.util
 import json
 import os
 import pathlib
@@ -413,11 +414,38 @@ def dynamic_vhost(domain: str, *, require_hardened: bool = False):
     raise ValueError(f"Unknown or partially written dynamic vhost: {domain}")
 
 
+def load_native_routes():
+    # The native worker owns its journal schema and exact vhost rendering.
+    # Import lazily: that worker also imports our legacy PHP helpers.
+    spec = importlib.util.spec_from_file_location(
+        "bluecloude_native_conflict_check", ROOT / "installer" / "managed-domain-request.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def check_root_conflicts(account: str, domain: str, relative: str) -> None:
     def overlaps(other):
         return relative == other or relative.startswith(other + "/") or other.startswith(relative + "/")
+    registry = PANEL_DIR / "managed-domains"
+    if os.path.lexists(registry):
+        checked_dir(registry)
+    native = None
     for path in sorted(NGINX_HTTP_DIR.glob("*.conf")):
         other = path.stem
+        if os.path.lexists(registry / other):
+            if native is None:
+                native = load_native_routes()
+            # Native routes carry a different generation-bound probe. Only
+            # accept a complete, verified journal pair; never skip drift or
+            # a pending operation. The caller holds the shared hosting lock.
+            if native.inspect(other) != "managed":
+                raise ValueError(f"Unverified native route: {other}")
+            record = native.load_record(other)
+            if other == domain or f"bcacct-{record['current']['user_id']}" == account:
+                raise ValueError("Native managed account; use domain lifecycle instead of legacy PHP conversion")
+            continue
         current = dynamic_vhost(other)
         if current and current[0] == account and other != domain and overlaps(current[1]):
             raise ValueError("Document root overlaps another active PHP site")

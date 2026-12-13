@@ -212,7 +212,11 @@ func hostingQA(suites []qaSuite) []qaSuite {
 		"Backup confinement / recovery": true, "API / browser E2E": true,
 		"MariaDB SQL isolation": true, "MariaDB recovery": true,
 		"Backup live create / restore": true, "Gate 5 dynamic PHP": true,
-		"Gate 6 WordPress / database recovery": true,
+		"Gate 6 WordPress / database recovery":         true,
+		"Managed domain journal":                       true,
+		"Native domains / lifecycle / resource limits": true,
+		"Gate 3 account lifecycle":                     true, "Gate 4 native file manager": true,
+		"Batch activation / rollback recovery": true,
 	}
 	var result []qaSuite
 	for _, s := range suites {

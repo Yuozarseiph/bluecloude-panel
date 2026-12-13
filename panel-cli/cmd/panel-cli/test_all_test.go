@@ -120,10 +120,10 @@ func TestQAUnregisteredScriptBlocked(t *testing.T) {
 
 func TestHostingQAUsesReviewedManifest(t *testing.T) {
 	suites := hostingQA(qaSuites())
-	if len(suites) != 11 {
+	if len(suites) != 16 {
 		t.Fatalf("unexpected hosting suite count: %d", len(suites))
 	}
-	want := map[string]bool{"API / browser E2E": false, "MariaDB SQL isolation": false, "MariaDB recovery": false, "Backup live create / restore": false, "Gate 5 dynamic PHP": false, "Gate 6 WordPress / database recovery": false}
+	want := map[string]bool{"API / browser E2E": false, "MariaDB SQL isolation": false, "MariaDB recovery": false, "Backup live create / restore": false, "Gate 5 dynamic PHP": false, "Gate 6 WordPress / database recovery": false, "Managed domain journal": false, "Native domains / lifecycle / resource limits": false, "Gate 3 account lifecycle": false, "Gate 4 native file manager": false, "Batch activation / rollback recovery": false}
 	for _, s := range suites {
 		if s.manual != "" || len(s.argv) == 0 {
 			t.Fatal(s)

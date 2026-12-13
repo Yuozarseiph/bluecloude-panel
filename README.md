@@ -249,7 +249,7 @@ The administrator Hosting accounts table supports durable Suspend hosting / Resu
 
 Resource Statistics supports on-demand tenant home storage measurement (logical bytes, allocated bytes and inodes). This is readback, not kernel quota enforcement. Database and backup sizes are excluded. The bounded scan may be unavailable for very large or concurrently changing homes. See DEVELOPMENT.md for QA and production limitations.
 
-For locally hosted applications, newly created/rotated MariaDB credentials advertise `localhost` (Unix socket `/run/mysqld/mysqld.sock`); use that host in PHP/WordPress, particularly on WSL with a Windows database. The Linux loopback TCP listener and existing database credentials remain unchanged. `bluecloude test hosting` runs the focused eleven-suite hosting regression with a private report; use `bluecloude test all` for the complete development QA manifest. See ADR 0031 for the transport and backup identity decision and unverified live gates.
+For locally hosted applications, newly created/rotated MariaDB credentials advertise `localhost` (Unix socket `/run/mysqld/mysqld.sock`); use that host in PHP/WordPress, particularly on WSL with a Windows database. The Linux loopback TCP listener and existing database credentials remain unchanged. `bluecloude test hosting` runs the focused sixteen-suite hosting regression with a private report; use `bluecloude test all` for the complete development QA manifest. See ADR 0031 for the transport and backup identity decision and unverified live gates.
 
 
 Aggregate development QA (`bluecloude test all` or `bluecloude test hosting`) now prompts for panel administrator credentials once per invocation. The verification login uses the real local TLS API and is logged out before the independent live tests. A private one-shot socket handoff avoids repeated prompts without persistent password caching or disabling login throttling. Linux sudo/dependency confirmations are separate. See DEVELOPMENT.md and ADR 0032; full account backup live acceptance is still open.
@@ -257,3 +257,7 @@ Aggregate development QA (`bluecloude test all` or `bluecloude test hosting`) no
 
 ### Hosting-core acceptance candidate (schema 13)
 The development release marker remains 0.7.0. Schema 13 records pending termination durably, and storage statistics verify kernel user quotas against the configured account values. Unsupported or unverified quotas are reported explicitly. Review PLAN.md and DEVELOPMENT.md, take an independent snapshot before updating, and run `bluecloude update` and `bluecloude test all` separately on a disposable environment. This is not a production release.
+
+
+### Schema 13 acceptance follow-up
+The focused `bluecloude test hosting` now also covers native domains/resources, managed-route journal, lifecycle, File Manager and batch recovery. Valid native peer routes are verified with their own journal before legacy PHP conversion. Run `bluecloude test all` for the full development QA result. Full account archive download/restore, the remaining live regressions, actual filesystem quota enforcement and production gates are not yet accepted. See PLAN.md.

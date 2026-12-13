@@ -197,8 +197,15 @@ def main() -> int:
         assert st == 409 and r.get("status") == "inode_quota_exceeded", r
 
         # 6. Zero-SSH Dynamic PHP enablement via API!
+        php_started_at = int(time.time())
         st, r, _ = api_req(port, ctx, "POST", "/api/v1/account/php/enable", user_cookie, user_csrf, {"domain": domain, "relative_root": "public_html"})
-        assert st == 200 and r["status"] == "ok", r
+        if st >= 500:
+            print("Recent account worker diagnostics (private QA report):", flush=True)
+            try:
+                subprocess.run(["/usr/bin/journalctl", "-u", "bluecloude-account@*.service", "--since", f"@{php_started_at}", "-n", "60", "--no-pager"], check=False, timeout=15)
+            except (OSError, subprocess.SubprocessError):
+                print("Unable to collect PHP worker diagnostics.", flush=True)
+        assert st == 200 and r["status"] == "ok", (st, r)
         cert = f"/etc/hosting-panel/preview-tls/{domain}/cert.pem"
         out = subprocess.run(
             ["curl", "-sS", "--cacert", cert, "--resolve", f"{domain}:8444:127.0.0.1", f"https://{domain}:8444/hello.php"],
