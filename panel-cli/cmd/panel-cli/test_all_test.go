@@ -120,7 +120,7 @@ func TestQAUnregisteredScriptBlocked(t *testing.T) {
 
 func TestHostingQAUsesReviewedManifest(t *testing.T) {
 	suites := hostingQA(qaSuites())
-	if len(suites) != 16 {
+	if len(suites) != 20 {
 		t.Fatalf("unexpected hosting suite count: %d", len(suites))
 	}
 	want := map[string]bool{"API / browser E2E": false, "MariaDB SQL isolation": false, "MariaDB recovery": false, "Backup live create / restore": false, "Gate 5 dynamic PHP": false, "Gate 6 WordPress / database recovery": false, "Managed domain journal": false, "Native domains / lifecycle / resource limits": false, "Gate 3 account lifecycle": false, "Gate 4 native file manager": false, "Batch activation / rollback recovery": false}
@@ -139,5 +139,61 @@ func TestHostingQAUsesReviewedManifest(t *testing.T) {
 		if !found {
 			t.Fatal(name)
 		}
+	}
+}
+
+// Only the explicitly reviewed kernel quota suite may classify 77 as blocked.
+type qaExit77 struct{}
+
+func (qaExit77) Error() string { return "exit status 77" }
+func (qaExit77) ExitCode() int { return 77 }
+
+func TestQAQuotaPrerequisiteCannotPass(t *testing.T) {
+	suites := []qaSuite{{name: "quota", argv: []string{"quota"}, allowPrerequisiteSkip: true}, {name: "other", argv: []string{"other"}}, {name: "independent", argv: []string{"good"}}}
+	results := collectQA(context.Background(), io.Discard, suites, func() error { return nil }, func(args []string) error {
+		if args[0] == "good" {
+			return nil
+		}
+		return qaExit77{}
+	})
+	if results[0].state != "BLOCKED" || results[1].state != "FAIL" || results[2].state != "PASS" || qaSummary(io.Discard, results) == nil {
+		t.Fatal(results)
+	}
+	count := 0
+	for _, s := range qaSuites() {
+		if s.allowPrerequisiteSkip {
+			count++
+			if s.name != "Kernel disk / inode enforcement" || !s.live {
+				t.Fatal(s)
+			}
+		}
+	}
+	if count != 1 {
+		t.Fatal(count)
+	}
+}
+
+func TestStorageQAUsesReviewedManifest(t *testing.T) {
+	suites := storageQA(qaSuites())
+	if len(suites) != 6 {
+		t.Fatal(suites)
+	}
+	var auth, liveQuota, root int
+	for _, s := range suites {
+		if s.manual != "" || len(s.argv) == 0 {
+			t.Fatal(s)
+		}
+		if qaNeedsCredentials(s.argv) {
+			auth++
+		}
+		if s.name == "Kernel disk / inode enforcement" && s.allowPrerequisiteSkip && s.live {
+			liveQuota++
+		}
+		if s.name == "Active native hosting root" && s.live && !s.allowPrerequisiteSkip {
+			root++
+		}
+	}
+	if auth != 2 || liveQuota != 1 || root != 1 {
+		t.Fatal(suites)
 	}
 }

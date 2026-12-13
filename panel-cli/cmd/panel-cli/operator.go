@@ -201,8 +201,8 @@ func update(reader *bufio.Scanner, pull bool) error {
 	return runInteractive(root, "/usr/bin/env", "BLUECLOUDE_DEVELOPMENT_VM=1", "/bin/bash", "installer/update.sh")
 }
 func test(reader *bufio.Scanner, kind string) error {
-	if kind == "all" || kind == "hosting" {
-		return testAll(reader, kind == "hosting")
+	if kind == "all" || kind == "hosting" || kind == "storage" {
+		return testAll(reader, kind)
 	}
 	return runTest(reader, kind, false)
 }
@@ -226,7 +226,7 @@ func runTest(reader *bufio.Scanner, kind string, confirmed bool) error {
 		return runInteractive(root, "/bin/bash", "tests/test-auth-live.sh", "--prepare-only")
 	}
 	if kind != "live" && kind != "native" && kind != "backup" {
-		return errors.New("usage: bluecloude test backend|browser|live|native|backup|hosting|all")
+		return errors.New("usage: bluecloude test backend|browser|live|native|backup|storage|hosting|all")
 	}
 	head, e := bounded("/usr/bin/git", "-C", root, "rev-parse", "HEAD")
 	if e != nil || head == "" || head != readTrim("/opt/hosting-panel/current/build-manifest/git-commit") || head != readTrim("/etc/hosting-panel/hosting-provision-commit") {
@@ -281,7 +281,7 @@ func dispatch(args []string) error {
 	}
 	switch args[0] {
 	case "help", "--help", "-h":
-		fmt.Println("bluecloude: interactive operator menu\nstatus | doctor | services | repair [services] | update | reconcile | logs [all|backup|account|php|database|api] | restart-api | urls | version | test backend|browser|live|native|backup|hosting|all\nservice [start|stop|restart ALIAS] | reset-admin LOGIN | backup list|create ACCOUNT_ID | backup restore|delete ACCOUNT_ID BACKUP_ID | accounts | report | recovery | uninstall-plan")
+		fmt.Println("bluecloude: interactive operator menu\nstatus | doctor | services | repair [services] | update | reconcile | logs [all|backup|account|php|database|api] | restart-api | urls | version | test backend|browser|live|native|backup|storage|hosting|all\nservice [start|stop|restart ALIAS] | reset-admin LOGIN | backup list|create ACCOUNT_ID | backup restore|delete ACCOUNT_ID BACKUP_ID | accounts | report | recovery | uninstall-plan")
 		return nil
 	case "status":
 		return status()
@@ -332,7 +332,7 @@ func menu() error {
 	}
 	reader := bufio.NewScanner(os.Stdin)
 	for {
-		fmt.Print("\n=== BlueCloude Control Center ===\n1) Panel status\n2) Doctor / diagnostics\n3) Safe repair (account registry)\n4) Update from main\n5) Backend tests\n6) Live authentication tests\n7) Native account tests\n8) Backup live tests\n9) Service status\n10) Logs\n11) Restart panel API\n12) Access URLs\n13) Reconcile current installation\n14) Manage services\n15) Reset administrator password\n16) Backup center\n17) Prepare browser tests\n18) Save diagnostic report\n19) Start inactive managed services\n20) Recovery guidance\n21) Uninstall inventory (dry-run only)\n22) Targeted logs\n23) All development tests + report\n24) Account ID inventory\n0) Exit\nSelect: ")
+		fmt.Print("\n=== BlueCloude Control Center ===\n1) Panel status\n2) Doctor / diagnostics\n3) Safe repair (account registry)\n4) Update from main\n5) Backend tests\n6) Live authentication tests\n7) Native account tests\n8) Backup live tests\n9) Service status\n10) Logs\n11) Restart panel API\n12) Access URLs\n13) Reconcile current installation\n14) Manage services\n15) Reset administrator password\n16) Backup center\n17) Prepare browser tests\n18) Save diagnostic report\n19) Start inactive managed services\n20) Recovery guidance\n21) Uninstall inventory (dry-run only)\n22) Targeted logs\n23) All development tests + report\n24) Account ID inventory\n25) Storage acceptance tests\n0) Exit\nSelect: ")
 		if !reader.Scan() {
 			return reader.Err()
 		}
@@ -401,6 +401,8 @@ func menu() error {
 			e = test(reader, "all")
 		case "24":
 			e = rootCommand("accounts")
+		case "25":
+			e = test(reader, "storage")
 		default:
 			fmt.Println("Invalid selection.")
 			continue

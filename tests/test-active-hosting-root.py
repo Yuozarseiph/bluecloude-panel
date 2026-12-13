@@ -7,6 +7,8 @@ import http.client
 import json
 from pathlib import Path
 import re
+import runpy
+import subprocess
 import ssl
 import sys
 import urllib.parse
@@ -14,7 +16,84 @@ import urllib.parse
 BASE = Path("/etc/hosting-panel")
 
 
+def automatic():
+    """Use a fresh native domain and unique HTML probes, never guess a site."""
+    fixtures = runpy.run_path(str(Path(__file__).with_name('qa-hosting-fixture.py')))
+    with fixtures['disposable_fixture']() as f:
+        domain = f'qa-root-{f.tag}.test'
+        probe = f'qa-root-{f.tag}.html'
+        content = f'BlueCloude root verification {f.tag}\n'
+        f.call('POST', '/admin/hosting/domains', {
+            'action': 'create', 'domain': domain, 'user_id': f.uid,
+            'primary': True, 'mode': 'static'}, 201)
+
+        def active_root(relative):
+            expected = str(f.home / relative)
+            sites = f.call('GET', '/admin/preview-sites')['sites']
+            matches = [s for s in sites if s['domain'] == domain]
+            if len(matches) != 1 or matches[0]['document_root'] != expected:
+                raise AssertionError('Active document root differs from the independently expected account root.')
+            rows = f.call('GET', '/admin/hosting/domains')['domains']
+            matches = [r for r in rows if r['domain'] == domain and r['user_id'] == f.uid]
+            if (len(matches) != 1 or matches[0]['relative_root'] != relative
+                    or matches[0]['state'] != 'active' or matches[0]['mode'] != 'static'
+                    or not matches[0]['primary'] or matches[0]['suspended']):
+                raise AssertionError('Native domain ownership, state or root metadata differs.')
+            return matches[0]['generation']
+
+        def web(expected, text=None):
+            for secure in (False, True):
+                port = 8444 if secure else 8080
+                scheme = 'https' if secure else 'http'
+                args = ['/usr/bin/curl', '--noproxy', '*', '-sS', '--max-time', '8',
+                        '--max-filesize', '65536', '--resolve', f'{domain}:{port}:127.0.0.1',
+                        '-w', '\n%{http_code}']
+                if secure:
+                    args += ['--cacert', str(BASE / 'preview-tls' / domain / 'cert.pem')]
+                result = subprocess.run(args + [f'{scheme}://{domain}:{port}/{probe}'],
+                                        check=True, capture_output=True, timeout=12)
+                body, status = result.stdout.rsplit(b'\n', 1)
+                if int(status) != expected or (text is not None and body != text.encode('utf-8')):
+                    raise AssertionError(f'{scheme} probe mismatch: HTTP {status.decode("ascii")}, expected {expected}.')
+
+        def read_exact(path, text):
+            if f.files('GET', 'read', path=path).get('content') != text:
+                raise AssertionError('File Manager returned different probe content.')
+
+        generation = active_root('public_html')
+        web(404)
+        old = 'public_html/' + probe
+        f.files('POST', 'op', {'action': 'create', 'path': old, 'content': content})
+        read_exact(old, content)
+        web(200, content)
+        # Explicit root switch on this new fixture only. Old content must remain
+        # on disk, but must no longer be served by the active HTTP/TLS route.
+        relative = 'qa-web-' + f.tag
+        f.files('POST', 'op', {'action': 'mkdir', 'path': relative})
+        f.call('POST', '/admin/hosting/domains', {
+            'action': 'configure', 'domain': domain, 'user_id': f.uid,
+            'generation': generation, 'relative_root': relative,
+            'primary': True, 'mode': 'static'})
+        if active_root(relative) <= generation:
+            raise AssertionError('Root change did not advance native generation.')
+        web(404)
+        read_exact(old, content)
+        new = relative + '/' + probe
+        new_content = 'New document root: ' + content
+        f.files('POST', 'op', {'action': 'create', 'path': new, 'content': new_content})
+        read_exact(new, new_content)
+        web(200, new_content)
+        f.files('POST', 'op', {'action': 'delete', 'paths': [new]})
+        web(404)
+        f.files('POST', 'op', {'action': 'delete', 'paths': [old]})
+        print(f'PASS: exact native roots {f.home / "public_html"} and {f.home / relative}; '
+              'root switch, retained old content, File Manager create/read/delete and HTTP + trusted local TLS verified.', flush=True)
+    return 0
+
+
 def main():
+    if sys.argv[1:] == ['--automatic', '--disposable']:
+        return automatic()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("domain")
     parser.add_argument("expected_root")
@@ -104,4 +183,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

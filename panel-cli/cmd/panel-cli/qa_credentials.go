@@ -20,7 +20,7 @@ const qaSocketEnv = "BLUECLOUDE_QA_SOCKET"
 func qaNeedsCredentials(argv []string) bool {
 	for _, arg := range argv {
 		switch arg {
-		case "tests/test-auth-live.sh", "tests/test-native-domains-live.py", "tests/test-mariadb-recovery-live.py", "tests/test-backups-live.py", "tests/test-gate3-account-lifecycle-live.py", "tests/test-gate4-home-files-live.py", "tests/test-gate5-dynamic-php-live.py", "tests/test-hosting-batch-live.py", "tests/test-gate6-wordpress-live.py":
+		case "tests/test-auth-live.sh", "tests/test-native-domains-live.py", "tests/test-mariadb-recovery-live.py", "tests/test-backups-live.py", "tests/test-gate3-account-lifecycle-live.py", "tests/test-gate4-home-files-live.py", "tests/test-gate5-dynamic-php-live.py", "tests/test-hosting-batch-live.py", "tests/test-gate6-wordpress-live.py", "tests/test-active-hosting-root.py", "tests/test-kernel-storage-quota-live.py":
 			return true
 		}
 	}

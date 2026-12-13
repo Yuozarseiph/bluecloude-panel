@@ -79,7 +79,8 @@ def main() -> int:
         print(
             f"PASS: account storage accounting verified (allocated={out1['allocated_bytes']}B, "
             f"logical={out1['logical_bytes']}B, inodes={out1['inodes_used']}, "
-            f"kernel_quota_enforced={out1['kernel_quota_enforced']})."
+            f"kernel_quota_enforced={out1['kernel_quota_enforced']}). "
+            "Synthetic temporary home; this does not establish quota status on the actual hosting filesystem."
         )
     return 0
 

@@ -87,8 +87,8 @@ func TestQAReviewedCredentialCommands(t *testing.T) {
 			t.Fatal("missing user endpoint")
 		}
 	}
-	if count != 9 {
-		t.Fatalf("expected 9 credential recipients, got %d", count)
+	if count != 11 {
+		t.Fatalf("expected 11 credential recipients, got %d", count)
 	}
 	if qaNeedsCredentials([]string{"/bin/bash", "tests/test-ui.sh"}) {
 		t.Fatal("unexpected recipient")
