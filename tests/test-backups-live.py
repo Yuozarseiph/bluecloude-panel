@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Disposable VM only: real account files + MariaDB backup/restore through API."""
 import base64
+import hashlib
+import http.client
 import runpy
 import importlib.util
 import os
@@ -102,6 +104,16 @@ def main():
         source = backup['backup_id']
         backup_ids.append(source)
         assert backup['account_id'] == uid and backup['databases'] == [db_name]
+        # Verify streaming backup archive download and SHA-256 integrity header
+        dl_conn = http.client.HTTPSConnection('127.0.0.1', port, context=ctx, timeout=60)
+        dl_conn.request('POST', '/api/v1/account/backups/download', body=json.dumps({'backup_id': source}).encode('utf-8'), headers={'Origin': f'https://127.0.0.1:{port}', 'Cookie': actor[0], 'X-CSRF-Token': actor[1], 'Content-Type': 'application/json'})
+        dl_resp = dl_conn.getresponse()
+        dl_bytes = dl_resp.read()
+        dl_sha = dl_resp.getheader('X-Backup-SHA256', '')
+        dl_ct = dl_resp.getheader('Content-Type', '')
+        dl_conn.close()
+        assert dl_resp.status == 200 and 'gzip' in dl_ct, f'Backup download failed: HTTP {dl_resp.status} ct={dl_ct}'
+        assert len(dl_bytes) == backup['size_bytes'] and hashlib.sha256(dl_bytes).hexdigest() == dl_sha == backup['sha256']
         call('POST', '/account/home-files/op', actor, {'action': 'write', 'path': 'public_html/backup-fixture.txt', 'content': 'CORRUPTED'})
         import_sql("UPDATE fixture SET v='CORRUPTED';")
         assert sql_value() == 'CORRUPTED'

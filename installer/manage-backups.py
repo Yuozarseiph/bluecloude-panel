@@ -523,6 +523,56 @@ def create_backup(account_id: int, prune: bool = True) -> dict:
     return manifest
 
 
+def verify_restore_quota(account_id: int, file_members: list[tarfile.TarInfo], db_path: pathlib.Path = DATABASE) -> None:
+    if not db_path.is_file() or db_path.is_symlink():
+        return
+    with sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True) as conn:
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(hosting_accounts)").fetchall()}
+        if "disk_quota_mb" not in cols or "inode_quota" not in cols:
+            return
+        row = conn.execute("SELECT disk_quota_mb, inode_quota FROM hosting_accounts WHERE user_id=?", (account_id,)).fetchone()
+    if not row:
+        return
+    disk_mb, inode_quota = int(row[0]), int(row[1])
+    total_bytes = sum(m.size for m in file_members if m.isfile())
+    total_inodes = len(file_members) + 1
+    if total_bytes > disk_mb * 1024 * 1024 or total_inodes > inode_quota:
+        die("Backup exceeds account disk or inode quota.")
+
+
+def verify_download(account_id: int, backup_id: str) -> dict:
+    if not BACKUP_ID_RE.match(backup_id):
+        die("Invalid backup ID.")
+    bdir = BACKUP_BASE / f"bcacct-{account_id}"
+    if not os.path.lexists(BACKUP_BASE) or not os.path.lexists(bdir):
+        die("Backup not found.")
+    private_directory(BACKUP_BASE, False)
+    private_directory(bdir, False)
+    tar_path = bdir / f"{backup_id}.tar.gz"
+    json_path = bdir / f"{backup_id}.json"
+    if not os.path.lexists(tar_path) or not os.path.lexists(json_path):
+        die("Backup not found.")
+    safe_backup_file(tar_path)
+    safe_backup_file(json_path)
+    manifest = json.loads(json_path.read_text(encoding="utf-8"))
+    size_bytes = tar_path.lstat().st_size
+    if (
+        manifest.get("account_id") != account_id
+        or manifest.get("backup_id") != backup_id
+        or manifest.get("size_bytes") != size_bytes
+        or sha256_file(tar_path) != manifest.get("sha256")
+    ):
+        die("Backup integrity check failed.")
+    return {
+        "backup_id": backup_id,
+        "account_id": account_id,
+        "archive_path": str(tar_path),
+        "filename": f"bcacct-{account_id}-{backup_id}.tar.gz",
+        "size_bytes": size_bytes,
+        "sha256": manifest["sha256"],
+    }
+
+
 def restore_backup(account_id: int, backup_id: str) -> dict:
     if not BACKUP_ID_RE.match(backup_id):
         die("Invalid backup ID.")
@@ -550,6 +600,8 @@ def restore_backup(account_id: int, backup_id: str) -> dict:
     if any(m.name.startswith('databases/') and m.name[len('databases/'):-4] not in active_dbs for m in members):
         die("Backup contains a database no longer owned and active.")
     file_members = [m for m in members if m.name.startswith('files/')]
+    if file_members:
+        verify_restore_quota(account_id, file_members)
     home = account_home(account_id) if file_members else None
     if file_members and home is None:
         die("Account home is not provisioned.")
@@ -668,7 +720,7 @@ def main() -> int:
     if os.geteuid() != 0:
         die("Run as root.")
     parser = argparse.ArgumentParser(description="Manage per-account backups.")
-    parser.add_argument("action", choices=("list", "create", "restore", "delete", "scheduled"))
+    parser.add_argument("action", choices=("list", "create", "restore", "delete", "verify_download", "scheduled"))
     parser.add_argument("account_id", nargs="?", type=int, default=0)
     parser.add_argument("backup_id", nargs="?", default="")
     parser.add_argument("--operator", action="store_true", help="Acquire the global hosting mutation lock for local root operations")
@@ -683,7 +735,7 @@ def main() -> int:
         die("Invalid account ID.")
     if args.action in ('list', 'create') and args.backup_id:
         die('Unexpected backup ID.')
-    if args.action in ('restore', 'delete') and not BACKUP_ID_RE.fullmatch(args.backup_id):
+    if args.action in ('restore', 'delete', 'verify_download') and not BACKUP_ID_RE.fullmatch(args.backup_id):
         die('Invalid backup ID.')
     with contextlib.ExitStack() as stack:
         if args.operator and args.action != 'list':
@@ -699,6 +751,12 @@ def main() -> int:
             verify_account_enabled(args.account_id)
         if args.action == 'list':
             print(json.dumps({'backups': list_backups(args.account_id)}))
+        elif args.action == 'verify_download':
+            bdir = BACKUP_BASE / f"bcacct-{args.account_id}"
+            if not os.path.lexists(bdir):
+                die("Backup not found.")
+            stack.enter_context(backup_lock(args.account_id))
+            print(json.dumps(verify_download(args.account_id, args.backup_id)))
         else:
             stack.enter_context(backup_lock(args.account_id))
             if args.action == "create":

@@ -71,9 +71,15 @@ func (m *Manager) serveBackups(w http.ResponseWriter, r *http.Request, s storage
 		action = "backup_restore"
 	} else if strings.HasSuffix(path, "/delete") {
 		action = "backup_delete"
+	} else if strings.HasSuffix(path, "/download") {
+		action = "backup_download"
 	}
 	if action != "backup_create" && !validBackupID.MatchString(body.BackupID) {
 		authStatus(w, 400, "invalid_request")
+		return true
+	}
+	if action == "backup_download" {
+		streamAccountBackupDownload(ctx, accountID, body.BackupID, w)
 		return true
 	}
 

@@ -108,7 +108,7 @@ def wp_curl(domain: str, path: str, method: str = "GET", form: dict | None = Non
 def ensure_wp_zip() -> bytes:
     if not WP_ZIP_CACHE.is_file() or WP_ZIP_CACHE.stat().st_size < 10 * 1024 * 1024:
         print(f"Downloading official WordPress archive from {WP_URL}...")
-        subprocess.run(["curl", "-fsSL", "-o", str(WP_ZIP_CACHE), WP_URL], check=True, timeout=180)
+        subprocess.run(["curl", "-fsSL", "--retry", "4", "--retry-delay", "2", "--retry-all-errors", "-o", str(WP_ZIP_CACHE), WP_URL], check=True, timeout=180)
     return WP_ZIP_CACHE.read_bytes()
 
 

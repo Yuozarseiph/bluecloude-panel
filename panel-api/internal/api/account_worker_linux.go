@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"strconv"
 	"time"
 )
 
@@ -47,7 +49,7 @@ func callAccountWorkerPayload(ctx context.Context, payload map[string]any) error
 	}
 	defer conn.Close()
 	deadline := time.Now().Add(55 * time.Second)
-	if payload["action"] == "managed_domain" {
+	if payload["action"] == "managed_domain" || payload["action"] == "terminate" {
 		stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 		defer stop()
 		deadline = time.Now().Add(105 * time.Second)
@@ -104,4 +106,67 @@ func callAccountWorkerJSON(ctx context.Context, payload map[string]any, timeout 
 		return nil, fmt.Errorf("account worker error: %s", out.Error)
 	}
 	return json.RawMessage(line), nil
+}
+
+type accountBackupDownloadHeader struct {
+	Status    string `json:"status"`
+	Filename  string `json:"filename,omitempty"`
+	SizeBytes int64  `json:"size_bytes,omitempty"`
+	SHA256    string `json:"sha256,omitempty"`
+	Error     string `json:"error,omitempty"`
+}
+
+func streamAccountBackupDownload(ctx context.Context, accountID int64, backupID string, w http.ResponseWriter) {
+	d := net.Dialer{Timeout: 5 * time.Second}
+	conn, err := d.DialContext(ctx, "unix", accountWorkerSocket)
+	if err != nil {
+		authStatus(w, 503, "backup_failed")
+		return
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	_ = conn.SetDeadline(time.Now().Add(120 * time.Second))
+	req, err := json.Marshal(map[string]any{
+		"action":     "backup_download",
+		"account_id": accountID,
+		"backup_id":  backupID,
+	})
+	if err != nil {
+		authStatus(w, 400, "invalid_request")
+		return
+	}
+	if _, err := conn.Write(append(req, '\n')); err != nil {
+		authStatus(w, 503, "backup_failed")
+		return
+	}
+	br := bufio.NewReaderSize(conn, 64*1024)
+	line, err := br.ReadBytes('\n')
+	if err != nil {
+		authStatus(w, 503, "backup_failed")
+		return
+	}
+	var hdr accountBackupDownloadHeader
+	if err := json.Unmarshal(line, &hdr); err != nil {
+		authStatus(w, 503, "backup_failed")
+		return
+	}
+	if hdr.Status != "ok" {
+		if hdr.Error == "backup_not_found" {
+			authStatus(w, 404, "not_found")
+		} else {
+			authStatus(w, 503, "backup_failed")
+		}
+		return
+	}
+	if hdr.SizeBytes <= 0 || hdr.Filename == "" || len(hdr.SHA256) != 64 {
+		authStatus(w, 503, "backup_failed")
+		return
+	}
+	w.Header().Set("Content-Type", "application/gzip")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+hdr.Filename+`"`)
+	w.Header().Set("Content-Length", strconv.FormatInt(hdr.SizeBytes, 10))
+	w.Header().Set("X-Backup-SHA256", hdr.SHA256)
+	w.WriteHeader(200)
+	_, _ = io.CopyN(w, br, hdr.SizeBytes)
 }

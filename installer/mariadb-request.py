@@ -33,7 +33,7 @@ def main() -> None:
     account_id = req.get("account_id")
     suffix = req.get("suffix", "")
     if (
-        action not in ("create", "drop", "rotate", "sizes", "export", "import")
+        action not in ("create", "drop", "rotate", "sizes", "export", "import", "lock_account", "unlock_account")
         or not isinstance(account_id, int)
         or isinstance(account_id, bool)
     ):
@@ -41,6 +41,11 @@ def main() -> None:
         return
     if action == "sizes":
         if account_id < 0 or account_id > 999999999:
+            respond({"status": "error", "error": "invalid_request"})
+            return
+        cmd_args = [action, str(account_id)]
+    elif action in ("lock_account", "unlock_account"):
+        if account_id < 1 or account_id > 999999999:
             respond({"status": "error", "error": "invalid_request"})
             return
         cmd_args = [action, str(account_id)]

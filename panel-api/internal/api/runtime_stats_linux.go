@@ -44,12 +44,14 @@ type AccountRuntimeSample struct {
 	Limits  *AccountLimitStatus `json:"limits,omitempty"`
 }
 
-// Desired quotas are finite; kernel nil values mean unlimited only if the
-// entire readback was successful. The scope is the local account slice.
+// Desired quotas are finite (or nil when an optional limit such as block I/O is
+// disabled); kernel nil values mean unlimited only if readback succeeded.
 type AccountLimits struct {
-	CPUPercent  *float64 `json:"cpu_percent"`
-	MemoryBytes *uint64  `json:"memory_bytes"`
-	Tasks       *uint64  `json:"tasks"`
+	CPUPercent       *float64 `json:"cpu_percent"`
+	MemoryBytes      *uint64  `json:"memory_bytes"`
+	Tasks            *uint64  `json:"tasks"`
+	IOBandwidthBytes *uint64  `json:"io_bandwidth_bytes"`
+	IOIOPSMax        *uint64  `json:"io_iops_max"`
 }
 type AccountLimitStatus struct {
 	State   string         `json:"state"`
@@ -57,11 +59,13 @@ type AccountLimitStatus struct {
 	Kernel  *AccountLimits `json:"kernel,omitempty"`
 }
 type runtimeAccountTarget struct {
-	CPUPercent    int
-	MemoryMB      int
-	Tasks         int
-	OwnedSites    int
-	Transitioning bool
+	CPUPercent      int
+	MemoryMB        int
+	Tasks           int
+	IOBandwidthMBps int
+	IOIOPSMax       int
+	OwnedSites      int
+	Transitioning   bool
 }
 
 type RuntimeStatistics struct {
@@ -247,6 +251,88 @@ func readRuntimeCPUCap(dir string) (*float64, error) {
 	return &v, nil
 }
 
+func readRuntimeIOCaps(dir string) (*uint64, *uint64, error) {
+	s, e := readRuntimeText(dir, "io.max")
+	if e != nil {
+		if os.IsNotExist(e) {
+			return nil, nil, nil
+		}
+		return nil, nil, e
+	}
+	if s == "" {
+		return nil, nil, nil
+	}
+	var bps, iops *uint64
+	devices := map[string]bool{}
+	for _, line := range strings.Split(s, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		dev := strings.Split(fields[0], ":")
+		if len(dev) != 2 || devices[fields[0]] {
+			return nil, nil, fmt.Errorf("invalid io.max device")
+		}
+		for _, part := range dev {
+			if _, e := parseCounter(part); e != nil {
+				return nil, nil, fmt.Errorf("invalid io.max device id")
+			}
+		}
+		devices[fields[0]] = true
+		vals := map[string]string{}
+		for _, field := range fields[1:] {
+			kv := strings.SplitN(field, "=", 2)
+			if len(kv) != 2 {
+				return nil, nil, fmt.Errorf("invalid io.max field")
+			}
+			vals[kv[0]] = kv[1]
+		}
+		parseAxis := func(rk, wk string) (*uint64, error) {
+			rv, rok := vals[rk]
+			wv, wok := vals[wk]
+			if !rok || !wok || rv != wv {
+				return nil, fmt.Errorf("invalid or asymmetric io.max axis")
+			}
+			if rv == "max" {
+				return nil, nil
+			}
+			n, err := parseCounter(rv)
+			if err != nil {
+				return nil, fmt.Errorf("invalid io.max counter")
+			}
+			return &n, nil
+		}
+		rowBPS, e := parseAxis("rbps", "wbps")
+		if e != nil {
+			return nil, nil, e
+		}
+		rowIOPS, e := parseAxis("riops", "wiops")
+		if e != nil {
+			return nil, nil, e
+		}
+		if rowBPS != nil {
+			if bps != nil && *bps != *rowBPS {
+				return nil, nil, fmt.Errorf("inconsistent io.max bandwidth")
+			}
+			bps = rowBPS
+		}
+		if rowIOPS != nil {
+			if iops != nil && *iops != *rowIOPS {
+				return nil, nil, fmt.Errorf("inconsistent io.max iops")
+			}
+			iops = rowIOPS
+		}
+	}
+	return bps, iops, nil
+}
+
+func sameOptUint64(a, b *uint64) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
+}
+
 // Read local kernel caps even for an empty slice; do not infer usage from them.
 func readAccountCaps(dir string) (*AccountLimits, error) {
 	before, err := os.Lstat(dir)
@@ -265,11 +351,15 @@ func readAccountCaps(dir string) (*AccountLimits, error) {
 	if err != nil {
 		return nil, err
 	}
+	ioBPS, ioIOPS, err := readRuntimeIOCaps(dir)
+	if err != nil {
+		return nil, err
+	}
 	after, err := os.Lstat(dir)
 	if err != nil || !os.SameFile(before, after) {
 		return nil, fmt.Errorf("account cgroup changed")
 	}
-	return &AccountLimits{cpu, mem, tasks}, nil
+	return &AccountLimits{CPUPercent: cpu, MemoryBytes: mem, Tasks: tasks, IOBandwidthBytes: ioBPS, IOIOPSMax: ioIOPS}, nil
 }
 
 func accountPHPUnitName(uid int64) string {
@@ -290,7 +380,16 @@ func populatedRuntime(dir string) bool {
 // counters. Membership is verified only for expected, currently routed PHP.
 func accountLimitStatus(root string, uid int64, target runtimeAccountTarget, sites []PreviewSite, owners map[string]int64) *AccountLimitStatus {
 	cpu, mem, tasks := float64(target.CPUPercent), uint64(target.MemoryMB)*1048576, uint64(target.Tasks)
-	out := &AccountLimitStatus{State: "unavailable", Desired: AccountLimits{&cpu, &mem, &tasks}}
+	var ioBPS, ioIOPS *uint64
+	if target.IOBandwidthMBps > 0 {
+		v := uint64(target.IOBandwidthMBps) * 1048576
+		ioBPS = &v
+	}
+	if target.IOIOPSMax > 0 {
+		v := uint64(target.IOIOPSMax)
+		ioIOPS = &v
+	}
+	out := &AccountLimitStatus{State: "unavailable", Desired: AccountLimits{CPUPercent: &cpu, MemoryBytes: &mem, Tasks: &tasks, IOBandwidthBytes: ioBPS, IOIOPSMax: ioIOPS}}
 	dir := accountSliceCgroup(root, uid)
 	out.Kernel, _ = readAccountCaps(dir)
 	if target.Transitioning {
@@ -328,7 +427,7 @@ func accountLimitStatus(root string, uid int64, target runtimeAccountTarget, sit
 		return out
 	}
 	k := out.Kernel
-	if k.CPUPercent == nil || k.MemoryBytes == nil || k.Tasks == nil || math.Abs(*k.CPUPercent-cpu) > 0.01 || *k.MemoryBytes != mem || *k.Tasks != tasks {
+	if k.CPUPercent == nil || k.MemoryBytes == nil || k.Tasks == nil || math.Abs(*k.CPUPercent-cpu) > 0.01 || *k.MemoryBytes != mem || *k.Tasks != tasks || !sameOptUint64(k.IOBandwidthBytes, ioBPS) || !sameOptUint64(k.IOIOPSMax, ioIOPS) {
 		out.State = "mismatch"
 		return out
 	}

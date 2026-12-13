@@ -4,7 +4,7 @@ import t from './locales/en.json';
 type IO={read_bytes_per_second:number;write_bytes_per_second:number;read_ops_per_second:number;write_ops_per_second:number;sample_ms:number};
 type Metrics={cpu_percent:number;cpu_limit_percent:number|null;memory_bytes:number;memory_limit_bytes:number|null;tasks:number;task_limit:number|null;cpu_throttled_periods:number;memory_oom_kills:number;task_limit_hits:number;sample_ms:number;io?:IO};
 type Site={domain:string;user_id:number;state:'static'|'unavailable'|'active'|'shared';metrics?:Metrics};
-type Caps={cpu_percent:number|null;memory_bytes:number|null;tasks:number|null};
+type Caps={cpu_percent:number|null;memory_bytes:number|null;tasks:number|null;io_bandwidth_bytes?:number|null;io_iops_max?:number|null};
 type LimitStatus={state:'matched'|'idle'|'mismatch'|'membership_unverified'|'transitioning'|'unavailable';desired:Caps;kernel?:Caps};
 type AccountSlice={user_id:number;state:'active'|'inactive';metrics?:Metrics;limits?:LimitStatus};
 type Snapshot={scope:string;sampled_at:string;sites:Site[];accounts?:AccountSlice[]};
@@ -22,7 +22,8 @@ function sumLimit(values:(number|null)[]){return values.some(v=>v===null)?null:v
 function LimitReadback({limits}:{limits:LimitStatus}){
  const format=(v:number|null,fn:(n:number)=>string)=>v===null?t.runtime_unlimited:fn(v);
  const capText=(v:Caps)=>`${format(v.cpu_percent,cpu)} / ${format(v.memory_bytes,mib)} / ${format(v.tasks,count)}`;
- return <div className="mt-3 rounded-md border border-border p-3 text-sm"><p className="font-medium">{t.runtime_limit_readback}</p><p className="mt-1 text-muted break-words">{t.runtime_limit_desired}: {capText(limits.desired)}</p><p className="mt-1 text-muted break-words">{t.runtime_limit_kernel}: {limits.kernel?capText(limits.kernel):t.runtime_limit_unavailable}</p><p role="status" className="mt-2 text-sm text-muted">{t[`runtime_limit_state_${limits.state}`]}</p></div>;
+ const ioText=(v:Caps)=>`${v.io_bandwidth_bytes==null?t.runtime_unlimited:`${mib(v.io_bandwidth_bytes)}/s`} / ${v.io_iops_max==null?t.runtime_unlimited:`${v.io_iops_max} IOPS`}`;
+ return <div className="mt-3 rounded-md border border-border p-3 text-sm"><p className="font-medium">{t.runtime_limit_readback}</p><p className="mt-1 text-muted break-words">{t.runtime_limit_desired}: {capText(limits.desired)}</p><p className="mt-1 text-muted break-words">{t.runtime_limit_kernel}: {limits.kernel?capText(limits.kernel):t.runtime_limit_unavailable}</p><p className="mt-1 text-xs text-muted break-words">{t.runtime_limit_io_desired}: {ioText(limits.desired)}</p><p className="mt-1 text-xs text-muted break-words">{t.runtime_limit_io_kernel}: {limits.kernel?ioText(limits.kernel):t.runtime_limit_unavailable}</p><p role="status" className="mt-2 text-sm text-muted">{t[`runtime_limit_state_${limits.state}`]}</p></div>;
 }
 type StorageSample={status:string;account_id:number;allocated_bytes:number;logical_bytes:number;inodes_used:number;disk_quota_bytes:number;inode_quota:number;kernel_quota_enforced:boolean};
 function StorageUsage({admin,id}:{admin:boolean;id:number}){
@@ -32,10 +33,10 @@ function StorageUsage({admin,id}:{admin:boolean;id:number}){
  async function measure(){
   controller.current?.abort();const c=new AbortController();controller.current=c;setSample(null);setBusy(true);setError('');
   try{const r=await fetch(admin?`/api/v1/admin/hosting/home-files/usage?account_id=${id}`:'/api/v1/account/home-files/usage',{credentials:'same-origin',cache:'no-store',signal:c.signal});if(!r.ok)throw Error();const v=await r.json() as StorageSample;
-   if(v.status!=='ok'||v.account_id!==id||v.kernel_quota_enforced!==false||![v.allocated_bytes,v.logical_bytes,v.inodes_used,v.disk_quota_bytes,v.inode_quota].every(n=>Number.isSafeInteger(n)&&n>=0)||v.inodes_used<1)throw Error();if(!c.signal.aborted)setSample(v);
+   if(v.status!=='ok'||v.account_id!==id||typeof v.kernel_quota_enforced!=='boolean'||![v.allocated_bytes,v.logical_bytes,v.inodes_used,v.disk_quota_bytes,v.inode_quota].every(n=>Number.isSafeInteger(n)&&n>=0)||v.inodes_used<1)throw Error();if(!c.signal.aborted)setSample(v);
   }catch{if(!c.signal.aborted)setError(t.storage_usage_error);}finally{if(!c.signal.aborted)setBusy(false);}
  }
- return <div className="mt-3 rounded-md border border-border p-3"><div className="flex flex-wrap items-center justify-between gap-2"><h4 className="text-sm font-medium">{t.storage_usage_title}</h4><button type="button" className={secondaryClass} onClick={measure} disabled={busy}>{busy?t.sites_loading:t.storage_usage_measure}</button></div><p className="mt-2 text-xs text-muted">{t.storage_usage_scope}</p><Feedback error={error}/>{sample&&<><div className="mt-3 grid gap-3 sm:grid-cols-2"><Usage label={t.storage_usage_logical} used={sample.logical_bytes} limit={sample.disk_quota_bytes} format={mib}/><Usage label={t.storage_usage_inodes} used={sample.inodes_used} limit={sample.inode_quota} format={count}/></div><p className="mt-2 text-xs text-muted">{t.storage_usage_allocated}: {mib(sample.allocated_bytes)}</p></>}</div>;
+ return <div className="mt-3 rounded-md border border-border p-3"><div className="flex flex-wrap items-center justify-between gap-2"><h4 className="text-sm font-medium">{t.storage_usage_title}</h4><button type="button" className={secondaryClass} onClick={measure} disabled={busy}>{busy?t.sites_loading:t.storage_usage_measure}</button></div><p className="mt-2 text-xs text-muted">{t.storage_usage_scope}</p><Feedback error={error}/>{sample&&<><div className="mt-3 grid gap-3 sm:grid-cols-2"><Usage label={t.storage_usage_logical} used={sample.logical_bytes} limit={sample.disk_quota_bytes} format={mib}/><Usage label={t.storage_usage_inodes} used={sample.inodes_used} limit={sample.inode_quota} format={count}/></div><p className="mt-2 text-xs text-muted">{t.storage_usage_allocated}: {mib(sample.allocated_bytes)}</p><p className="mt-1 text-xs text-muted">{sample.kernel_quota_enforced?t.storage_quota_kernel_enforced:t.storage_quota_kernel_advisory}</p></>}</div>;
 }
 function Group({title,sites,slice,storage}:{title:string;sites:Site[];slice?:AccountSlice;storage?:{admin:boolean;id:number;revision:string}}){
  const runtime=sites.filter(s=>s.state!=='static'),active=runtime.filter(s=>s.state==='active'&&s.metrics).map(s=>s.metrics!);

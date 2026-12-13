@@ -14,6 +14,8 @@ import secrets
 import ssl
 import subprocess
 import sys
+import tempfile
+import time
 
 
 def api_req(port: int, ctx: ssl.SSLContext, method: str, path: str, cookie: str = "", csrf: str = "", body: dict | None = None):
@@ -103,6 +105,23 @@ def main() -> int:
     linux_user = f"bcacct-{uid}"
     home_dir = pathlib.Path("/home") / linux_user
     slice_unit = f"bluecloude-acct-{uid}.slice"
+    terminated = False
+    domain = f"g3-{tag}.test"
+    db_name = ""
+
+    def db_login_works(user: str, pw: str, db: str) -> bool:
+        with tempfile.NamedTemporaryFile("w", encoding="ascii") as opt:
+            opt.write(f"[client]\nuser={user}\npassword={pw}\n")
+            opt.flush()
+            res = subprocess.run(
+                ["mariadb", f"--defaults-file={opt.name}", "--protocol=socket", "--socket=/run/mysqld/mysqld.sock", "--batch", "--skip-column-names", "--", db],
+                input="SELECT 1;\n",
+                text=True,
+                capture_output=True,
+                check=False,
+                timeout=10,
+            )
+        return res.returncode == 0 and res.stdout.strip() == "1"
 
     try:
         # 1. Assign package to account -> MUST automatically provision Linux user, /home/bcacct-<uid>, and cgroup slice!
@@ -138,21 +157,100 @@ def main() -> int:
         cpu2, mem2, tasks2 = probe_slice_limits(slice_unit)
         assert (cpu2, mem2, tasks2) == (125, 256 * 1024 * 1024, 64), f"Propagated slice mismatch: {(cpu2, mem2, tasks2)}"
 
+        # 3. DB-aware hosting suspension & resume on a native domain + MariaDB account
+        st, dom_res, _ = api_req(
+            port, ctx, "POST", "/api/v1/admin/hosting/domains", cookie, csrf,
+            {"action": "create", "domain": domain, "user_id": uid, "primary": True, "mode": "php"},
+        )
+        assert st == 201, f"Managed domain create failed: {st} {dom_res}"
+        st, db_creds, _ = api_req(
+            port, ctx, "POST", "/api/v1/admin/hosting/databases/create", cookie, csrf,
+            {"user_id": uid, "suffix": "life"},
+        )
+        assert st == 201, f"DB create failed: {st} {db_creds}"
+        db_name = db_creds["db_name"]
+        assert db_login_works(db_creds["db_user"], db_creds["password"], db_name), "Initial tenant DB login failed"
+
+        st, inv, _ = api_req(port, ctx, "GET", "/api/v1/admin/hosting", cookie)
+        assert st == 200
+        acct = next(a for a in inv["accounts"] if a["user_id"] == uid)
+        assert acct["lifecycle_eligible"], acct
+
+        st, lres, _ = api_req(
+            port, ctx, "POST", "/api/v1/admin/hosting/lifecycle", cookie, csrf,
+            {"user_id": uid, "revision": acct["lifecycle_revision"], "action": "suspend"},
+        )
+        assert st == 202, f"Lifecycle suspend failed: {st} {lres}"
+        deadline = time.monotonic() + 30
+        while True:
+            st, inv, _ = api_req(port, ctx, "GET", "/api/v1/admin/hosting", cookie)
+            assert st == 200
+            acct = next(a for a in inv["accounts"] if a["user_id"] == uid)
+            if acct["lifecycle_state"] == "suspended":
+                break
+            assert time.monotonic() < deadline, f"Suspend timed out: {acct}"
+            time.sleep(0.5)
+        assert not db_login_works(db_creds["db_user"], db_creds["password"], db_name), "Suspended tenant DB user still accepted login"
+
+        st, lres, _ = api_req(
+            port, ctx, "POST", "/api/v1/admin/hosting/lifecycle", cookie, csrf,
+            {"user_id": uid, "revision": acct["lifecycle_revision"], "action": "resume"},
+        )
+        assert st == 202, f"Lifecycle resume failed: {st} {lres}"
+        deadline = time.monotonic() + 30
+        while True:
+            st, inv, _ = api_req(port, ctx, "GET", "/api/v1/admin/hosting", cookie)
+            assert st == 200
+            acct = next(a for a in inv["accounts"] if a["user_id"] == uid)
+            if acct["lifecycle_state"] == "active":
+                break
+            assert time.monotonic() < deadline, f"Resume timed out: {acct}"
+            time.sleep(0.5)
+        assert db_login_works(db_creds["db_user"], db_creds["password"], db_name), "Resumed tenant DB user password/unlock broken"
+
+        # 4. Coordinated full account termination (domains + MariaDB + PHP-FPM + slice + Linux UID/home + backups)
+        st, tres, _ = api_req(
+            port, ctx, "POST", "/api/v1/admin/hosting/account/terminate", cookie, csrf,
+            {"user_id": uid, "confirm_login": qa_login},
+        )
+        assert st == 200, f"Account terminate failed: {st} {tres}"
+        terminated = True
+        assert not home_dir.exists() and not home_dir.is_symlink(), f"Home still present: {home_dir}"
+        assert not (pathlib.Path("/var/lib/hosting-panel-homes") / f"{uid}.json").exists()
+        assert not (pathlib.Path("/etc/systemd/system") / slice_unit).exists()
+        assert not (pathlib.Path("/etc/bluecloude-php-accounts") / linux_user).exists()
+        try:
+            pwd.getpwnam(linux_user)
+            raise AssertionError(f"Linux user {linux_user} still present")
+        except KeyError:
+            pass
+        assert not db_login_works(db_creds["db_user"], db_creds["password"], db_name), "Terminated DB still accessible"
+        st, inv, _ = api_req(port, ctx, "GET", "/api/v1/admin/hosting", cookie)
+        assert st == 200 and not any(a["user_id"] == uid for a in inv["accounts"]), "Terminated account still in inventory"
+
         print(
-            f"PASS: Gate 3 automatic provisioning & package propagation verified "
-            f"({linux_user}, {home_dir}, {slice_unit}: 80%/192MiB/40 -> 125%/256MiB/64)."
+            f"PASS: Gate 3 provisioning, package propagation, DB-aware suspend/resume, & full termination verified "
+            f"({linux_user}, {home_dir}, {slice_unit}, {db_name})."
         )
     finally:
-        api_req(port, ctx, "POST", "/api/v1/admin/hosting/account", cookie, csrf, {"login": qa_login, "max_sites": 0})
+        if not terminated:
+            if db_name:
+                api_req(port, ctx, "POST", "/api/v1/admin/hosting/databases/delete", cookie, csrf, {"db_name": db_name})
+            st_d, doms_res, _ = api_req(port, ctx, "GET", "/api/v1/admin/hosting/domains", cookie)
+            if st_d == 200:
+                for d_row in doms_res.get("domains", []):
+                    if d_row.get("user_id") == uid:
+                        api_req(port, ctx, "POST", "/api/v1/admin/hosting/domains", cookie, csrf, {"action": "delete", "domain": d_row["domain"], "generation": d_row["generation"]})
+            api_req(port, ctx, "POST", "/api/v1/admin/hosting/account", cookie, csrf, {"login": qa_login, "max_sites": 0})
+            subprocess.run(["userdel", linux_user], check=False, capture_output=True)
+            subprocess.run(["groupdel", linux_user], check=False, capture_output=True)
+            if home_dir.is_dir() and not home_dir.is_symlink():
+                subprocess.run(["rm", "-rf", "--", str(home_dir)], check=False)
+            reg = pathlib.Path("/var/lib/hosting-panel-homes") / f"{uid}.json"
+            if reg.exists():
+                reg.unlink()
         api_req(port, ctx, "POST", "/api/v1/admin/hosting/package/delete", cookie, csrf, {"name": pkg_name})
         api_req(port, ctx, "POST", "/api/v1/admin/users/update", cookie, csrf, {"id": uid, "role": "user", "enabled": False})
-        subprocess.run(["userdel", linux_user], check=False, capture_output=True)
-        subprocess.run(["groupdel", linux_user], check=False, capture_output=True)
-        if home_dir.is_dir() and not home_dir.is_symlink():
-            subprocess.run(["rm", "-rf", "--", str(home_dir)], check=False)
-        reg = pathlib.Path("/var/lib/hosting-panel-homes") / f"{uid}.json"
-        if reg.exists():
-            reg.unlink()
     return 0
 
 

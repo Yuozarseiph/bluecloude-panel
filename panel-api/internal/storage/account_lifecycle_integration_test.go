@@ -130,7 +130,104 @@ func TestAccountLifecycleRetainsIndependentSuspension(t *testing.T) {
 	check(s.BeginAccountLifecycle(ctx, admin, id, 2, "suspend", now), ErrAccountConflict)
 	ident := fmt.Sprintf("bc_%d_fixture", id)
 	check(s.CreateHostingDatabase(ctx, admin, true, id, ident, ident, now), nil)
-	check(s.BeginAccountLifecycle(ctx, admin, id, 3, "suspend", now), ErrAccountLifecycleUnsupported)
+	check(s.BeginAccountLifecycle(ctx, admin, id, 3, "suspend", now), ErrAccountConflict)
+	_, e = s.SetHostingDatabaseState(ctx, admin, true, ident, "active", now)
+	check(e, nil)
+	needDB, dbAct, e := s.BeginAccountLifecycleSync(ctx, admin, id, 3, "suspend", now)
+	check(e, nil)
+	if !needDB || dbAct != "lock_account" {
+		t.Fatalf("expected DB lock sync on suspend: needDB=%v action=%s", needDB, dbAct)
+	}
+	for {
+		v, ok, err := s.ClaimStaleManagedDomain(ctx, now)
+		check(err, nil)
+		if !ok {
+			break
+		}
+		check(s.FinishManagedDomain(ctx, v, true, now), nil)
+	}
+	// Still suspending until DB lock completes!
+	inventory("suspending", 4, 1, false)
+	check(s.CompleteAccountDatabaseSync(ctx, id, now), nil)
+	inventory("suspended", 4, 0, false)
+	needDB, dbAct, e = s.BeginAccountLifecycleSync(ctx, admin, id, 4, "resume", now)
+	check(e, nil)
+	if !needDB || dbAct != "unlock_account" {
+		t.Fatalf("expected DB unlock sync on resume: needDB=%v action=%s", needDB, dbAct)
+	}
+	check(s.CompleteAccountDatabaseSync(ctx, id, now), nil)
+	inventory("resuming", 5, 0, false)
+	for {
+		v, ok, err := s.ClaimStaleManagedDomain(ctx, now)
+		check(err, nil)
+		if !ok {
+			break
+		}
+		check(s.FinishManagedDomain(ctx, v, true, now), nil)
+	}
+	inventory("active", 5, 0, true)
+}
+
+func TestAccountDatabaseOnlyLifecycleAndTermination(t *testing.T) {
+	ctx := testContext(t)
+	dir := privateTempDir(t)
+	s := testOpen(t, dir)
+	c, admin, csrf, now := fixtureSession(t, s)
+	check := func(e, want error) {
+		t.Helper()
+		if !errors.Is(e, want) {
+			t.Fatalf("got %v want %v", e, want)
+		}
+	}
+	check(s.IssueSession(ctx, c, admin, csrf, now), nil)
+	id, e := s.CreateAccount(ctx, admin, "db-term-tenant", "user", "hash", now)
+	check(e, nil)
+	check(s.PutHostingAccount(ctx, admin, "db-term-tenant", 3, now), nil)
+	ident := fmt.Sprintf("bc_%d_only", id)
+	check(s.CreateHostingDatabase(ctx, admin, true, id, ident, ident, now), nil)
+	_, e = s.SetHostingDatabaseState(ctx, admin, true, ident, "active", now)
+	check(e, nil)
+
+	ok, e := s.HostingAccountOperational(ctx, id)
+	check(e, nil)
+	if !ok {
+		t.Fatal("expected operational account")
+	}
+
+	// DB-only account suspension and DB retry
+	needDB, dbAct, e := s.BeginAccountLifecycleSync(ctx, admin, id, 0, "suspend", now)
+	check(e, nil)
+	if !needDB || dbAct != "lock_account" {
+		t.Fatalf("unexpected suspend sync: %v %s", needDB, dbAct)
+	}
+	needDB, dbAct, e = s.BeginAccountLifecycleSync(ctx, admin, id, 1, "retry", now)
+	check(e, nil)
+	if !needDB || dbAct != "lock_account" {
+		t.Fatalf("unexpected retry sync: %v %s", needDB, dbAct)
+	}
+	check(s.CompleteAccountDatabaseSync(ctx, id, now), nil)
+	ok, e = s.HostingAccountOperational(ctx, id)
+	check(e, nil)
+	if ok {
+		t.Fatal("suspended account reported operational")
+	}
+	// Wrong confirm_login rejected, then valid termination from suspended state succeeds
+	_, _, e = s.PrepareAccountTermination(ctx, admin, id, "wrong-login", now)
+	check(e, ErrHostingInput)
+	doms, dbs, e := s.PrepareAccountTermination(ctx, admin, id, "db-term-tenant", now)
+	check(e, nil)
+	if len(doms) != 0 || len(dbs) != 1 || dbs[0].DBName != ident || dbs[0].State != "deleting" {
+		t.Fatalf("unexpected termination plan: doms=%+v dbs=%+v", doms, dbs)
+	}
+	check(s.FinalizeAccountTermination(ctx, admin, id, now), ErrAccountConflict)
+	_, e = s.DeleteHostingDatabase(ctx, admin, true, ident, now)
+	check(e, nil)
+	check(s.FinalizeAccountTermination(ctx, admin, id, now), nil)
+	inv, e := s.HostingInventory(ctx, admin, true, now)
+	check(e, nil)
+	if len(inv.Accounts) != 0 {
+		t.Fatalf("terminated account still present: %+v", inv.Accounts)
+	}
 }
 
 func TestAccountLifecycleMigrationPreservesNativeRoute(t *testing.T) {

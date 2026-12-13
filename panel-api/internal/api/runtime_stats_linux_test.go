@@ -129,7 +129,7 @@ func TestAccountSliceRuntimeStatistics(t *testing.T) {
 			}
 		}
 	}
-	out, e := collectRuntimeStats(context.Background(), root, []PreviewSite{{Domain: "acct.test", PHPPreview: true}}, map[string]int64{"acct.test": 42}, map[int64]runtimeAccountTarget{42: {150, 256, 64, 1, false}}, time.Millisecond)
+	out, e := collectRuntimeStats(context.Background(), root, []PreviewSite{{Domain: "acct.test", PHPPreview: true}}, map[string]int64{"acct.test": 42}, map[int64]runtimeAccountTarget{42: {CPUPercent: 150, MemoryMB: 256, Tasks: 64, OwnedSites: 1}}, time.Millisecond)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -157,7 +157,7 @@ func TestAccountLimitReadback(t *testing.T) {
 	write(dir, "cpu.max", "75000 100000")
 	write(dir, "memory.max", "201326592")
 	write(dir, "pids.max", "48")
-	target := runtimeAccountTarget{75, 192, 48, 0, false}
+	target := runtimeAccountTarget{CPUPercent: 75, MemoryMB: 192, Tasks: 48}
 	check := func(expected string, sites []PreviewSite, owners map[string]int64) {
 		t.Helper()
 		v := accountLimitStatus(root, uid, target, sites, owners)
@@ -229,7 +229,7 @@ func TestSharedPHPAndEmptyAccountStatistics(t *testing.T) {
 	}
 	sites := []PreviewSite{{Domain: "one.test", PHPDynamic: true}, {Domain: "two.test", PHPDynamic: true}, {Domain: "static.test"}}
 	owners := map[string]int64{"one.test": 42, "two.test": 42, "static.test": 42}
-	targets := map[int64]runtimeAccountTarget{42: {75, 192, 48, 3, false}, 43: {50, 128, 32, 0, false}}
+	targets := map[int64]runtimeAccountTarget{42: {CPUPercent: 75, MemoryMB: 192, Tasks: 48, OwnedSites: 3}, 43: {CPUPercent: 50, MemoryMB: 128, Tasks: 32}}
 	out, e := collectRuntimeStats(context.Background(), root, sites, owners, targets, time.Millisecond)
 	if e != nil {
 		t.Fatal(e)
@@ -246,8 +246,45 @@ func TestSharedPHPAndEmptyAccountStatistics(t *testing.T) {
 		t.Fatal("static route reported as dynamic")
 	}
 	// Only supplied authorized account IDs are sampled, even if another cgroup exists.
-	out, e = collectRuntimeStats(context.Background(), root, nil, nil, map[int64]runtimeAccountTarget{43: {50, 128, 32, 0, false}}, time.Millisecond)
+	out, e = collectRuntimeStats(context.Background(), root, nil, nil, map[int64]runtimeAccountTarget{43: {CPUPercent: 50, MemoryMB: 128, Tasks: 32}}, time.Millisecond)
 	if e != nil || len(out.Accounts) != 1 || out.Accounts[0].UserID != 43 {
 		t.Fatal("peer aggregate escaped authorization scope")
+	}
+}
+
+func TestAccountIOLimitReadback(t *testing.T) {
+	root := t.TempDir()
+	uid := int64(42)
+	dir := accountSliceCgroup(root, uid)
+	if e := os.MkdirAll(dir, 0755); e != nil {
+		t.Fatal(e)
+	}
+	write := func(name, value string) {
+		t.Helper()
+		if e := os.WriteFile(filepath.Join(dir, name), []byte(value), 0644); e != nil {
+			t.Fatal(e)
+		}
+	}
+	write("cpu.max", "50000 100000")
+	write("memory.max", "134217728")
+	write("pids.max", "32")
+	write("io.max", "8:48 rbps=26214400 wbps=26214400 riops=250 wiops=250\n")
+	target := runtimeAccountTarget{CPUPercent: 50, MemoryMB: 128, Tasks: 32, IOBandwidthMBps: 25, IOIOPSMax: 250}
+	v := accountLimitStatus(root, uid, target, nil, nil)
+	if v.State != "idle" || v.Kernel == nil || v.Kernel.IOBandwidthBytes == nil || *v.Kernel.IOBandwidthBytes != 25*1048576 || v.Kernel.IOIOPSMax == nil || *v.Kernel.IOIOPSMax != 250 {
+		t.Fatalf("expected matching I/O readback: %+v", v)
+	}
+	write("io.max", "8:48 rbps=max wbps=max riops=max wiops=max\n")
+	if got := accountLimitStatus(root, uid, target, nil, nil); got.State != "mismatch" {
+		t.Fatalf("expected mismatch when kernel unlimited: %+v", got)
+	}
+	target.IOBandwidthMBps = 0
+	target.IOIOPSMax = 0
+	if got := accountLimitStatus(root, uid, target, nil, nil); got.State != "idle" || got.Kernel == nil || got.Kernel.IOBandwidthBytes != nil || got.Kernel.IOIOPSMax != nil {
+		t.Fatalf("expected unlimited idle match: %+v", got)
+	}
+	write("io.max", "8:48 rbps=1048576 wbps=max riops=250 wiops=250\n")
+	if got := accountLimitStatus(root, uid, target, nil, nil); got.State != "unavailable" || got.Kernel != nil {
+		t.Fatalf("expected unavailable on asymmetric io.max: %+v", got)
 	}
 }

@@ -66,6 +66,20 @@ class ReadbackTests(unittest.TestCase):
         (self.dir/'memory.max').write_text('201326592')
         (self.dir/'pids.max').write_text('49'); self.reject()
 
+    def test_io_bandwidth_and_iops_readback(self):
+        (self.dir/'io.max').write_text('8:48 rbps=26214400 wbps=26214400 riops=250 wiops=250\n')
+        res = limits.verify_slice_config(self.unit, 75, 192, 48, 25, 250)
+        self.assertEqual(res['io_bandwidth_bytes'], 25 * 1048576)
+        self.assertEqual(res['io_iops_max'], 250)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            limits.verify_slice_config(self.unit, 75, 192, 48, 0, 0)
+        (self.dir/'io.max').write_text('8:48 rbps=max wbps=max riops=max wiops=max\n')
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            limits.verify_slice_config(self.unit, 75, 192, 48, 25, 0)
+        res_unlim = limits.verify_slice_config(self.unit, 75, 192, 48, 0, 0)
+        self.assertIsNone(res_unlim['io_bandwidth_bytes'])
+        self.assertIsNone(res_unlim['io_iops_max'])
+
 
 if __name__ == '__main__':
     unittest.main()

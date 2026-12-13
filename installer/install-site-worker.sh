@@ -8,7 +8,7 @@ release=$1
 [[ $release == /opt/hosting-panel/releases/0.7.0 && -d $release && ! -L $release && $(stat -c '%u:%g' "$release") == 0:0 && $(readlink -f /opt/hosting-panel/current) == "$release" ]] || exit 1
 bash "$ROOT/installer/ensure-account-registry.sh"
 install -d -m 0755 "$release/hosting-tools/installer/systemd" "$release/hosting-tools/panel-agent/drivers/nginx"
-for f in uninstall.sh operator-inventory.py ensure-account-registry.sh preview-sites.sh provision-preview-tls.sh site-create-request.py static-publish-request.py provision-hosting-home.py stage-hosting-layout.py switch-hosting-root.py batch-hosting-roots.py manage-mariadb.py mariadb-request.py apply-account-limits.py reconcile-account-limits.py account-request.py enable-account-php.py managed-domain-request.py check-account-storage.py home-files-request.py manage-backups.py; do
+for f in uninstall.sh operator-inventory.py ensure-account-registry.sh preview-sites.sh provision-preview-tls.sh site-create-request.py static-publish-request.py provision-hosting-home.py stage-hosting-layout.py switch-hosting-root.py batch-hosting-roots.py manage-mariadb.py mariadb-request.py apply-account-limits.py reconcile-account-limits.py account-request.py enable-account-php.py managed-domain-request.py check-account-storage.py home-files-request.py manage-backups.py terminate-hosting-account.py; do
     install -m 0644 "$ROOT/installer/$f" "$release/hosting-tools/installer/$f"
 done
 install -m 0644 "$ROOT/installer/systemd/bluecloude-preview-nginx.service" "$release/hosting-tools/installer/systemd/bluecloude-preview-nginx.service"

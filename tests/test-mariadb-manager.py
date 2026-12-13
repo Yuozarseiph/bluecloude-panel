@@ -90,6 +90,20 @@ class MariaDBManagerTest(unittest.TestCase):
             self.assertIn('DROP USER IF EXISTS', sql.call_args_list[-1].args[0])
             client.assert_not_called()
 
+    def test_lock_and_unlock_account_issue_account_lock_and_kill_connections(self):
+        with patch.object(mod.os, 'geteuid', return_value=0), patch.object(mod.sys, 'argv', ['manage-mariadb.py', 'lock_account', '7', '--db', '/nonexistent-test.db']), patch.object(mod.sys, 'stdout', io.StringIO()) as out, patch.object(mod, 'run_sql', side_effect=['bc_7_app\n', '', '42\n']) as sql, patch.object(mod.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, '', '')) as proc:
+            self.assertEqual(mod.main(), 0)
+            payload = json.loads(out.getvalue())
+            self.assertEqual(payload['locked_users'], ['bc_7_app'])
+            self.assertEqual(payload['killed_connections'], 1)
+            self.assertIn("ALTER USER IF EXISTS 'bc_7_app'@'localhost' ACCOUNT LOCK;", sql.call_args_list[1].args[0])
+            self.assertIn('KILL CONNECTION 42;', proc.call_args.kwargs['input'])
+        with patch.object(mod.os, 'geteuid', return_value=0), patch.object(mod.sys, 'argv', ['manage-mariadb.py', 'unlock_account', '7', '--db', '/nonexistent-test.db']), patch.object(mod.sys, 'stdout', io.StringIO()) as out, patch.object(mod, 'run_sql', side_effect=['bc_7_app\n', '']) as sql:
+            self.assertEqual(mod.main(), 0)
+            payload = json.loads(out.getvalue())
+            self.assertEqual(payload['unlocked_users'], ['bc_7_app'])
+            self.assertIn("ALTER USER IF EXISTS 'bc_7_app'@'127.0.0.1' ACCOUNT UNLOCK;", sql.call_args_list[1].args[0])
+
 
 if __name__ == "__main__":
     unittest.main()

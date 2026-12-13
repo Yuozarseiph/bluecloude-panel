@@ -43,13 +43,16 @@ var accountLifecycleSQL string
 //go:embed migrations/0011_php_settings.sql
 var phpSettingsSQL string
 
+//go:embed migrations/0012_io_and_lifecycle.sql
+var ioAndLifecycleSQL string
+
 type migration struct {
 	version int
 	source  string
 }
 
 func embeddedMigrations() []migration {
-	return []migration{{1, identitySQL}, {2, rolesSQL}, {3, hostingSQL}, {4, hostingLayoutsSQL}, {5, resourceLimitsSQL}, {6, diskQuotasSQL}, {7, databasesSQL}, {8, databaseStatesSQL}, {9, managedDomainsSQL}, {10, accountLifecycleSQL}, {11, phpSettingsSQL}}
+	return []migration{{1, identitySQL}, {2, rolesSQL}, {3, hostingSQL}, {4, hostingLayoutsSQL}, {5, resourceLimitsSQL}, {6, diskQuotasSQL}, {7, databasesSQL}, {8, databaseStatesSQL}, {9, managedDomainsSQL}, {10, accountLifecycleSQL}, {11, phpSettingsSQL}, {12, ioAndLifecycleSQL}}
 }
 
 // Canonical LF prevents Git checkout line endings from changing a checksum.

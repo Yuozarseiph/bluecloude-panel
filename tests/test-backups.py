@@ -295,6 +295,25 @@ with tempfile.TemporaryFile() as f:
             mod.account_dir(8)
         self.assertEqual(self.secret.read_bytes(), b'outside-secret')
 
+    def test_verify_download_and_restore_quota_precheck(self):
+        import sqlite3
+        created = mod.create_backup(7)
+        meta = mod.verify_download(7, created['backup_id'])
+        self.assertEqual(meta['filename'], f"bcacct-7-{created['backup_id']}.tar.gz")
+        self.assertEqual(meta['sha256'], created['sha256'])
+        tar_path = self.bdir / 'bcacct-7' / f"{created['backup_id']}.tar.gz"
+        tar_path.write_bytes(b'tampered')
+        with self.assertRaises(SystemExit):
+            mod.verify_download(7, created['backup_id'])
+        db_file = self.base / 'quota.sqlite3'
+        with sqlite3.connect(db_file) as db:
+            db.execute('CREATE TABLE hosting_accounts(user_id INTEGER PRIMARY KEY, disk_quota_mb INTEGER, inode_quota INTEGER)')
+            db.execute('INSERT INTO hosting_accounts VALUES(7, 1, 1)')
+        ti = tarfile.TarInfo('files/public_html/index.php')
+        ti.size = 10
+        with self.assertRaises(SystemExit):
+            mod.verify_restore_quota(7, [ti], db_path=db_file)
+
 
 if __name__ == "__main__":
     unittest.main()

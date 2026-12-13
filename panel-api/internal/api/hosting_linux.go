@@ -3,6 +3,7 @@
 package api
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -41,7 +42,7 @@ func beginHostingMutation(w http.ResponseWriter) *os.File {
 func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage.Session, token string) bool {
 	path := r.URL.Path
 	switch path {
-	case "/api/v1/admin/hosting/lifecycle", "/api/v1/admin/hosting/layout", "/api/v1/admin/hosting/plan", "/api/v1/admin/hosting", "/api/v1/admin/hosting/account", "/api/v1/admin/hosting/assign", "/api/v1/admin/hosting/package", "/api/v1/admin/hosting/package/delete", "/api/v1/account/sites", "/api/v1/admin/hosting/statistics", "/api/v1/account/statistics", "/api/v1/admin/hosting/databases", "/api/v1/account/databases", "/api/v1/admin/hosting/databases/create", "/api/v1/admin/hosting/databases/delete", "/api/v1/account/databases/create", "/api/v1/account/databases/delete", "/api/v1/admin/hosting/databases/rotate", "/api/v1/account/databases/rotate", "/api/v1/admin/hosting/databases/export", "/api/v1/account/databases/export", "/api/v1/admin/hosting/databases/import", "/api/v1/account/databases/import", "/api/v1/admin/hosting/php/enable", "/api/v1/account/php/enable", "/api/v1/admin/hosting/php/settings", "/api/v1/account/php/settings", "/api/v1/admin/hosting/php/reload", "/api/v1/account/php/reload", "/api/v1/admin/hosting/backups", "/api/v1/account/backups", "/api/v1/admin/hosting/backups/create", "/api/v1/account/backups/create", "/api/v1/admin/hosting/backups/restore", "/api/v1/account/backups/restore", "/api/v1/admin/hosting/backups/delete", "/api/v1/account/backups/delete":
+	case "/api/v1/admin/hosting/lifecycle", "/api/v1/admin/hosting/layout", "/api/v1/admin/hosting/plan", "/api/v1/admin/hosting", "/api/v1/admin/hosting/account", "/api/v1/admin/hosting/account/terminate", "/api/v1/admin/hosting/assign", "/api/v1/admin/hosting/package", "/api/v1/admin/hosting/package/delete", "/api/v1/account/sites", "/api/v1/admin/hosting/statistics", "/api/v1/account/statistics", "/api/v1/admin/hosting/databases", "/api/v1/account/databases", "/api/v1/admin/hosting/databases/create", "/api/v1/admin/hosting/databases/delete", "/api/v1/account/databases/create", "/api/v1/account/databases/delete", "/api/v1/admin/hosting/databases/rotate", "/api/v1/account/databases/rotate", "/api/v1/admin/hosting/databases/export", "/api/v1/account/databases/export", "/api/v1/admin/hosting/databases/import", "/api/v1/account/databases/import", "/api/v1/admin/hosting/php/enable", "/api/v1/account/php/enable", "/api/v1/admin/hosting/php/settings", "/api/v1/account/php/settings", "/api/v1/admin/hosting/php/reload", "/api/v1/account/php/reload", "/api/v1/admin/hosting/backups", "/api/v1/account/backups", "/api/v1/admin/hosting/backups/create", "/api/v1/account/backups/create", "/api/v1/admin/hosting/backups/restore", "/api/v1/account/backups/restore", "/api/v1/admin/hosting/backups/delete", "/api/v1/account/backups/delete", "/api/v1/admin/hosting/backups/download", "/api/v1/account/backups/download":
 	default:
 		return false
 	}
@@ -92,15 +93,123 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 			authStatus(w, 503, "hosting_result_unknown")
 			return true
 		}
+		if e = func() error {
+			lock := beginHostingMutation(w)
+			if lock == nil {
+				return errors.New("lock_aborted")
+			}
+			defer lock.Close()
+			needDBSync, dbAction, err := m.store.BeginAccountLifecycleSync(ctx, d, x.UserID, *x.Revision, x.Action, time.Now())
+			if err != nil {
+				return err
+			}
+			if needDBSync {
+				if _, werr := callMariaDBWorker(ctx, dbAction, x.UserID, ""); werr != nil {
+					authStatus(w, 503, "mariadb_unavailable")
+					return errors.New("handled")
+				}
+				if err = m.store.CompleteAccountDatabaseSync(ctx, x.UserID, time.Now()); err != nil {
+					authStatus(w, 503, "hosting_result_unknown")
+					return errors.New("handled")
+				}
+			}
+			return nil
+		}(); e != nil {
+			if e.Error() == "lock_aborted" || e.Error() == "handled" {
+				return true
+			}
+			return fail(e)
+		}
+		authStatus(w, 202, "pending")
+		return true
+	case "/api/v1/admin/hosting/account/terminate":
+		if !mutation(w, r, s) {
+			return true
+		}
+		var x *struct {
+			UserID       int64  `json:"user_id"`
+			ConfirmLogin string `json:"confirm_login"`
+		}
+		if !readJSON(w, r, &x) {
+			return true
+		}
+		if x == nil || x.UserID < 1 {
+			return fail(storage.ErrHostingInput)
+		}
+		confirmLogin, e := auth.NormalizeLogin(x.ConfirmLogin)
+		if e != nil {
+			return fail(storage.ErrHostingInput)
+		}
+		if info, err := os.Lstat(accountWorkerSocket); err != nil || info.Mode()&os.ModeSocket == 0 {
+			authStatus(w, 503, "hosting_result_unknown")
+			return true
+		}
+		select {
+		case m.siteSlots <- struct{}{}:
+			defer func() { <-m.siteSlots }()
+		default:
+			authStatus(w, 429, "hosting_busy")
+			return true
+		}
 		lock := beginHostingMutation(w)
 		if lock == nil {
 			return true
 		}
-		defer lock.Close()
-		if e = m.store.BeginAccountLifecycle(ctx, d, x.UserID, *x.Revision, x.Action, time.Now()); e != nil {
+		domains, dbs, e := m.store.PrepareAccountTermination(ctx, d, x.UserID, confirmLogin, time.Now())
+		lock.Close() // Domain and account teardown workers acquire the same lock independently.
+		if e != nil {
 			return fail(e)
 		}
-		authStatus(w, 202, "pending")
+		for _, dom := range domains {
+			wctx, cancel := context.WithTimeout(context.Background(), 108*time.Second)
+			workerErr := callManagedDomainWorker(wctx, dom.UserID, dom.Domain, dom.Generation)
+			cancel()
+			fctx, fcancel := context.WithTimeout(context.Background(), 5*time.Second)
+			fe := m.store.FinishManagedDomain(fctx, dom, workerErr == nil, time.Now())
+			fcancel()
+			if fe != nil {
+				authStatus(w, 503, "hosting_result_unknown")
+				return true
+			}
+			if workerErr != nil {
+				authStatus(w, 503, "domain_operation_failed")
+				return true
+			}
+		}
+		for _, db := range dbs {
+			parts := strings.SplitN(db.DBName, "_", 3)
+			if len(parts) != 3 {
+				authStatus(w, 503, "hosting_result_unknown")
+				return true
+			}
+			wctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			_, werr := callMariaDBWorker(wctx, "drop", x.UserID, parts[2])
+			cancel()
+			if werr != nil {
+				authStatus(w, 503, "mariadb_unavailable")
+				return true
+			}
+			fctx, fcancel := context.WithTimeout(context.Background(), 5*time.Second)
+			_, de := m.store.DeleteHostingDatabase(fctx, d, true, db.DBName, time.Now())
+			fcancel()
+			if de != nil {
+				return fail(de)
+			}
+		}
+		tctx, tcancel := context.WithTimeout(context.Background(), 108*time.Second)
+		terr := callAccountWorker(tctx, "terminate", x.UserID)
+		tcancel()
+		if terr != nil {
+			authStatus(w, 503, "account_terminate_failed")
+			return true
+		}
+		fctx, fcancel := context.WithTimeout(context.Background(), 5*time.Second)
+		fe := m.store.FinalizeAccountTermination(fctx, d, x.UserID, time.Now())
+		fcancel()
+		if fe != nil {
+			return fail(fe)
+		}
+		authStatus(w, 200, "ok")
 		return true
 	case "/api/v1/admin/hosting", "/api/v1/account/sites", "/api/v1/admin/hosting/statistics", "/api/v1/account/statistics":
 		if !requireMethod(w, r, http.MethodGet) {
@@ -151,7 +260,15 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 			}
 			targets := map[int64]runtimeAccountTarget{}
 			for _, a := range v.Accounts {
-				targets[a.UserID] = runtimeAccountTarget{CPUPercent: a.CPUQuotaPercent, MemoryMB: a.MemoryMaxMB, Tasks: a.TasksMax, OwnedSites: a.UsedSites, Transitioning: a.LifecycleState == "suspending" || a.LifecycleState == "resuming"}
+				targets[a.UserID] = runtimeAccountTarget{
+					CPUPercent:      a.CPUQuotaPercent,
+					MemoryMB:        a.MemoryMaxMB,
+					Tasks:           a.TasksMax,
+					IOBandwidthMBps: a.IOBandwidthMBps,
+					IOIOPSMax:       a.IOIOPSMax,
+					OwnedSites:      a.UsedSites,
+					Transitioning:   a.LifecycleState == "suspending" || a.LifecycleState == "resuming",
+				}
 			}
 			stats, e := collectRuntimeStats(ctx, "/sys/fs/cgroup", visible, ownerIDs, targets, 250*time.Millisecond)
 			if e != nil {
@@ -471,6 +588,14 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 			authStatus(w, 404, "not_found")
 			return true
 		}
+		operational, e := m.store.HostingAccountOperational(ctx, uid)
+		if e != nil {
+			return fail(e)
+		}
+		if !operational {
+			authStatus(w, 409, "account_conflict")
+			return true
+		}
 		if strings.HasSuffix(path, "/rotate") {
 			lock := beginHostingMutation(w)
 			if lock == nil {
@@ -557,6 +682,14 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 			authStatus(w, 404, "not_found")
 			return true
 		}
+		operational, e := m.store.HostingAccountOperational(ctx, uid)
+		if e != nil {
+			return fail(e)
+		}
+		if !operational {
+			authStatus(w, 409, "account_conflict")
+			return true
+		}
 		lock := beginHostingMutation(w)
 		if lock == nil {
 			return true
@@ -587,6 +720,8 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 			DiskQuotaMB     *int   `json:"disk_quota_mb"`
 			InodeQuota      *int   `json:"inode_quota"`
 			MaxDatabases    *int   `json:"max_databases"`
+			IOBandwidthMBps *int   `json:"io_bandwidth_mbps"`
+			IOIOPSMax       *int   `json:"io_iops_max"`
 		}
 		if !readJSON(w, r, &x) {
 			return true
@@ -622,6 +757,12 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 		if x.MaxDatabases != nil {
 			limits.MaxDatabases = *x.MaxDatabases
 		}
+		if x.IOBandwidthMBps != nil {
+			limits.IOBandwidthMBps = *x.IOBandwidthMBps
+		}
+		if x.IOIOPSMax != nil {
+			limits.IOIOPSMax = *x.IOIOPSMax
+		}
 		if e = m.store.PutHostingAccountPackageLimits(ctx, d, login, max, x.PackageName, limits, time.Now()); e != nil {
 			return fail(e)
 		}
@@ -651,6 +792,8 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 			DiskQuotaMB     *int   `json:"disk_quota_mb"`
 			InodeQuota      *int   `json:"inode_quota"`
 			MaxDatabases    *int   `json:"max_databases"`
+			IOBandwidthMBps *int   `json:"io_bandwidth_mbps"`
+			IOIOPSMax       *int   `json:"io_iops_max"`
 		}
 		if !readJSON(w, r, &x) {
 			return true
@@ -681,6 +824,12 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 		}
 		if x.MaxDatabases != nil {
 			limits.MaxDatabases = *x.MaxDatabases
+		}
+		if x.IOBandwidthMBps != nil {
+			limits.IOBandwidthMBps = *x.IOBandwidthMBps
+		}
+		if x.IOIOPSMax != nil {
+			limits.IOIOPSMax = *x.IOIOPSMax
 		}
 		if e = m.store.PutHostingPackageLimits(ctx, d, x.Name, max, limits, remove, time.Now()); e != nil {
 			return fail(e)
@@ -762,7 +911,7 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 		if e = m.store.AssignHostingSite(ctx, d, x.Domain, *x.UserID, time.Now()); e != nil {
 			return fail(e)
 		}
-	case "/api/v1/admin/hosting/backups", "/api/v1/account/backups", "/api/v1/admin/hosting/backups/create", "/api/v1/account/backups/create", "/api/v1/admin/hosting/backups/restore", "/api/v1/account/backups/restore", "/api/v1/admin/hosting/backups/delete", "/api/v1/account/backups/delete":
+	case "/api/v1/admin/hosting/backups", "/api/v1/account/backups", "/api/v1/admin/hosting/backups/create", "/api/v1/account/backups/create", "/api/v1/admin/hosting/backups/restore", "/api/v1/account/backups/restore", "/api/v1/admin/hosting/backups/delete", "/api/v1/account/backups/delete", "/api/v1/admin/hosting/backups/download", "/api/v1/account/backups/download":
 		return m.serveBackups(w, r, s, admin)
 	case "/api/v1/admin/hosting/php/settings", "/api/v1/account/php/settings", "/api/v1/admin/hosting/php/reload", "/api/v1/account/php/reload":
 		return m.servePHPSettings(w, r, s, admin, fail)

@@ -5,6 +5,7 @@ dedicated systemd Unix socket. Caller is the trusted panel API service.
 import json
 import os
 import signal
+import stat
 import subprocess
 import sys
 
@@ -24,7 +25,7 @@ def run_tool(script: str, args: list[str]) -> subprocess.CompletedProcess:
         text=True,
         cwd="/",
         env=env,
-        timeout=95 if script in ("managed-domain-request.py", "manage-backups.py") else 30,
+        timeout=95 if script in ("managed-domain-request.py", "manage-backups.py", "terminate-hosting-account.py") else 30,
     )
 
 
@@ -42,7 +43,7 @@ def main() -> None:
     action = req.get("action")
     account_id = req.get("account_id")
     if (
-        action not in ("provision", "limits", "remove_limits", "enable_php", "managed_domain", "php_settings", "php_reload", "backup_list", "backup_create", "backup_restore", "backup_delete")
+        action not in ("provision", "limits", "remove_limits", "enable_php", "managed_domain", "php_settings", "php_reload", "backup_list", "backup_create", "backup_restore", "backup_delete", "backup_download", "terminate")
         or not isinstance(account_id, int)
         or isinstance(account_id, bool)
         or account_id < 1
@@ -52,6 +53,48 @@ def main() -> None:
         return
 
     aid = str(account_id)
+    if action == "terminate":
+        res = run_tool("terminate-hosting-account.py", [aid])
+        if res.returncode != 0:
+            print(res.stderr, file=sys.stderr)
+            respond({"status": "error", "error": "account_terminate_failed"})
+            return
+        respond({"status": "ok", "action": "terminate", "account_id": account_id})
+        return
+    if action == "backup_download":
+        bid = req.get("backup_id")
+        if not isinstance(bid, str) or not bid or len(bid) > 32:
+            respond({"status": "error", "error": "invalid_request"})
+            return
+        res = run_tool("manage-backups.py", ["verify_download", aid, bid])
+        if res.returncode != 0:
+            print(res.stderr, file=sys.stderr)
+            err = "backup_not_found" if "not found" in res.stderr.lower() else "backup_download_failed"
+            respond({"status": "error", "error": err})
+            return
+        meta = json.loads(res.stdout)
+        archive_path = meta["archive_path"]
+        size_bytes = int(meta["size_bytes"])
+        fd = os.open(archive_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+        try:
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_uid != 0 or st.st_size != size_bytes:
+                respond({"status": "error", "error": "backup_download_failed"})
+                return
+            header = json.dumps({"status": "ok", "filename": meta["filename"], "size_bytes": size_bytes, "sha256": meta["sha256"]}) + "\n"
+            sys.stdout.buffer.write(header.encode("utf-8"))
+            sys.stdout.buffer.flush()
+            remaining = size_bytes
+            while remaining > 0:
+                chunk = os.read(fd, min(65536, remaining))
+                if not chunk:
+                    raise OSError("unexpected EOF streaming backup archive")
+                sys.stdout.buffer.write(chunk)
+                remaining -= len(chunk)
+            sys.stdout.buffer.flush()
+        finally:
+            os.close(fd)
+        return
     if action in ("backup_list", "backup_create", "backup_restore", "backup_delete"):
         sub = action.removeprefix("backup_")
         cmd_args = [sub, aid]

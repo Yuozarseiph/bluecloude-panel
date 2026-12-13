@@ -418,3 +418,69 @@ export function DatabasesPanel({
     </section>
   );
 }
+
+export function DatabasesPage({ session }: { session: Identity }) {
+  const admin = session.role === 'admin';
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [revision, setRevision] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+
+  useEffect(() => {
+    const c = new AbortController();
+    setLoading(true);
+    setLoadError('');
+    fetch(admin ? '/api/v1/admin/hosting' : '/api/v1/account/sites', {
+      credentials: 'same-origin',
+      cache: 'no-store',
+      signal: c.signal,
+    })
+      .then((r) => {
+        if (!r.ok) throw Error();
+        return r.json() as Promise<{ accounts?: Account[] }>;
+      })
+      .then((v) => {
+        if (!c.signal.aborted) {
+          setAccounts(Array.isArray(v.accounts) ? v.accounts : []);
+        }
+      })
+      .catch(() => {
+        if (!c.signal.aborted) setLoadError(t.hosting_load_error);
+      })
+      .finally(() => {
+        if (!c.signal.aborted) setLoading(false);
+      });
+    return () => c.abort();
+  }, [admin, revision, session.user_id]);
+
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-3xl font-semibold tracking-tight">{t.databases}</h1>
+          <p className="mt-2 text-sm text-muted">{t.databases_page_scope}</p>
+        </div>
+        <button type="button" className={secondaryClass} disabled={loading} onClick={() => setRevision((n) => n + 1)}>
+          {t.sites_refresh}
+        </button>
+      </div>
+      <div className="mt-4">
+        <Feedback error={loadError} />
+        {loading && <p role="status" className="text-sm text-muted">{t.sites_loading}</p>}
+      </div>
+      {!loading && !loadError && (!admin && accounts.length === 0 ? (
+        <section className="mt-6 rounded-xl border border-border bg-surface p-5">
+          <p className="text-sm text-muted">{t.hosting_no_account}</p>
+        </section>
+      ) : (
+        <DatabasesPanel
+          session={session}
+          admin={admin}
+          accounts={accounts}
+          revision={revision}
+          onChanged={() => setRevision((n) => n + 1)}
+        />
+      ))}
+    </>
+  );
+}

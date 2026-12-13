@@ -17,6 +17,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 
 RELEASE = '0.7.0'
@@ -520,10 +521,14 @@ def main():
         info = os.fstat(fd)
         if info.st_uid != 0 or not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_mode & 0o022:
             raise Conflict('unsafe hosting lock')
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError as err:
-            raise Conflict('hosting operation busy') from err
+        for attempt in range(30 if op in {'list', 'read'} else 1):
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError as err:
+                if op not in {'list', 'read'} or attempt == 29:
+                    raise Conflict('hosting operation busy') from err
+                time.sleep(0.1)
         if os.path.lexists(DOCS / '.root-batch-pending'):
             raise Conflict('document root recovery pending')
         for directory in ('preview-sites', 'preview-tls-conf'):

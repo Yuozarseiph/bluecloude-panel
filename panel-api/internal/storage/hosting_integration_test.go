@@ -233,4 +233,14 @@ func TestHostingPackages(t *testing.T) {
 	zeroDB := HostingResourceLimits{CPUQuotaPercent: 50, MemoryMaxMB: 128, TasksMax: 32, DiskQuotaMB: 1024, InodeQuota: 25000, MaxDatabases: 0}
 	check(s.PutHostingPackageLimits(ctx, d, "pro", 5, zeroDB, false, now), nil)
 	check(s.CreateHostingDatabase(ctx, ud, false, a, dbName, dbName, now), ErrHostingQuota)
+	// Block I/O and IOPS validation and propagation
+	badIOPS := HostingResourceLimits{CPUQuotaPercent: 50, MemoryMaxMB: 128, TasksMax: 32, DiskQuotaMB: 1024, InodeQuota: 25000, MaxDatabases: 2, IOBandwidthMBps: 25, IOIOPSMax: 5}
+	check(s.PutHostingPackageLimits(ctx, d, "pro", 5, badIOPS, false, now), ErrHostingInput)
+	withIO := HostingResourceLimits{CPUQuotaPercent: 50, MemoryMaxMB: 128, TasksMax: 32, DiskQuotaMB: 1024, InodeQuota: 25000, MaxDatabases: 2, IOBandwidthMBps: 50, IOIOPSMax: 500}
+	check(s.PutHostingPackageLimits(ctx, d, "pro", 5, withIO, false, now), nil)
+	v, e = s.HostingInventory(ctx, ud, false, now)
+	check(e, nil)
+	if len(v.Accounts) != 1 || v.Accounts[0].IOBandwidthMBps != 50 || v.Accounts[0].IOIOPSMax != 500 {
+		t.Fatalf("I/O limits not propagated: %+v", v.Accounts)
+	}
 }

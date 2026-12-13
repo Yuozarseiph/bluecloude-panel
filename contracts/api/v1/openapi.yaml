@@ -1215,7 +1215,7 @@ paths:
   /admin/hosting/lifecycle:
     post:
       operationId: changeHostingLifecycle
-      description: Administrator-only durable suspension, resumption or retry for native-only regular user accounts without databases. Revokes login and sessions; restores only the originally active domains. Queued work is not completion. Read lifecycle fields in hosting inventory. Legacy/database accounts are refused.
+      description: Administrator-only durable suspension, resumption or retry for native-only regular user accounts with managed domains or MariaDB databases. Revokes login and sessions, locks/unlocks MariaDB accounts (preserving credentials), and restores active domains. Queued work is not completion.
       security: [{sessionCookie: []}]
       parameters:
         - in: header
@@ -1243,6 +1243,33 @@ paths:
         '409': {description: Stale revision, unsupported resources or account transition conflict}
         '429': {description: Hosting busy}
         '503': {description: Worker unavailable or result unknown}
+  /admin/hosting/account/terminate:
+    post:
+      operationId: terminateHostingAccount
+      description: Administrator-only coordinated termination of a native hosting account. Requires confirm_login match; removes managed domains, MariaDB databases/users, PHP-FPM service/config, Nginx mount drop-in, cgroup slice, Linux user/group, /home directory, and backups while retaining audit history and disabled panel login record.
+      security: [{sessionCookie: []}]
+      parameters:
+        - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id, confirm_login]
+              additionalProperties: false
+              properties:
+                user_id: {type: integer, format: int64, minimum: 1, maximum: 999999999}
+                confirm_login: {type: string, minLength: 3, maxLength: 64}
+      responses:
+        '200': {description: Hosting account and Linux artifacts removed}
+        '400': {description: Invalid user_id or confirmation username mismatch}
+        '401': {description: Authentication required}
+        '403': {description: Administrator, self-target forbidden, or CSRF denied}
+        '404': {description: Account not found}
+        '409': {description: Active lifecycle transition or unsupported legacy resources remain}
+        '429': {description: Hosting busy}
+        '503': {description: Domain, database, or OS termination worker failed}
   /admin/hosting/account:
     post:
       operationId: configureHostingAccount
@@ -1267,6 +1294,14 @@ paths:
                 login: {type: string, minLength: 3, maxLength: 64}
                 max_sites: {type: integer, minimum: 0, maximum: 100}
                 package_name: {type: string, pattern: '^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$'}
+                cpu_quota_percent: {type: integer, minimum: 10, maximum: 800}
+                memory_max_mb: {type: integer, minimum: 32, maximum: 65536}
+                tasks_max: {type: integer, minimum: 8, maximum: 4096}
+                disk_quota_mb: {type: integer, minimum: 64, maximum: 1048576}
+                inode_quota: {type: integer, minimum: 500, maximum: 10000000}
+                max_databases: {type: integer, minimum: 0, maximum: 100}
+                io_bandwidth_mbps: {type: integer, minimum: 0, maximum: 10240}
+                io_iops_max: {type: integer, minimum: 0, maximum: 1000000}
       responses:
         '200': {description: Saved or removed}
         '400': {description: Invalid request}
@@ -1293,6 +1328,14 @@ paths:
               properties:
                 name: {type: string, pattern: '^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$'}
                 max_sites: {type: integer, minimum: 1, maximum: 100}
+                cpu_quota_percent: {type: integer, minimum: 10, maximum: 800}
+                memory_max_mb: {type: integer, minimum: 32, maximum: 65536}
+                tasks_max: {type: integer, minimum: 8, maximum: 4096}
+                disk_quota_mb: {type: integer, minimum: 64, maximum: 1048576}
+                inode_quota: {type: integer, minimum: 500, maximum: 10000000}
+                max_databases: {type: integer, minimum: 0, maximum: 100}
+                io_bandwidth_mbps: {type: integer, minimum: 0, maximum: 10240}
+                io_iops_max: {type: integer, minimum: 0, maximum: 1000000}
       responses:
         '200': {description: Saved}
         '400': {description: Invalid request}
@@ -1561,7 +1604,7 @@ components:
         inodes_used: {type: integer, format: int64, minimum: 1}
         disk_quota_bytes: {type: integer, format: int64, minimum: 0}
         inode_quota: {type: integer, minimum: 0}
-        kernel_quota_enforced: {type: boolean, enum: [false]}
+        kernel_quota_enforced: {type: boolean}
     ManagedDomain:
       type: object
       required: [domain, user_id, relative_root, primary, mode, suspended, operation, generation, state]
@@ -1709,11 +1752,13 @@ components:
     AccountRuntimeCaps:
       type: object
       additionalProperties: false
-      required: [cpu_percent, memory_bytes, tasks]
+      required: [cpu_percent, memory_bytes, tasks, io_bandwidth_bytes, io_iops_max]
       properties:
         cpu_percent: {type: number, nullable: true, minimum: 0}
         memory_bytes: {type: integer, format: int64, nullable: true, minimum: 0}
         tasks: {type: integer, format: int64, nullable: true, minimum: 0}
+        io_bandwidth_bytes: {type: integer, format: int64, nullable: true, minimum: 0}
+        io_iops_max: {type: integer, format: int64, nullable: true, minimum: 0}
     RuntimeValues:
       type: object
       description: Present only for active samples. Null limits mean no local cgroup cap; ancestor constraints may still apply.
@@ -1929,3 +1974,19 @@ components:
       responses:
         "200":
           description: Delete result
+  /api/v1/admin/hosting/backups/download:
+    post:
+      summary: Stream SHA-256-verified backup archive download for an account
+      responses:
+        "200":
+          description: gzip tar backup archive stream with X-Backup-SHA256 header
+        "404":
+          description: Backup not found
+  /api/v1/account/backups/download:
+    post:
+      summary: Stream SHA-256-verified backup archive download for own account
+      responses:
+        "200":
+          description: gzip tar backup archive stream with X-Backup-SHA256 header
+        "404":
+          description: Backup not found

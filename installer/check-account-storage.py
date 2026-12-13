@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 import pathlib
+import shutil
 import sqlite3
 import stat
 import subprocess
@@ -51,6 +52,39 @@ def detect_fs_quota_support(path: pathlib.Path) -> bool:
         return False
     opts = {o.split("=")[0].strip() for o in res.stdout.strip().split(",") if o.strip()}
     return bool(opts & {"usrquota", "usrjquota", "grpquota", "prjquota", "quota"})
+
+
+def verify_kernel_user_quota(path: pathlib.Path, account_id: int) -> bool:
+    res = subprocess.run(
+        ["findmnt", "-no", "TARGET,OPTIONS", "-T", str(path)],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if res.returncode != 0 or not res.stdout.strip():
+        return False
+    parts = res.stdout.strip().split(None, 1)
+    target = parts[0]
+    opts = {o.split("=")[0].strip() for o in (parts[1] if len(parts) > 1 else "").split(",") if o.strip()}
+    if not (opts & {"usrquota", "usrjquota", "quota"}):
+        return False
+    quotaon = shutil.which("quotaon") or ("/usr/sbin/quotaon" if pathlib.Path("/usr/sbin/quotaon").is_file() else "")
+    if not quotaon:
+        return False
+    qcheck = subprocess.run([quotaon, "-pu", target], check=False, capture_output=True, text=True)
+    if qcheck.returncode != 0 and "is on" not in (qcheck.stdout + qcheck.stderr):
+        return False
+    repquota = shutil.which("repquota") or ("/usr/sbin/repquota" if pathlib.Path("/usr/sbin/repquota").is_file() else "")
+    if not repquota:
+        return False
+    rep = subprocess.run([repquota, "-u", "-O", "csv", target], check=False, capture_output=True, text=True)
+    if rep.returncode == 0 and f"bcacct-{account_id}" in rep.stdout:
+        return True
+    quota_cmd = shutil.which("quota") or ("/usr/bin/quota" if pathlib.Path("/usr/bin/quota").is_file() else "")
+    if quota_cmd:
+        q = subprocess.run([quota_cmd, "-u", f"bcacct-{account_id}"], check=False, capture_output=True, text=True)
+        return q.returncode in (0, 1) and target in q.stdout
+    return False
 
 
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -160,8 +194,7 @@ def main() -> int:
                 "over_disk_quota": allocated > disk_quota_bytes,
                 "over_inode_quota": inodes > inode_quota,
                 "filesystem_quota_option_present": detect_fs_quota_support(home),
-                # No per-account kernel quota is installed or read back yet.
-                "kernel_quota_enforced": False,
+                "kernel_quota_enforced": verify_kernel_user_quota(home, args.account_id),
             }
         )
     )

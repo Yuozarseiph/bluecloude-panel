@@ -88,11 +88,59 @@ def check_account_quota(db_path: pathlib.Path, account_id: int) -> None:
         die(f"Database quota reached ({used_dbs}/{max_dbs}) for account {account_id}.")
 
 
+def list_account_db_users(db_path: pathlib.Path, account_id: int, active_only: bool = False) -> list[str]:
+    users: set[str] = set()
+    pattern = rf"^bc_{account_id}_[a-z0-9][a-z0-9_]{{0,19}}$"
+    out = run_sql(
+        f"SELECT User FROM mysql.user WHERE User LIKE 'bc\\_{account_id}\\_%' "
+        "AND Host IN ('localhost', '127.0.0.1') GROUP BY User;\n"
+    )
+    mysql_users = {line.strip() for line in out.splitlines() if line.strip() and len(line.strip()) <= 32 and re.fullmatch(pattern, line.strip())}
+    sqlite_users: set[str] | None = None
+    if db_path.is_file() and not db_path.is_symlink():
+        uri = db_path.resolve().as_uri() + "?mode=ro"
+        with sqlite3.connect(uri, uri=True) as conn:
+            has_tbl = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='hosting_databases'").fetchone()
+            if has_tbl:
+                sql = "SELECT db_user FROM hosting_databases WHERE user_id = ?"
+                if active_only:
+                    sql += " AND state = 'active'"
+                rows = conn.execute(sql + " ORDER BY db_user", (account_id,)).fetchall()
+                sqlite_users = {r[0] for r in rows if isinstance(r[0], str) and len(r[0]) <= 32 and re.fullmatch(pattern, r[0])}
+    if active_only:
+        users = sqlite_users if sqlite_users is not None else mysql_users
+    else:
+        users = mysql_users | (sqlite_users or set())
+    return sorted(users)
+
+
+def kill_account_connections(account_id: int) -> int:
+    pid_out = run_sql(
+        f"SELECT ID FROM information_schema.processlist WHERE USER LIKE 'bc\\_{account_id}\\_%';\n"
+    )
+    killed = 0
+    for line in pid_out.splitlines():
+        raw_id = line.strip()
+        if not raw_id.isdigit():
+            continue
+        res = subprocess.run(
+            ["mariadb", *ADMIN_OPTIONS, "--batch", "--skip-column-names"],
+            input=f"KILL CONNECTION {int(raw_id)};\n",
+            text=True,
+            capture_output=True,
+            check=False,
+        )
+        if res.returncode != 0 and "1094" not in res.stderr and "Unknown thread id" not in res.stderr:
+            die(f"MariaDB KILL CONNECTION failed (exit {res.returncode}).")
+        killed += 1
+    return killed
+
+
 def main() -> int:
     if os.geteuid() != 0:
         die("Run as root.")
     parser = argparse.ArgumentParser(description="Manage isolated per-account MariaDB databases.")
-    parser.add_argument("action", choices=("create", "drop", "rotate", "sizes", "export", "import"))
+    parser.add_argument("action", choices=("create", "drop", "rotate", "sizes", "export", "import", "lock_account", "unlock_account"))
     parser.add_argument("account_id", type=int)
     parser.add_argument("suffix", nargs="?", default="")
     parser.add_argument("--db", type=pathlib.Path, default=DEFAULT_DB)
@@ -109,6 +157,26 @@ def main() -> int:
         )
         out = run_sql(sql)
         print(json.dumps({"sizes": parse_sizes_output(out)}))
+        return 0
+
+    if args.action in ("lock_account", "unlock_account"):
+        if args.account_id < 1 or args.account_id > 999999999:
+            die("Account ID must be a positive integer.")
+        active_only = args.action == "unlock_account"
+        users = list_account_db_users(args.db, args.account_id, active_only=active_only)
+        mode = "ACCOUNT LOCK" if args.action == "lock_account" else "ACCOUNT UNLOCK"
+        if users:
+            stmts = []
+            for u in users:
+                stmts.append(f"ALTER USER IF EXISTS '{u}'@'localhost' {mode};")
+                stmts.append(f"ALTER USER IF EXISTS '{u}'@'127.0.0.1' {mode};")
+            stmts.append("FLUSH PRIVILEGES;\n")
+            run_sql("\n".join(stmts))
+        if args.action == "lock_account":
+            killed = kill_account_connections(args.account_id)
+            print(json.dumps({"account_id": args.account_id, "locked_users": users, "killed_connections": killed}))
+        else:
+            print(json.dumps({"account_id": args.account_id, "unlocked_users": users}))
         return 0
 
     if args.account_id < 1 or args.account_id > 999999999:

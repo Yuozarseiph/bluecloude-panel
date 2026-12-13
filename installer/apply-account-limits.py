@@ -5,6 +5,8 @@ import hashlib
 import json
 import os
 import pathlib
+import pwd
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -14,6 +16,8 @@ DEFAULT_DB = pathlib.Path("/var/lib/hosting-panel/panel.sqlite3")
 PHP_REGISTRY = pathlib.Path("/etc/hosting-panel/preview-php-enabled")
 SYSTEMD_DIR = pathlib.Path("/etc/systemd/system")
 CGROUP_ROOT = pathlib.Path("/sys/fs/cgroup")
+HOMES_ROOT = pathlib.Path("/home")
+SUPPORTS_IO_LIMITS = True
 
 
 def die(msg: str) -> None:
@@ -41,6 +45,115 @@ def read_account_limits(db_path: pathlib.Path, account_id: int, native_resume: b
     if not (10 <= cpu <= 800 and 32 <= mem_mb <= 65536 and 8 <= tasks <= 4096):
         die(f"Account {account_id} limits out of bounds: cpu={cpu} mem={mem_mb} tasks={tasks}")
     return int(cpu), int(mem_mb), int(tasks)
+
+
+def read_account_extra_limits(db_path: pathlib.Path, account_id: int) -> tuple[int, int, int, int]:
+    if not db_path.is_file() or db_path.is_symlink():
+        die(f"Invalid SQLite database path: {db_path}")
+    uri = db_path.resolve().as_uri() + "?mode=ro"
+    with sqlite3.connect(uri, uri=True) as conn:
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(hosting_accounts)").fetchall()}
+        io_bw_col = "io_bandwidth_mbps" if "io_bandwidth_mbps" in cols else "0"
+        io_iops_col = "io_iops_max" if "io_iops_max" in cols else "0"
+        disk_col = "disk_quota_mb" if "disk_quota_mb" in cols else "1024"
+        inode_col = "inode_quota" if "inode_quota" in cols else "25000"
+        row = conn.execute(
+            f"SELECT {io_bw_col}, {io_iops_col}, {disk_col}, {inode_col} FROM hosting_accounts WHERE user_id = ?",
+            (account_id,),
+        ).fetchone()
+    if row is None:
+        die(f"Hosting account {account_id} not found.")
+    io_mbps, io_iops, disk_mb, inode_quota = (int(v) for v in row)
+    if not (0 <= io_mbps <= 10240 and (io_iops == 0 or 10 <= io_iops <= 1000000)):
+        die(f"Account {account_id} I/O limits out of bounds: io_mbps={io_mbps} io_iops={io_iops}")
+    return io_mbps, io_iops, disk_mb, inode_quota
+
+
+def _home_quota_mount() -> tuple[str, bool]:
+    res = subprocess.run(["findmnt", "-no", "TARGET,OPTIONS", "-T", str(HOMES_ROOT)], check=False, capture_output=True, text=True)
+    if res.returncode != 0 or not res.stdout.strip():
+        return "", False
+    parts = res.stdout.strip().split(None, 1)
+    target = parts[0]
+    opts = {o.split("=")[0].strip() for o in (parts[1] if len(parts) > 1 else "").split(",") if o.strip()}
+    if not (opts & {"usrquota", "usrjquota", "quota"}):
+        return target, False
+    quotaon = shutil.which("quotaon") or ("/usr/sbin/quotaon" if pathlib.Path("/usr/sbin/quotaon").is_file() else "")
+    if not quotaon:
+        return target, False
+    qcheck = subprocess.run([quotaon, "-pu", target], check=False, capture_output=True, text=True)
+    return target, (qcheck.returncode == 0 or "is on" in (qcheck.stdout + qcheck.stderr))
+
+
+def apply_filesystem_quota(account_id: int, disk_mb: int, inode_quota: int) -> bool:
+    acct = f"bcacct-{account_id}"
+    home = HOMES_ROOT / acct
+    if not home.is_dir() or home.is_symlink():
+        return False
+    try:
+        pw = pwd.getpwnam(acct)
+    except KeyError:
+        return False
+    if pw.pw_uid < 1000:
+        return False
+    target, active = _home_quota_mount()
+    if not active or not target:
+        return False
+    setquota = shutil.which("setquota") or ("/usr/sbin/setquota" if pathlib.Path("/usr/sbin/setquota").is_file() else "")
+    if not setquota:
+        return False
+    kb = str(disk_mb * 1024)
+    inodes = str(inode_quota)
+    res = subprocess.run([setquota, "-u", acct, kb, kb, inodes, inodes, target], check=False, capture_output=True, text=True)
+    return res.returncode == 0
+
+
+def reset_kernel_io_max_if_unlimited(unit: str, io_mbps: int, io_iops: int) -> None:
+    if io_mbps > 0 and io_iops > 0:
+        return
+    io_max = CGROUP_ROOT / "bluecloude.slice" / "bluecloude-acct.slice" / unit / "io.max"
+    if not io_max.is_file() or io_max.is_symlink():
+        return
+    for line in io_max.read_text(encoding="utf-8").splitlines():
+        fields = line.split()
+        if not fields or ":" not in fields[0]:
+            continue
+        dev = fields[0]
+        vals = dict(item.split("=", 1) for item in fields[1:] if "=" in item)
+        need_bps = io_mbps == 0 and (vals.get("rbps") != "max" or vals.get("wbps") != "max")
+        need_iops = io_iops == 0 and (vals.get("riops") != "max" or vals.get("wiops") != "max")
+        if not need_bps and not need_iops:
+            continue
+        want_rbps = "max" if io_mbps == 0 else vals.get("rbps", "max")
+        want_wbps = "max" if io_mbps == 0 else vals.get("wbps", "max")
+        want_riops = "max" if io_iops == 0 else vals.get("riops", "max")
+        want_wiops = "max" if io_iops == 0 else vals.get("wiops", "max")
+        io_max.write_text(
+            f"{dev} rbps={want_rbps} wbps={want_wbps} riops={want_riops} wiops={want_wiops}\n",
+            encoding="utf-8",
+        )
+
+
+def parse_io_max(raw: str) -> list[dict[str, str]]:
+    rows = []
+    for line in raw.splitlines():
+        fields = line.split()
+        if not fields:
+            continue
+        maj_min = fields[0].split(":")
+        if len(maj_min) != 2 or not all(p.isdigit() for p in maj_min):
+            raise ValueError(f"Malformed io.max device: {fields[0]!r}")
+        vals: dict[str, str] = {}
+        for item in fields[1:]:
+            if "=" not in item:
+                raise ValueError(f"Malformed io.max token: {item!r}")
+            k, v = item.split("=", 1)
+            vals[k] = v
+        for key in ("rbps", "wbps", "riops", "wiops"):
+            if key not in vals or (vals[key] != "max" and not vals[key].isdigit()):
+                raise ValueError(f"Malformed io.max {key}: {vals.get(key)!r}")
+        rows.append(vals)
+    return rows
 
 
 def slice_name(account_id: int) -> str:
@@ -120,7 +233,7 @@ def run(cmd: list[str]) -> None:
         die(f"Command failed ({' '.join(cmd)}): {res.stderr.strip() or res.stdout.strip()}")
 
 
-def verify_slice_config(unit: str, cpu: int, mem_mb: int, tasks: int) -> dict:
+def verify_slice_config(unit: str, cpu: int, mem_mb: int, tasks: int, io_mbps: int = 0, io_iops: int = 0) -> dict:
     res = subprocess.run(
         [
             "systemctl",
@@ -154,13 +267,14 @@ def verify_slice_config(unit: str, cpu: int, mem_mb: int, tasks: int) -> dict:
         die(f"Slice TasksMax mismatch: got {props.get('TasksMax')!r}, expected {tasks}")
 
     # A configured unit is not proof of enforcement. The expected hierarchy
-    # must exist and all three controllers must report the requested caps.
+    # must exist and all controllers must report the requested caps.
     expected_group = f"/bluecloude.slice/bluecloude-acct.slice/{unit}"
     if props.get("ControlGroup") != expected_group:
         die("Account slice ControlGroup missing or unexpected")
     cg = CGROUP_ROOT / expected_group.lstrip("/")
     if not cg.is_dir() or cg.is_symlink():
         die("Account kernel cgroup unavailable")
+    expected_io_bps = io_mbps * 1048576
     try:
         cpu_raw = (cg / "cpu.max").read_text(encoding="utf-8").split()
         if len(cpu_raw) != 2 or cpu_raw[0] == "max":
@@ -174,6 +288,27 @@ def verify_slice_config(unit: str, cpu: int, mem_mb: int, tasks: int) -> dict:
         pids_raw = (cg / "pids.max").read_text(encoding="utf-8").strip()
         if pids_raw == "max" or int(pids_raw) != tasks:
             die("Kernel pids.max mismatch")
+        io_max_path = cg / "io.max"
+        if io_mbps > 0 or io_iops > 0:
+            if not io_max_path.is_file() or io_max_path.is_symlink():
+                die("Kernel io.max unavailable")
+            rows = parse_io_max(io_max_path.read_text(encoding="utf-8"))
+            if not rows:
+                die("Kernel io.max has no configured block device limits")
+            if io_mbps > 0:
+                if not any(row["rbps"] != "max" and row["wbps"] != "max" and int(row["rbps"]) == expected_io_bps and int(row["wbps"]) == expected_io_bps for row in rows):
+                    die("Kernel io.max bandwidth mismatch")
+            elif any(row["rbps"] != "max" or row["wbps"] != "max" for row in rows):
+                die("Kernel io.max bandwidth expected unlimited")
+            if io_iops > 0:
+                if not any(row["riops"] != "max" and row["wiops"] != "max" and int(row["riops"]) == io_iops and int(row["wiops"]) == io_iops for row in rows):
+                    die("Kernel io.max IOPS mismatch")
+            elif any(row["riops"] != "max" or row["wiops"] != "max" for row in rows):
+                die("Kernel io.max IOPS expected unlimited")
+        elif io_max_path.is_file() and not io_max_path.is_symlink():
+            for row in parse_io_max(io_max_path.read_text(encoding="utf-8")):
+                if any(row[k] != "max" for k in ("rbps", "wbps", "riops", "wiops")):
+                    die("Kernel io.max expected unlimited")
     except (OSError, ValueError) as exc:
         die(f"Account kernel limit readback failed: {exc}")
 
@@ -183,6 +318,8 @@ def verify_slice_config(unit: str, cpu: int, mem_mb: int, tasks: int) -> dict:
         "cpu_quota_percent": cpu,
         "memory_max_bytes": expected_mem,
         "tasks_max": tasks,
+        "io_bandwidth_bytes": expected_io_bps if io_mbps > 0 else None,
+        "io_iops_max": io_iops if io_iops > 0 else None,
     }
 
 
@@ -213,6 +350,13 @@ def main() -> int:
         return 0
 
     cpu, mem_mb, tasks = read_account_limits(args.db, args.account_id, args.native_resume)
+    io_mbps, io_iops, disk_mb, inode_quota = read_account_extra_limits(args.db, args.account_id)
+    io_lines = ""
+    if io_mbps > 0:
+        io_bytes = io_mbps * 1048576
+        io_lines += f"IOReadBandwidthMax=/home {io_bytes}\nIOWriteBandwidthMax=/home {io_bytes}\n"
+    if io_iops > 0:
+        io_lines += f"IOReadIOPSMax=/home {io_iops}\nIOWriteIOPSMax=/home {io_iops}\n"
     content = (
         "[Unit]\n"
         f"Description=BlueCloude hosting account resource slice (bcacct-{args.account_id})\n"
@@ -225,6 +369,7 @@ def main() -> int:
         "TasksAccounting=yes\n"
         f"TasksMax={tasks}\n"
         "IOAccounting=yes\n"
+        + io_lines
     )
     fd, tmp_name = tempfile.mkstemp(prefix=f".{unit}.", dir=str(SYSTEMD_DIR))
     try:
@@ -238,9 +383,11 @@ def main() -> int:
 
     run(["systemctl", "daemon-reload"])
     run(["systemctl", "start", unit])
+    reset_kernel_io_max_if_unlimited(unit, io_mbps, io_iops)
     attached = attach_php_units(unit, read_owned_php_units(args.db, args.account_id))
-    verified = verify_slice_config(unit, cpu, mem_mb, tasks)
+    verified = verify_slice_config(unit, cpu, mem_mb, tasks, io_mbps, io_iops)
     verified["attached_php_units"] = attached
+    verified["kernel_quota_enforced"] = apply_filesystem_quota(args.account_id, disk_mb, inode_quota)
     print(json.dumps(verified))
     return 0
 

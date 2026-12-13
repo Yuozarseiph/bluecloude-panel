@@ -139,9 +139,9 @@ with sqlite3.connect(root/'var/lib/hosting-panel/panel.sqlite3') as c:
         self.assertEqual((self.release/'contracts/agent/v1/keep').read_text(),'old agent contract')
         self.assertEqual(self.unit.read_text(),'new unit')
         with sqlite3.connect(self.db) as c:
-            self.assertEqual(c.execute('select max(version) from schema_migrations').fetchone(),(11,))
+            self.assertEqual(c.execute('select max(version) from schema_migrations').fetchone(),(12,))
             self.assertEqual(c.execute('select value from fixture').fetchone(),('retained',))
-        self.assertEqual((self.manifest/'schema-version').read_text().strip(),'11')
+        self.assertEqual((self.manifest/'schema-version').read_text().strip(),'12')
         self.assertEqual((self.manifest/'refresh-backup/panel.sqlite3').read_bytes(),self.original_db)
         self.assertEqual((self.manifest/'refresh-backup').stat().st_mode & 0o777,0o700)
         self.assertEqual((self.manifest/'migration-backup/panel.sqlite3').read_bytes(),b'old migration backup')
@@ -155,7 +155,7 @@ with sqlite3.connect(root/'var/lib/hosting-panel/panel.sqlite3') as c:
 
     def upgrade_fixture(self):
         subprocess.run(['python3',str(self.root/'migrate.py')],env=self.env,check=True)
-        (self.manifest/'schema-version').write_text('11\n')
+        (self.manifest/'schema-version').write_text('12\n')
         self.original_db=self.db.read_bytes()
 
     def test_same_schema_refresh(self):
@@ -168,7 +168,7 @@ with sqlite3.connect(root/'var/lib/hosting-panel/panel.sqlite3') as c:
         self.assertIn('Automatic recovery incomplete',result.stderr)
         self.assertEqual((self.manifest/'git-commit').read_text().strip(),NEW)
         self.assertFalse((self.root/'api-active').exists())
-        with sqlite3.connect(self.db) as c: self.assertEqual(c.execute('select max(version) from schema_migrations').fetchone(),(11,))
+        with sqlite3.connect(self.db) as c: self.assertEqual(c.execute('select max(version) from schema_migrations').fetchone(),(12,))
         self.assertEqual((self.manifest/'refresh-backup/panel.sqlite3').read_bytes(),self.original_db)
 
     def test_auth_failure_rolls_back_artifacts(self):

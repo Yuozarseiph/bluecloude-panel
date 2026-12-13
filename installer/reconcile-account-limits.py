@@ -30,9 +30,11 @@ def load_applier():
     return mod
 
 
-def active_accounts(db_path: pathlib.Path) -> list[tuple[int, int, int, int]]:
+def active_accounts(db_path: pathlib.Path) -> list[tuple[int, ...]]:
     uri = db_path.resolve().as_uri() + "?mode=ro"
     with sqlite3.connect(uri, uri=True) as conn:
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(hosting_accounts)").fetchall()}
+        has_io = "io_bandwidth_mbps" in cols and "io_iops_max" in cols
         has_lifecycle = conn.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='hosting_account_lifecycle'"
         ).fetchone()
@@ -40,18 +42,24 @@ def active_accounts(db_path: pathlib.Path) -> list[tuple[int, int, int, int]]:
             " AND NOT EXISTS(SELECT 1 FROM hosting_account_lifecycle l WHERE l.user_id=h.user_id AND l.phase<>'active')"
             if has_lifecycle else ""
         )
+        select_cols = "h.user_id, h.cpu_quota_percent, h.memory_max_mb, h.tasks_max"
+        if has_io:
+            select_cols += ", h.io_bandwidth_mbps, h.io_iops_max"
         return [tuple(map(int, r)) for r in conn.execute(
-            "SELECT h.user_id, h.cpu_quota_percent, h.memory_max_mb, h.tasks_max "
+            f"SELECT {select_cols} "
             "FROM hosting_accounts h JOIN users u ON u.id=h.user_id WHERE u.enabled=1" + lifecycle +
             " ORDER BY h.user_id"
         ).fetchall()]
 
 
-def in_sync(applier, account_id: int, cpu: int, mem_mb: int, tasks: int) -> bool:
+def in_sync(applier, account_id: int, *limits: int) -> bool:
     # verify_slice_config raises SystemExit (via die) on any mismatch or missing controller.
     try:
         with contextlib.redirect_stderr(io.StringIO()):
-            applier.verify_slice_config(applier.slice_name(account_id), cpu, mem_mb, tasks)
+            if len(limits) == 5 and getattr(applier, "SUPPORTS_IO_LIMITS", False):
+                applier.verify_slice_config(applier.slice_name(account_id), *limits)
+            else:
+                applier.verify_slice_config(applier.slice_name(account_id), *limits[:3])
         return True
     except SystemExit:
         return False
@@ -71,9 +79,9 @@ def reconcile(db_path: pathlib.Path, applier, apply_cmd, lock_fn=None) -> dict:
     if lock_fn is None:
         lock_fn = contextlib.nullcontext
     report = {"checked": 0, "in_sync": [], "reapplied": [], "busy": [], "failed": []}
-    for account_id, cpu, mem_mb, tasks in active_accounts(db_path):
+    for account_id, *limits in active_accounts(db_path):
         report["checked"] += 1
-        if in_sync(applier, account_id, cpu, mem_mb, tasks):
+        if in_sync(applier, account_id, *limits):
             report["in_sync"].append(account_id)
             continue
         try:
