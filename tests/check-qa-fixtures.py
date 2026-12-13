@@ -59,7 +59,7 @@ def check(kind, ids=None):
             prefix = f'bc_{aid}_'
             sql = (f"SELECT SCHEMA_NAME FROM information_schema.SCHEMATA WHERE LEFT(SCHEMA_NAME,{len(prefix)})='{prefix}';"
                    f"SELECT User FROM mysql.user WHERE LEFT(User,{len(prefix)})='{prefix}';")
-            result = subprocess.run(['/usr/bin/mariadb', '--no-defaults', '--protocol=socket', '--batch', '--skip-column-names', '-e', sql],
+            result = subprocess.run(['/usr/bin/mariadb', '--no-defaults', '--protocol=socket', '--socket=/run/mysqld/mysqld.sock', '--user=root', '--batch', '--skip-column-names', '-e', sql],
                                     capture_output=True, text=True, timeout=20, check=True)
             if result.stdout.strip():
                 raise Collision(f'QA ID {aid} already has MariaDB objects')

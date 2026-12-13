@@ -16,6 +16,8 @@ DEFAULT_DB = pathlib.Path("/var/lib/hosting-panel/panel.sqlite3")
 SUFFIX_RE = re.compile(r"^[a-z0-9][a-z0-9_]{0,19}$")
 IDENT_RE = re.compile(r"^bc_[0-9]+_[a-z0-9_]{1,20}$")
 MAX_EXPORT_BYTES = 16 * 1024 * 1024
+SOCKET = '/run/mysqld/mysqld.sock'
+ADMIN_OPTIONS = ['--no-defaults', '--protocol=socket', f'--socket={SOCKET}', '--user=root']
 
 
 def generate_password() -> str:
@@ -39,7 +41,7 @@ def die(msg: str) -> None:
 
 def run_sql(sql: str) -> str:
     res = subprocess.run(
-        ["mariadb", "--batch", "--skip-column-names"],
+        ["mariadb", *ADMIN_OPTIONS, "--batch", "--skip-column-names"],
         input=sql,
         text=True,
         capture_output=True,
@@ -48,6 +50,22 @@ def run_sql(sql: str) -> str:
     if res.returncode != 0:
         die(f"MariaDB administrative command failed (exit {res.returncode}).")
     return res.stdout
+
+
+def verify_credentials(ident: str, password: str) -> None:
+    # Never hand out credentials that have not authenticated against the local
+    # MariaDB server. Do not send tenant passwords to a TCP endpoint.
+    with tempfile.NamedTemporaryFile(mode='w', encoding='ascii') as options:
+        options.write(f"[client]\nuser={ident}\npassword={password}\n")
+        options.flush()
+        res = subprocess.run(
+            ['mariadb', f'--defaults-file={options.name}', '--protocol=socket',
+             f'--socket={SOCKET}', '--batch', '--skip-column-names', '--local-infile=0',
+             '--', ident], input='SELECT CURRENT_USER(), DATABASE();\n', text=True,
+            capture_output=True, timeout=10, check=False,
+        )
+    if res.returncode or res.stdout.strip() != f'{ident}@localhost\t{ident}':
+        die('Managed database credential verification failed on the local Unix socket.')
 
 
 def check_account_quota(db_path: pathlib.Path, account_id: int) -> None:
@@ -118,7 +136,8 @@ def main() -> int:
             "FLUSH PRIVILEGES;\n"
         )
         run_sql(sql)
-        print(json.dumps({"db_name": ident, "db_user": ident, "host": "127.0.0.1", "password": password}))
+        verify_credentials(ident, password)
+        print(json.dumps({"db_name": ident, "db_user": ident, "host": "localhost", "password": password}))
         return 0
 
     if args.action == "rotate":
@@ -129,12 +148,13 @@ def main() -> int:
             "FLUSH PRIVILEGES;\n"
         )
         run_sql(sql)
-        print(json.dumps({"db_name": ident, "db_user": ident, "host": "127.0.0.1", "password": password}))
+        verify_credentials(ident, password)
+        print(json.dumps({"db_name": ident, "db_user": ident, "host": "localhost", "password": password}))
         return 0
 
     if args.action == "export":
         res = subprocess.run(
-            ["mariadb-dump", "--single-transaction", "--routines", "--triggers", "--no-tablespaces", "--quick", "--", ident],
+            ["mariadb-dump", *ADMIN_OPTIONS, "--single-transaction", "--routines", "--triggers", "--no-tablespaces", "--quick", "--", ident],
             stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=55,
@@ -166,7 +186,7 @@ def main() -> int:
                 options.write(f"[client]\nuser={tmp_user}\npassword={tmp_pw}\n")
                 options.flush()
                 res = subprocess.run(
-                    ["mariadb", f"--defaults-file={options.name}", "--batch", "--binary-mode", "--local-infile=0", "--protocol=socket", ident],
+                    ["mariadb", f"--defaults-file={options.name}", "--batch", "--binary-mode", "--local-infile=0", "--protocol=socket", f"--socket={SOCKET}", ident],
                     input=raw_sql, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=55, check=False,
                 )
         finally:

@@ -69,7 +69,7 @@ func doctor() error {
 	fmt.Println("BlueCloude diagnostics (read-only)")
 	fmt.Printf("Version: %s | Schema: %s\n", readTrim("/etc/hosting-panel/phase0-installed"), readTrim("/opt/hosting-panel/current/build-manifest/schema-version"))
 	if strings.Contains(strings.ToLower(readTrim("/proc/sys/kernel/osrelease")), "microsoft") {
-		fmt.Println("Environment: WSL. For port 3306 conflicts check Windows mirrored networking; do not stop the Windows database.")
+		fmt.Println("Environment: WSL. Use localhost (Linux MariaDB Unix socket) for hosted applications; never change the Windows database.")
 	}
 	commit := readTrim("/opt/hosting-panel/current/build-manifest/git-commit")
 	provision := readTrim("/etc/hosting-panel/hosting-provision-commit")
@@ -84,6 +84,11 @@ func doctor() error {
 		_, e := os.Stat(path)
 		check(path, e)
 	}
+	socket, socketErr := os.Stat("/run/mysqld/mysqld.sock")
+	if socketErr == nil && socket.Mode()&os.ModeSocket == 0 {
+		socketErr = errors.New("not a Unix socket")
+	}
+	check("MariaDB local socket presence (not an authentication test)", socketErr)
 	controllers := strings.Fields(readTrim("/sys/fs/cgroup/cgroup.controllers"))
 	for _, want := range []string{"cpu", "memory", "pids"} {
 		found := false
@@ -196,8 +201,8 @@ func update(reader *bufio.Scanner, pull bool) error {
 	return runInteractive(root, "/usr/bin/env", "BLUECLOUDE_DEVELOPMENT_VM=1", "/bin/bash", "installer/update.sh")
 }
 func test(reader *bufio.Scanner, kind string) error {
-	if kind == "all" {
-		return testAll(reader)
+	if kind == "all" || kind == "hosting" {
+		return testAll(reader, kind == "hosting")
 	}
 	return runTest(reader, kind, false)
 }
@@ -221,7 +226,7 @@ func runTest(reader *bufio.Scanner, kind string, confirmed bool) error {
 		return runInteractive(root, "/bin/bash", "tests/test-auth-live.sh", "--prepare-only")
 	}
 	if kind != "live" && kind != "native" && kind != "backup" {
-		return errors.New("usage: bluecloude test backend|browser|live|native|backup|all")
+		return errors.New("usage: bluecloude test backend|browser|live|native|backup|hosting|all")
 	}
 	head, e := bounded("/usr/bin/git", "-C", root, "rev-parse", "HEAD")
 	if e != nil || head == "" || head != readTrim("/opt/hosting-panel/current/build-manifest/git-commit") || head != readTrim("/etc/hosting-panel/hosting-provision-commit") {
@@ -276,7 +281,7 @@ func dispatch(args []string) error {
 	}
 	switch args[0] {
 	case "help", "--help", "-h":
-		fmt.Println("bluecloude: interactive operator menu\nstatus | doctor | services | repair [services] | update | reconcile | logs [all|backup|account|php|database|api] | restart-api | urls | version | test backend|browser|live|native|backup|all\nservice [start|stop|restart ALIAS] | reset-admin LOGIN | backup list|create ACCOUNT_ID | backup restore|delete ACCOUNT_ID BACKUP_ID | accounts | report | recovery | uninstall-plan")
+		fmt.Println("bluecloude: interactive operator menu\nstatus | doctor | services | repair [services] | update | reconcile | logs [all|backup|account|php|database|api] | restart-api | urls | version | test backend|browser|live|native|backup|hosting|all\nservice [start|stop|restart ALIAS] | reset-admin LOGIN | backup list|create ACCOUNT_ID | backup restore|delete ACCOUNT_ID BACKUP_ID | accounts | report | recovery | uninstall-plan")
 		return nil
 	case "status":
 		return status()

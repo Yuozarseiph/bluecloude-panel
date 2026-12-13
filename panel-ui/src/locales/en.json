@@ -475,7 +475,7 @@
   "hosting_db_limit_help": "Enter a whole number from 0 to 100 (0 disables database creation).",
   "hosting_databases": "Databases",
   "db_title": "MariaDB databases",
-  "db_scope": "Create and remove isolated MariaDB databases on 127.0.0.1. Generated passwords are shown once and are not stored by the panel.",
+  "db_scope": "Create and remove isolated MariaDB databases on localhost (local Unix socket). Generated passwords are shown once and are not stored by the panel.",
   "db_suffix": "Database suffix",
   "db_suffix_help": "Use 1–20 lowercase letters, digits or underscores, starting with a letter or digit.",
   "db_create": "Create database",

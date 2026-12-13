@@ -82,8 +82,7 @@ def test_mariadb_backup_and_restore() -> None:
             run_cmd(
                 [
                     "mariadb",
-                    "-h",
-                    "127.0.0.1",
+                    "--no-defaults", "--protocol=socket", "--socket=/run/mysqld/mysqld.sock",
                     "-u",
                     out["db_user"],
                     db_name,
@@ -92,15 +91,15 @@ def test_mariadb_backup_and_restore() -> None:
                 ],
                 env=env,
             )
-            dump = run_cmd(["mariadb-dump", "--single-transaction", "--databases", db_name]).stdout
+            dump = run_cmd(["mariadb-dump", "--no-defaults", "--protocol=socket", "--socket=/run/mysqld/mysqld.sock", "--user=root", "--single-transaction", "--databases", db_name]).stdout
             dump_file.write_text(dump, encoding="utf-8")
             os.chmod(dump_file, 0o600)
 
             run_cmd([sys.executable, "-I", str(MANAGE), "drop", str(acct_id), suffix])
             # Restore logical dump into MariaDB
-            run_cmd(["mariadb"], input=dump_file.read_text(encoding="utf-8"))
+            run_cmd(["mariadb", "--no-defaults", "--protocol=socket", "--socket=/run/mysqld/mysqld.sock", "--user=root"], input=dump_file.read_text(encoding="utf-8"))
             val = run_cmd(
-                ["mariadb", "--batch", "--skip-column-names", db_name, "-e", "SELECT v FROM items;"]
+                ["mariadb", "--no-defaults", "--protocol=socket", "--socket=/run/mysqld/mysqld.sock", "--user=root", "--batch", "--skip-column-names", db_name, "-e", "SELECT v FROM items;"]
             ).stdout.strip()
             assert val == "restored-ok", f"Unexpected restored value: {val!r}"
             print(f"PASS: MariaDB logical backup and restore verified ({db_name}).")
@@ -185,7 +184,7 @@ def test_worker_down_recovery() -> None:
         st, _, _ = api_req(port, ctx, "POST", "/api/v1/admin/hosting/databases/delete", cookie, csrf, {"db_name": db_del})
         assert st == 200, f"Expected 200 on delete retry, got {st}"
         exists = run_cmd(
-            ["mariadb", "--batch", "--skip-column-names", "-e", f"SHOW DATABASES LIKE '{db_del}';"]
+            ["mariadb", "--no-defaults", "--protocol=socket", "--socket=/run/mysqld/mysqld.sock", "--user=root", "--batch", "--skip-column-names", "-e", f"SHOW DATABASES LIKE '{db_del}';"]
         ).stdout.strip()
         assert exists == "", f"Database {db_del} still exists in MariaDB after delete retry!"
         print("PASS: API-to-MariaDB worker-down recovery (failed & deleting states) verified end-to-end.")

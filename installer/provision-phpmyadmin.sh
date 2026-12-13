@@ -47,8 +47,8 @@ cat >/etc/bluecloude-phpmyadmin/config.inc.php <<PHP
 \$cfg['blowfish_secret'] = '${SECRET}';
 \$i = 1;
 \$cfg['Servers'][\$i]['auth_type'] = 'cookie';
-\$cfg['Servers'][\$i]['host'] = '127.0.0.1';
-\$cfg['Servers'][\$i]['port'] = '3306';
+\$cfg['Servers'][\$i]['host'] = 'localhost';
+\$cfg['Servers'][\$i]['socket'] = '/run/mysqld/mysqld.sock';
 \$cfg['Servers'][\$i]['AllowNoPassword'] = false;
 \$cfg['Servers'][\$i]['AllowRoot'] = false;
 \$cfg['LoginCookieValidity'] = 1800;
@@ -84,6 +84,8 @@ pm.max_requests = 200
 clear_env = yes
 security.limit_extensions = .php
 php_admin_value[open_basedir] = /usr/share/phpmyadmin:/etc/phpmyadmin:/etc/bluecloude-phpmyadmin:/var/lib/bluecloude-phpmyadmin/tmp:/usr/share/php:/tmp
+php_admin_value[mysqli.default_socket] = /run/mysqld/mysqld.sock
+php_admin_value[pdo_mysql.default_socket] = /run/mysqld/mysqld.sock
 php_admin_value[expose_php] = 0
 FPM
 chmod 0644 /etc/bluecloude-phpmyadmin/fpm.conf

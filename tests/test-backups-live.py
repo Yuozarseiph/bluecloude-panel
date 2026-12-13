@@ -67,7 +67,7 @@ def main():
         return call('POST', '/account/databases/import', actor, {'db_name': db_name, 'sql_base64': base64.b64encode(sql.encode()).decode('ascii')})
 
     def sql_value():
-        return subprocess.check_output(['mariadb', '--batch', '--skip-column-names', '-e', 'SELECT v FROM fixture;', '--', db_name], text=True, timeout=10).strip()
+        return subprocess.check_output(['mariadb', '--no-defaults', '--protocol=socket', '--socket=/run/mysqld/mysqld.sock', '--user=root', '--batch', '--skip-column-names', '-e', 'SELECT v FROM fixture;', '--', db_name], text=True, timeout=10).strip()
 
     try:
         uid = call('POST', '/admin/users/create', admin, {'login': login, 'password': password, 'role': 'user'}, 201)['id']

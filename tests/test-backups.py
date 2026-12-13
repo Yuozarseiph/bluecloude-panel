@@ -157,6 +157,25 @@ with tempfile.TemporaryFile() as f:
         r = subprocess.run(['/usr/bin/setpriv','--no-new-privs','/usr/bin/python3','-I','-B','-c',code,str(ROOT/'installer/manage-backups.py'),str(self.home),str(self.UID),str(self.GID)], env={'PATH':'/usr/sbin:/usr/bin:/sbin:/bin','LC_ALL':'C','HOME':'/root'}, stdin=subprocess.DEVNULL, capture_output=True, timeout=15)
         self.assertEqual(r.returncode,0,r.stderr.decode(errors='replace'))
 
+    def test_identity_drop_failure_does_not_run_tenant_reader(self):
+        for operation, stage in [('setresgid', 'drop-gid'), ('setresuid', 'drop-uid')]:
+            with self.subTest(operation=operation), tempfile.TemporaryFile() as f, patch.object(mod.os, operation, side_effect=PermissionError(1, 'denied')), patch.object(mod, 'walk_home', side_effect=AssertionError('must not access tenant tree')):
+                with self.assertRaisesRegex(ValueError, stage + ': os-error errno=1'):
+                    mod.isolated_home(self.home, self.UID, self.GID, f.fileno(), False)
+                self.assertEqual(os.fstat(f.fileno()).st_size, 0)
+
+    def test_real_saved_ids_and_groups_are_dropped(self):
+        actual = mod.walk_home
+        def checked(tf, fd, *args, **kwargs):
+            assert os.getresuid() == (self.UID,) * 3
+            assert os.getresgid() == (self.GID,) * 3
+            assert not os.getgroups()
+            return actual(tf, fd, *args, **kwargs)
+        with tempfile.TemporaryFile() as f, patch.object(mod, 'walk_home', side_effect=checked):
+            mod.isolated_home(self.home, self.UID, self.GID, f.fileno(), False)
+            self.assertGreater(os.fstat(f.fileno()).st_size, 0)
+        self.assertEqual(os.geteuid(), 0)
+
     def test_child_diagnostic_is_bounded_and_path_free(self):
         with tempfile.TemporaryFile() as f, patch.object(mod, 'walk_home', side_effect=PermissionError(13, 'private tenant secret', '/sensitive/path')):
             with self.assertRaisesRegex(ValueError, 'read-tree: os-error errno=13') as error:

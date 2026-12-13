@@ -107,7 +107,8 @@ def main() -> int:
     st, _, _ = api_req(port, ctx, "POST", "/api/v1/admin/hosting/assign", cookie, csrf, {"domain": domain, "user_id": uid_a})
     assert st == 200
     st, db_creds, _ = api_req(port, ctx, "POST", "/api/v1/admin/hosting/databases/create", cookie, csrf, {"user_id": uid_a, "suffix": "wp"})
-    assert st == 201, f"DB create failed: {st} {db_creds}"
+    assert st == 201, f"DB create failed: {st}"
+    assert db_creds["host"] == "localhost", "Unexpected application database endpoint"
 
     acct_a = f"bcacct-{uid_a}"
     acct_b = f"bcacct-{uid_b}"
@@ -148,7 +149,7 @@ $stage = 'extensions';
 try {{
 if (!class_exists('mysqli') || !function_exists('posix_getuid')) {{ throw new RuntimeException('missing runtime extension'); }}
 $stage = 'connect';
-$mysqli = new mysqli('127.0.0.1', '{db_creds['db_user']}', '{db_creds['password']}', '{db_creds['db_name']}');
+$mysqli = new mysqli('{db_creds['host']}', '{db_creds['db_user']}', '{db_creds['password']}', '{db_creds['db_name']}');
 if ($mysqli->connect_errno) {{ throw new RuntimeException('database connection', $mysqli->connect_errno); }}
 $stage = 'query';
 $mysqli->query("CREATE TABLE IF NOT EXISTS g5 (v VARCHAR(32))");

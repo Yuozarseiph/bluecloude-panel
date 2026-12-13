@@ -63,6 +63,8 @@ class PMAAndQuotaFilesTest(unittest.TestCase):
         txt = (ROOT / "installer" / "provision-phpmyadmin.sh").read_text(encoding="utf-8")
         self.assertIn("AllowRoot'] = false", txt)
         self.assertIn("127.0.0.1:8445", txt)
+        self.assertIn("['host'] = 'localhost'", txt)
+        self.assertIn("['socket'] = '/run/mysqld/mysqld.sock'", txt)
 
 
 if __name__ == "__main__":

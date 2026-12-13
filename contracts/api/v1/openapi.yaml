@@ -1526,7 +1526,11 @@ paths:
       parameters:
         - {name: X-CSRF-Token, in: header, required: true, schema: {type: string}}
       responses:
-        '201': {description: MariaDB database and least-privilege user created; password returned once}
+        '201':
+          description: MariaDB database and least-privilege user created; credentials verified over the local Unix socket; password returned once
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/DatabaseCredentials'}
   /account/databases/delete:
     post:
       operationId: accountDeleteDatabase
@@ -1538,6 +1542,14 @@ paths:
 
 components:
   schemas:
+    DatabaseCredentials:
+      type: object
+      required: [db_name, db_user, host, password]
+      properties:
+        db_name: {type: string}
+        db_user: {type: string}
+        host: {type: string, enum: [localhost], description: Use the local MariaDB Unix socket /run/mysqld/mysqld.sock (not TCP loopback).}
+        password: {type: string, format: password, description: Returned once; never log or store in the panel.}
     HomeStorageUsage:
       type: object
       required: [status, account_id, allocated_bytes, logical_bytes, inodes_used, disk_quota_bytes, inode_quota, kernel_quota_enforced]

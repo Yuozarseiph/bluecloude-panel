@@ -203,7 +203,26 @@ func (w *qaOutput) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func testAll(reader *bufio.Scanner) error {
+// Use the same reviewed commands and safety gates for the focused regression.
+func hostingQA(suites []qaSuite) []qaSuite {
+	selected := map[string]bool{
+		"Doctor": true, "Storage accounting / phpMyAdmin config": true,
+		"PHP settings": true, "MariaDB manager": true,
+		"Backup confinement / recovery": true, "API / browser E2E": true,
+		"MariaDB SQL isolation": true, "MariaDB recovery": true,
+		"Backup live create / restore": true, "Gate 5 dynamic PHP": true,
+		"Gate 6 WordPress / database recovery": true,
+	}
+	var result []qaSuite
+	for _, s := range suites {
+		if selected[s.name] {
+			result = append(result, s)
+		}
+	}
+	return result
+}
+
+func testAll(reader *bufio.Scanner, hostingOnly bool) error {
 	root, err := repo()
 	if err != nil {
 		return err
@@ -211,7 +230,11 @@ func testAll(reader *bufio.Scanner) error {
 	if st, e := os.Stdin.Stat(); e != nil || st.Mode()&os.ModeCharDevice == 0 {
 		return errors.New("test all requires an interactive terminal")
 	}
-	if !confirm(reader, "Full disposable-environment QA creates accounts/data, downloads dependencies and may stop/restart Linux services. Independent tests continue after failures. Never run on production. Review the private report before sharing.", "DEV") {
+	scope := "full"
+	if hostingOnly {
+		scope = "hosting regression"
+	}
+	if !confirm(reader, "Selected disposable-environment QA creates accounts/data, downloads dependencies and may stop/restart Linux services. Independent tests continue after failures. Never run on production. Review the private report before sharing.", "DEV") {
 		return errors.New("cancelled")
 	}
 	head, err := bounded("/usr/bin/git", "-C", root, "rev-parse", "HEAD")
@@ -227,7 +250,7 @@ func testAll(reader *bufio.Scanner) error {
 		return err
 	}
 	out := &qaOutput{console: os.Stdout, file: f}
-	fmt.Fprintf(out, "BlueCloude development QA\nUTC: %s\nSource: %s\nInstalled: %s\nProvisioned: %s\nReport: %s\nPrivate raw test output; may include sensitive fixture/error details. Review before sharing.\n", time.Now().UTC().Format(time.RFC3339), head, readTrim("/opt/hosting-panel/current/build-manifest/git-commit"), readTrim("/etc/hosting-panel/hosting-provision-commit"), f.Name())
+	fmt.Fprintf(out, "BlueCloude development QA (%s)\nUTC: %s\nSource: %s\nInstalled: %s\nProvisioned: %s\nReport: %s\nPrivate raw test output; may include sensitive fixture/error details. Review before sharing.\n", scope, time.Now().UTC().Format(time.RFC3339), head, readTrim("/opt/hosting-panel/current/build-manifest/git-commit"), readTrim("/etc/hosting-panel/hosting-provision-commit"), f.Name())
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	run := func(argv []string) error {
@@ -256,7 +279,11 @@ func testAll(reader *bufio.Scanner) error {
 		}
 		return nil
 	}
-	results := collectQA(ctx, out, qaInventory(root, qaSuites()), revision, run)
+	suites := qaInventory(root, qaSuites())
+	if hostingOnly {
+		suites = hostingQA(suites)
+	}
+	results := collectQA(ctx, out, suites, revision, run)
 	result := qaSummary(out, results)
 	syncErr := f.Sync()
 	closeErr := f.Close()

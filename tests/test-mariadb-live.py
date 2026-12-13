@@ -39,11 +39,11 @@ def make_fixture_db(path: pathlib.Path) -> None:
             db.execute("INSERT INTO hosting_accounts(user_id, max_databases) VALUES (?, 2)", (uid,))
 
 
-def tenant_query(user: str, password: str, db: str, sql: str) -> subprocess.CompletedProcess:
+def tenant_query(user: str, password: str, db: str, sql: str, tcp: bool = False) -> subprocess.CompletedProcess:
     env = os.environ.copy()
     env["MYSQL_PWD"] = password
     return subprocess.run(
-        ["mariadb", "-h", "127.0.0.1", "-u", user, "--batch", "--skip-column-names", db, "-e", sql],
+        ["mariadb", "--no-defaults", *(["--protocol=tcp", "--host=127.0.0.1", "--port=3306"] if tcp else ["--protocol=socket", "--socket=/run/mysqld/mysqld.sock"]), "-u", user, "--batch", "--skip-column-names", db, "-e", sql],
         env=env,
         capture_output=True,
         text=True,
@@ -74,24 +74,30 @@ def main() -> int:
             created_a = True
             b = run_json([sys.executable, "-I", str(MANAGE), "create", str(ACCT_B), "beta", "--db", str(db_path)])
             created_b = True
+            assert a['host'] == b['host'] == 'localhost', 'Unexpected DB connection endpoint'
+            if 'microsoft' in pathlib.Path('/proc/sys/kernel/osrelease').read_text().lower():
+                print('NOTE: TCP tenant authentication not tested on WSL (host port may belong to Windows); local Unix socket is the supported application endpoint.')
+            else:
+                tcp = tenant_query(a['db_user'], a['password'], a['db_name'], 'SELECT 1;', tcp=True)
+                assert tcp.returncode == 0 and tcp.stdout.strip() == '1', 'Native Linux TCP compatibility failed'
 
             # Verify exact escaped GRANT syntax (underscore escaped as \_, no wildcard).
             for host in ("localhost", "127.0.0.1"):
                 grants = subprocess.run(
-                    ["mariadb", "--raw", "--batch", "--skip-column-names", "-e", f"SHOW GRANTS FOR '{a['db_user']}'@'{host}';"],
+                    ["mariadb", "--no-defaults", "--protocol=socket", "--socket=/run/mysqld/mysqld.sock", "--user=root", "--raw", "--batch", "--skip-column-names", "-e", f"SHOW GRANTS FOR '{a['db_user']}'@'{host}';"],
                     capture_output=True,
                     text=True,
                     check=True,
                 ).stdout
                 expected_escaped = a["db_name"].replace("_", r"\_")
-                assert f"`{expected_escaped}`.*" in grants, f"Unescaped wildcard grant for {host}: {grants!r}"
-                assert "GRANT OPTION" not in grants and "FILE" not in grants, f"Excessive grant: {grants!r}"
+                assert f"`{expected_escaped}`.*" in grants, f"Unescaped wildcard grant for {host}"
+                assert "GRANT OPTION" not in grants and "FILE" not in grants, f"Excessive grant for {host}"
 
             # Create an adversarial lookalike schema (bc_999901_axb) that would match
             # an unescaped '_' wildcard in bc_999901_a_b!
             subprocess.run(
                 [
-                    "mariadb",
+                    "mariadb", "--no-defaults", "--protocol=socket", "--socket=/run/mysqld/mysqld.sock", "--user=root",
                     "--batch",
                     "-e",
                     f"CREATE DATABASE `{lookalike_db}`; CREATE TABLE `{lookalike_db}`.trap (v VARCHAR(32)); INSERT INTO `{lookalike_db}`.trap VALUES ('secret');",
@@ -148,14 +154,20 @@ def main() -> int:
             assert probe.returncode != 0, 'Client command input should fail'
             assert tenant_query(a['db_user'], a['password'], a['db_name'], "SELECT v FROM t WHERE v='import-ok';").stdout.strip() == 'import-ok'
             print('PASS: real SQL import and client-side command denial.')
+            rotated = run_json([sys.executable, '-I', str(MANAGE), 'rotate', str(ACCT_A), 'a_b'])
+            assert rotated['host'] == 'localhost' and rotated['password'] != a['password']
+            assert tenant_query(a['db_user'], a['password'], a['db_name'], 'SELECT 1;').returncode != 0, 'Old password still accepted'
+            new = tenant_query(rotated['db_user'], rotated['password'], rotated['db_name'], 'SELECT 1;')
+            assert new.returncode == 0 and new.stdout.strip() == '1', 'Rotated password not accepted'
+            print('PASS: rotated local socket credentials accepted; old password denied.')
 
             print(
-                f"PASS: MariaDB loopback-only (127.0.0.1:3306), escaped GRANTs, lookalike wildcard denial "
+                f"PASS: local Unix socket authentication, Linux loopback listener (127.0.0.1:3306), escaped GRANTs, lookalike wildcard denial "
                 f"({a['db_name']} vs {lookalike_db}) and cross-tenant SQL isolation verified."
             )
         finally:
             if created_lookalike:
-                subprocess.run(["mariadb", "--batch", "-e", f"DROP DATABASE IF EXISTS `{lookalike_db}`;"], check=False)
+                subprocess.run(["mariadb", "--no-defaults", "--protocol=socket", "--socket=/run/mysqld/mysqld.sock", "--user=root", "--batch", "-e", f"DROP DATABASE IF EXISTS `{lookalike_db}`;"], check=False)
             if created_a:
                 run_json([sys.executable, "-I", str(MANAGE), "drop", str(ACCT_A), "a_b", "--db", str(db_path)])
             if created_b:

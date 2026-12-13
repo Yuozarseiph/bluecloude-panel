@@ -31,6 +31,8 @@ MAX_UNCOMPRESSED_BYTES = 64 * 1024 * 1024
 MAX_RETENTION = 5
 HOME_CONFINEMENT_VERSION = 1
 MAX_MEMBERS = MAX_FILES + 64
+DB_SOCKET = '/run/mysqld/mysqld.sock'
+DB_ADMIN_OPTIONS = ['--no-defaults', '--protocol=socket', f'--socket={DB_SOCKET}', '--user=root']
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 FILE_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 
@@ -267,7 +269,19 @@ def isolated_home(home: pathlib.Path, uid: int, gid: int, archive_fd: int, resto
             pid = os.fork()
             if pid == 0:
                 stage = 'descriptors'
+                capability_hint = ''
                 try:
+                    # Snapshot only fixed capability booleans before chroot;
+                    # if a platform denies the identity transition, distinguish
+                    # missing capabilities from a denied syscall. Never log
+                    # tenant IDs, paths, or arbitrary /proc fields.
+                    try:
+                        with open('/proc/self/status', encoding='ascii') as status_file:
+                            effective = next(line for line in status_file if line.startswith('CapEff:'))
+                        cap_eff = int(effective.split()[1], 16)
+                        capability_hint = f' setgid_cap={int(bool(cap_eff & (1 << 6)))} setuid_cap={int(bool(cap_eff & (1 << 7)))}'
+                    except (OSError, ValueError, StopIteration, IndexError):
+                        capability_hint = ' caps=unknown'
                     for fd in inherited:
                         if fd > 2 and fd not in (home_fd, archive_fd, error_w, null_fd):
                             try:
@@ -279,14 +293,23 @@ def isolated_home(home: pathlib.Path, uid: int, gid: int, archive_fd: int, resto
                         os.dup2(null_fd, fd)
                     if null_fd > 2:
                         os.close(null_fd)
+                    # Clear supplementary groups before chroot, when the
+                    # host identity context is still available. No tenant data
+                    # is accessed until all real/effective/saved IDs are dropped.
+                    stage = 'clear-groups'
+                    if os.getgroups():
+                        os.setgroups([])
                     stage = 'chroot'
                     os.fchdir(home_fd)
                     os.chroot('.')
                     os.chdir('/')
-                    stage = 'drop-identity'
-                    os.setgroups([])
-                    os.setgid(gid)
-                    os.setuid(uid)
+                    stage = 'drop-gid'
+                    os.setresgid(gid, gid, gid)
+                    stage = 'drop-uid'
+                    os.setresuid(uid, uid, uid)
+                    stage = 'verify-identity'
+                    if os.getresuid() != (uid, uid, uid) or os.getresgid() != (gid, gid, gid) or os.getgroups():
+                        raise ValueError('Identity reduction not verified')
                     os.umask(0o027)
                     stage = 'open-home'
                     root_fd = os.open('/', DIR_FLAGS)
@@ -314,7 +337,8 @@ def isolated_home(home: pathlib.Path, uid: int, gid: int, archive_fd: int, resto
                                 'archive-error' if isinstance(exc, tarfile.TarError) else 'internal-error')
                     number = exc.errno if isinstance(exc, OSError) and isinstance(exc.errno, int) else 0
                     try:
-                        os.write(error_w, f'{stage}: {category} errno={number}'.encode('ascii'))
+                        hint = capability_hint if stage in ('clear-groups', 'drop-gid', 'drop-uid', 'verify-identity') else ''
+                        os.write(error_w, f'{stage}: {category} errno={number}{hint}'.encode('ascii'))
                     finally:
                         os._exit(1)
             os.close(error_w)
@@ -387,7 +411,7 @@ def list_backups(account_id: int) -> list[dict]:
 
 
 def run_sql(sql: str) -> None:
-    res = subprocess.run(["mariadb", "--batch", "--skip-column-names"], input=sql, text=True, capture_output=True, timeout=15, check=False)
+    res = subprocess.run(["mariadb", *DB_ADMIN_OPTIONS, "--batch", "--skip-column-names"], input=sql, text=True, capture_output=True, timeout=15, check=False)
     if res.returncode != 0:
         die(f"MariaDB administrative command failed (exit {res.returncode}).")
 
@@ -402,7 +426,7 @@ def bounded_dump(db_name: str, remaining: int) -> bytes:
         resource.setrlimit(resource.RLIMIT_FSIZE, (remaining + 1, remaining + 1))
     with tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
         result = subprocess.run(
-            ["mariadb-dump", "--single-transaction", "--routines", "--triggers", "--no-tablespaces", "--quick", "--", db_name],
+            ["mariadb-dump", *DB_ADMIN_OPTIONS, "--single-transaction", "--routines", "--triggers", "--no-tablespaces", "--quick", "--", db_name],
             stdin=subprocess.DEVNULL, stdout=output, stderr=errors, preexec_fn=cap_output, timeout=45, check=False,
         )
         if result.returncode or os.fstat(output.fileno()).st_size > remaining:
@@ -565,7 +589,7 @@ def restore_backup(account_id: int, backup_id: str) -> dict:
                         options.write(f"[client]\nuser={tmp_user}\npassword={tmp_pw}\n")
                         options.flush()
                         res = subprocess.run(
-                            ["mariadb", f"--defaults-file={options.name}", "--batch", "--binary-mode", "--local-infile=0", "--protocol=socket", db_name],
+                            ["mariadb", f"--defaults-file={options.name}", "--batch", "--binary-mode", "--local-infile=0", "--protocol=socket", f"--socket={DB_SOCKET}", db_name],
                             input=raw_sql, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=55, check=False,
                         )
                     if res.returncode != 0:

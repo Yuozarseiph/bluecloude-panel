@@ -81,6 +81,9 @@ def main() -> None:
         return
     res = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, cwd="/", env=env, timeout=60 if action == "export" else 20)
     if res.returncode != 0:
+        print(f'MariaDB {action} failed (exit {res.returncode}).', file=sys.stderr)
+        if 'Managed database credential verification failed on the local Unix socket.' in res.stderr:
+            print('MariaDB local socket credential verification failed.', file=sys.stderr)
         respond({"status": "error", "error": "mariadb_operation_failed"})
         return
     data = json.loads(res.stdout)

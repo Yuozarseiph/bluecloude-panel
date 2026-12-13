@@ -117,3 +117,27 @@ func TestQAUnregisteredScriptBlocked(t *testing.T) {
 		t.Fatal(result)
 	}
 }
+
+func TestHostingQAUsesReviewedManifest(t *testing.T) {
+	suites := hostingQA(qaSuites())
+	if len(suites) != 11 {
+		t.Fatalf("unexpected hosting suite count: %d", len(suites))
+	}
+	want := map[string]bool{"API / browser E2E": false, "MariaDB SQL isolation": false, "MariaDB recovery": false, "Backup live create / restore": false, "Gate 5 dynamic PHP": false, "Gate 6 WordPress / database recovery": false}
+	for _, s := range suites {
+		if s.manual != "" || len(s.argv) == 0 {
+			t.Fatal(s)
+		}
+		if _, ok := want[s.name]; ok {
+			if !s.live {
+				t.Fatal(s)
+			}
+			want[s.name] = true
+		}
+	}
+	for name, found := range want {
+		if !found {
+			t.Fatal(name)
+		}
+	}
+}

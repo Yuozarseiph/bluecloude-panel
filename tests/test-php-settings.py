@@ -52,6 +52,9 @@ class PHPSettingsWorkerTest(unittest.TestCase):
         self.assertIn("php_admin_value[memory_limit] = 256M", cfg)
         self.assertIn("php_admin_value[upload_max_filesize] = 40M", cfg)
         self.assertIn("php_admin_value[post_max_size] = 40M", cfg)
+        self.assertIn("php_admin_value[mysqli.default_socket] = /run/mysqld/mysqld.sock", cfg)
+        self.assertIn("php_admin_value[pdo_mysql.default_socket] = /run/mysqld/mysqld.sock", cfg)
+        self.assertIn("php_admin_value[open_basedir] = /home/bcacct-10:/tmp", cfg)
         self.assertIn("clear_env = yes", cfg)
         self.assertIn("security.limit_extensions = .php", cfg)
 

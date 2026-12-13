@@ -74,12 +74,30 @@ def expect(response, status, label):
         raise SystemExit(f'FAIL: {label}: HTTP {response[0]}, expected {status}')
     print(f'PASS: {label} (HTTP {status})', flush=True)
     return response
-print('Administrator username [admin]: ',end='',flush=True)
-with open('/dev/tty', 'r') as tty: login = tty.readline().strip() or 'admin'
-password = getpass.getpass('Administrator password (hidden): ')
 expect(call('GET','agent/ping'),401,'anonymous agent access denied')
-expect(call('POST','auth/login',{'login':login,'password':password},origin_header='https://invalid.example'),403,'foreign origin denied')
-r = expect(call('POST','auth/login',{'login':login,'password':password}),200,'real administrator login')
+for attempt in range(2):
+    print('Administrator username (required): ',end='',flush=True)
+    with open('/dev/tty', 'r') as tty: login = tty.readline().strip()
+    if not login:
+        print('Administrator username cannot be empty.', flush=True)
+        continue
+    password = getpass.getpass('Administrator password (hidden): ')
+    expect(call('POST','auth/login',{'login':login,'password':password},origin_header='https://invalid.example'),403,'foreign origin denied')
+    r = call('POST','auth/login',{'login':login,'password':password})
+    for wait_attempt in range(5):
+        if r[0] != 429:
+            break
+        print('QA login rate limited; waiting 60 seconds (bounded retry).', flush=True)
+        time.sleep(60)
+        r = call('POST','auth/login',{'login':login,'password':password})
+    if r[0] == 200:
+        break
+    if r[0] != 401:
+        expect(r,200,'real administrator login')
+    print('Administrator login rejected; check username and password.', flush=True)
+else:
+    raise SystemExit('FAIL: administrator login not verified (no credentials recorded).')
+r = expect(r,200,'real administrator login')
 header = r[2] or ''
 assert header.startswith('__Host-bluecloude_session=') and all(x in header.lower() for x in ('secure','httponly','samesite=lax','path=/'))
 cookie = header.split(';',1)[0]

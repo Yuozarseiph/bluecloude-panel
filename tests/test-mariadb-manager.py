@@ -2,6 +2,7 @@
 """Unit tests for installer/manage-mariadb.py helpers."""
 import importlib.util
 import io
+import json
 import subprocess
 from unittest.mock import patch, Mock
 import pathlib
@@ -26,6 +27,43 @@ class MariaDBManagerTest(unittest.TestCase):
     def test_import_cap_constant(self):
         self.assertEqual(mod.MAX_EXPORT_BYTES, 16 * 1024 * 1024)
 
+
+    def test_create_and_rotate_verify_socket_before_returning_credentials(self):
+        password = 'SyntheticPassword1234567890123456'
+        for action in ('create', 'rotate'):
+            with self.subTest(action=action), patch.object(mod.os, 'geteuid', return_value=0), patch.object(mod.sys, 'argv', ['manage-mariadb.py', action, '7', 'app', '--skip-quota']), patch.object(mod.sys, 'stdout', io.StringIO()) as output, patch.object(mod, 'generate_password', return_value=password), patch.object(mod, 'run_sql') as sql, patch.object(mod, 'verify_credentials') as verify:
+                self.assertEqual(mod.main(), 0)
+                verify.assert_called_once_with('bc_7_app', password)
+                self.assertEqual(json.loads(output.getvalue())['host'], 'localhost')
+                self.assertIn("'bc_7_app'@'localhost'", sql.call_args.args[0])
+
+    def test_socket_probe_uses_private_option_file_and_exact_identity(self):
+        password = 'SyntheticPassword1234567890123456'
+        def client(cmd, **kwargs):
+            self.assertIn('--protocol=socket', cmd)
+            self.assertIn('--socket=/run/mysqld/mysqld.sock', cmd)
+            self.assertNotIn(password, ' '.join(cmd))
+            options = pathlib.Path(cmd[1].split('=', 1)[1])
+            self.assertEqual(options.stat().st_mode & 0o777, 0o600)
+            self.assertIn('password=' + password, options.read_text())
+            self.assertEqual(kwargs['input'], 'SELECT CURRENT_USER(), DATABASE();\n')
+            return subprocess.CompletedProcess(cmd, 0, 'bc_7_app@localhost\tbc_7_app\n', '')
+        with patch.object(mod.subprocess, 'run', side_effect=client):
+            mod.verify_credentials('bc_7_app', password)
+        with patch.object(mod.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, 'unexpected@localhost\tbc_7_app\n', '')), patch.object(mod.sys, 'stderr', io.StringIO()):
+            with self.assertRaises(SystemExit):
+                mod.verify_credentials('bc_7_app', password)
+
+    def test_failed_credential_probe_never_emits_password(self):
+        with patch.object(mod.os, 'geteuid', return_value=0), patch.object(mod.sys, 'argv', ['manage-mariadb.py', 'create', '7', 'app', '--skip-quota']), patch.object(mod.sys, 'stdout', io.StringIO()) as output, patch.object(mod, 'run_sql'), patch.object(mod, 'verify_credentials', side_effect=SystemExit(1)):
+            with self.assertRaises(SystemExit):
+                mod.main()
+            self.assertEqual(output.getvalue(), '')
+
+    def test_admin_client_uses_explicit_local_socket(self):
+        with patch.object(mod.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, '1\n', '')) as run:
+            self.assertEqual(mod.run_sql('SELECT 1;'), '1\n')
+            self.assertEqual(run.call_args.args[0][:5], ['mariadb', '--no-defaults', '--protocol=socket', '--socket=/run/mysqld/mysqld.sock', '--user=root'])
 
     def test_import_disables_client_commands_and_hides_password(self):
         password = 'TestPassword123456789012345678901'

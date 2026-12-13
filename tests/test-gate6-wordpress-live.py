@@ -147,7 +147,7 @@ def verify_retained(domain: str) -> int:
     subprocess.run(["systemctl", "is-enabled", "--quiet", svc], check=True, timeout=10)
     cg = subprocess.run(["systemctl", "show", "-p", "ControlGroup", "--value", svc], capture_output=True, text=True, check=True, timeout=10).stdout.strip()
     assert f"bluecloude-acct-{uid}.slice/" in cg, "Retained PHP-FPM moved out of account slice"
-    title = subprocess.run(["mariadb", "--batch", "--skip-column-names", db_name, "-e", "SELECT option_value FROM wp_options WHERE option_name='blogname'"], capture_output=True, text=True, check=True, timeout=15).stdout.strip()
+    title = subprocess.run(["mariadb", "--no-defaults", "--protocol=socket", "--socket=/run/mysqld/mysqld.sock", "--user=root", "--batch", "--skip-column-names", db_name, "-e", "SELECT option_value FROM wp_options WHERE option_name='blogname'"], capture_output=True, text=True, check=True, timeout=15).stdout.strip()
     assert title == "BlueCloude Live WordPress", "Retained database title changed"
     cert = f"/etc/hosting-panel/preview-tls/{domain}/cert.pem"
     for scheme, port in (("http", 8080), ("https", 8444)):
@@ -238,6 +238,7 @@ def main() -> int:
         # User creates MariaDB database via Panel API
         st, db, _ = api_req(port, ctx, "POST", "/api/v1/account/databases/create", user_cookie, user_csrf, {"suffix": "wp"})
         assert st == 201, db
+        assert db["host"] == "localhost", "Unexpected application database endpoint"
         db_name = db["db_name"]
         db_user = db["db_user"]
         db_pass = db["password"]
@@ -270,7 +271,7 @@ def main() -> int:
             "dbname": db_name,
             "uname": db_user,
             "pwd": db_pass,
-            "dbhost": "127.0.0.1",
+            "dbhost": db["host"],
             "prefix": "wp_",
             "submit": "Submit",
         })
@@ -364,14 +365,14 @@ def main() -> int:
         # 11. Verify MariaDB Backup & Restore of live WordPress database!
         print("Testing WordPress MariaDB backup and restore...")
         with open(dump_tmp, "wb") as df:
-            subprocess.run(["mariadb-dump", "--single-transaction", db_name], stdout=df, check=True)
+            subprocess.run(["mariadb-dump", "--no-defaults", "--protocol=socket", "--socket=/run/mysqld/mysqld.sock", "--user=root", "--single-transaction", db_name], stdout=df, check=True)
         assert pathlib.Path(dump_tmp).stat().st_size > 10000
         # Corrupt site title in DB, verify change, then restore dump and verify original title returns!
-        subprocess.run(["mariadb", db_name, "-e", "UPDATE wp_options SET option_value='CORRUPTED_TITLE' WHERE option_name='blogname';"], check=True)
+        subprocess.run(["mariadb", "--no-defaults", "--protocol=socket", "--socket=/run/mysqld/mysqld.sock", "--user=root", db_name, "-e", "UPDATE wp_options SET option_value='CORRUPTED_TITLE' WHERE option_name='blogname';"], check=True)
         _, body_c = wp_curl(domain, "/")
         assert "CORRUPTED_TITLE" in body_c
         with open(dump_tmp, "rb") as df:
-            subprocess.run(["mariadb", db_name], stdin=df, check=True)
+            subprocess.run(["mariadb", "--no-defaults", "--protocol=socket", "--socket=/run/mysqld/mysqld.sock", "--user=root", db_name], stdin=df, check=True)
         _, body_restored = wp_curl(domain, "/")
         assert "BlueCloude Live WordPress" in body_restored, "Backup restore did not recover WordPress site title!"
 

@@ -33,5 +33,5 @@ systemctl is-active --quiet mariadb.service || fail 'mariadb.service failed to s
 listen=$(ss -H -ltn 'sport = :3306' | awk '{print $4}')
 [[ $listen == 127.0.0.1:3306 ]] || fail "MariaDB must listen loopback-only on 127.0.0.1:3306 (got: $listen)"
 
-mariadb --batch --skip-column-names -e 'SELECT 1;' | grep -qx '1' || fail 'MariaDB unix_socket health query failed.'
-echo '[mariadb] Active and loopback-only on 127.0.0.1:3306 (local_infile=0).'
+mariadb --no-defaults --protocol=socket --socket=/run/mysqld/mysqld.sock --user=root --batch --skip-column-names -e 'SELECT 1;' | grep -qx '1' || fail 'MariaDB unix_socket health query failed.'
+echo '[mariadb] Active and loopback-only on 127.0.0.1:3306 (local_infile=0); local application endpoint: localhost (Unix socket).'
