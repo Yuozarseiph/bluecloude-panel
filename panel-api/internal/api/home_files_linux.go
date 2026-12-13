@@ -179,11 +179,12 @@ func (m *Manager) serveHomeFiles(w http.ResponseWriter, r *http.Request, s stora
 		}
 		line, err := bufio.NewReaderSize(conn, 4096).ReadSlice('\n')
 		var resp struct {
-			Status    string `json:"status"`
-			Error     string `json:"error"`
-			Allocated *int64 `json:"allocated_bytes"`
-			Logical   *int64 `json:"logical_bytes"`
-			Inodes    *int64 `json:"inodes_used"`
+			Status      string `json:"status"`
+			Error       string `json:"error"`
+			Allocated   *int64 `json:"allocated_bytes"`
+			Logical     *int64 `json:"logical_bytes"`
+			Inodes      *int64 `json:"inodes_used"`
+			KernelQuota *bool  `json:"kernel_quota_enforced"`
 		}
 		if err != nil || json.Unmarshal(line, &resp) != nil {
 			authStatus(w, 503, "storage_usage_unavailable")
@@ -198,7 +199,7 @@ func (m *Manager) serveHomeFiles(w http.ResponseWriter, r *http.Request, s stora
 			}
 			return true
 		}
-		if resp.Allocated == nil || resp.Logical == nil || resp.Inodes == nil || *resp.Allocated < 0 || *resp.Logical < 0 || *resp.Inodes < 1 {
+		if resp.Allocated == nil || resp.Logical == nil || resp.Inodes == nil || resp.KernelQuota == nil || *resp.Allocated < 0 || *resp.Logical < 0 || *resp.Inodes < 1 {
 			authStatus(w, 503, "storage_usage_unavailable")
 			return true
 		}
@@ -210,7 +211,7 @@ func (m *Manager) serveHomeFiles(w http.ResponseWriter, r *http.Request, s stora
 		}
 		for _, a := range current.Accounts {
 			if a.UserID == targetID && a == *acct {
-				send(w, 200, map[string]any{"status": "ok", "account_id": targetID, "allocated_bytes": *resp.Allocated, "logical_bytes": *resp.Logical, "inodes_used": *resp.Inodes, "disk_quota_bytes": int64(a.DiskQuotaMB) * 1048576, "inode_quota": a.InodeQuota, "kernel_quota_enforced": false})
+				send(w, 200, map[string]any{"status": "ok", "account_id": targetID, "allocated_bytes": *resp.Allocated, "logical_bytes": *resp.Logical, "inodes_used": *resp.Inodes, "disk_quota_bytes": int64(a.DiskQuotaMB) * 1048576, "inode_quota": a.InodeQuota, "kernel_quota_enforced": *resp.KernelQuota})
 				return true
 			}
 		}

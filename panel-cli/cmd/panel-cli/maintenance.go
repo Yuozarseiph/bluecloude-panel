@@ -271,8 +271,8 @@ func rootDispatch(args []string) error {
 		if len(args) != 2 || !loginRE.MatchString(args[1]) {
 			return errors.New("invalid recovery login")
 		}
-		if readTrim("/etc/hosting-panel/phase0-installed") != "0.7.0" || readTrim("/opt/hosting-panel/current/build-manifest/schema-version") != "12" {
-			return errors.New("active 0.7.0/schema 12 required")
+		if readTrim("/etc/hosting-panel/phase0-installed") != "0.7.0" || readTrim("/opt/hosting-panel/current/build-manifest/schema-version") != "13" {
+			return errors.New("active 0.7.0/schema 13 required")
 		}
 		return runInteractive("/", "/usr/sbin/runuser", "-u", "hosting-panel-api", "--", filepath.Join(filepath.Dir(installedCLI), "panel-admin-bootstrap"), "--state-dir", "/var/lib/hosting-panel", "--recover", args[1])
 	case "backup":

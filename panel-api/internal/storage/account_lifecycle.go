@@ -15,7 +15,7 @@ var ErrAccountLifecycleUnsupported = errors.New("account lifecycle prerequisites
 
 // lifecycleState is used by other mutation paths under the same transaction.
 func lifecycleState(ctx context.Context, tx *sql.Tx, id int64) (phase string, revision int64, err error) {
-	err = tx.QueryRowContext(ctx, `SELECT phase,revision FROM hosting_account_lifecycle WHERE user_id=?`, id).Scan(&phase, &revision)
+	err = tx.QueryRowContext(ctx, `SELECT CASE WHEN termination_pending=1 THEN 'terminating' ELSE phase END,revision FROM hosting_account_lifecycle WHERE user_id=?`, id).Scan(&phase, &revision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "active", 0, nil
 	}
@@ -225,17 +225,19 @@ func (s *Store) PrepareAccountTermination(ctx context.Context, d [32]byte, id in
 	if role != "user" || custom != 0 || legacy != 0 {
 		return nil, nil, ErrAccountLifecycleUnsupported
 	}
-	phase, _, e := lifecycleState(ctx, tx, id)
+	phase, revision, e := lifecycleState(ctx, tx, id)
 	if e != nil {
 		return nil, nil, e
 	}
-	if phase == "suspending" || phase == "resuming" || blockedDomains != 0 || creatingDBs != 0 {
+	if phase == "suspending" || phase == "resuming" || revision >= 2147483647 || blockedDomains != 0 || creatingDBs != 0 {
 		return nil, nil, ErrAccountConflict
 	}
 	if _, e = tx.ExecContext(ctx, `DELETE FROM hosting_account_resume_domains WHERE user_id=?`, id); e != nil {
 		return nil, nil, e
 	}
-	if _, e = tx.ExecContext(ctx, `DELETE FROM hosting_account_lifecycle WHERE user_id=?`, id); e != nil {
+	// Retain the suspended phase for all existing worker/login guards. The
+	// separate intent bit is exposed as terminating and only cleared by finalize.
+	if _, e = tx.ExecContext(ctx, `INSERT INTO hosting_account_lifecycle(user_id,phase,revision,updated_at,db_sync_pending,termination_pending) VALUES(?,'suspended',?,?,0,1) ON CONFLICT(user_id) DO UPDATE SET phase='suspended',revision=excluded.revision,updated_at=excluded.updated_at,db_sync_pending=0,termination_pending=1`, id, revision+1, t); e != nil {
 		return nil, nil, e
 	}
 	if _, e = tx.ExecContext(ctx, `UPDATE users SET enabled=0,updated_at=MAX(updated_at,?) WHERE id=?`, t, id); e != nil {
@@ -312,18 +314,21 @@ func (s *Store) FinalizeAccountTermination(ctx context.Context, d [32]byte, id i
 	if e != nil {
 		return e
 	}
-	var remDomains, remOwners, remDBs, remResume, remLifecycle int
+	var remDomains, remOwners, remDBs, remResume, intent int
 	e = tx.QueryRowContext(ctx, `SELECT
     (SELECT count(*) FROM hosting_managed_domains WHERE user_id=?),
     (SELECT count(*) FROM hosting_site_owners WHERE user_id=?),
     (SELECT count(*) FROM hosting_databases WHERE user_id=?),
     (SELECT count(*) FROM hosting_account_resume_domains WHERE user_id=?),
-    (SELECT count(*) FROM hosting_account_lifecycle WHERE user_id=?)`, id, id, id, id, id).Scan(&remDomains, &remOwners, &remDBs, &remResume, &remLifecycle)
+    (SELECT count(*) FROM hosting_account_lifecycle l JOIN users u ON u.id=l.user_id WHERE l.user_id=? AND l.termination_pending=1 AND l.phase='suspended' AND u.enabled=0 AND u.role='user')`, id, id, id, id, id).Scan(&remDomains, &remOwners, &remDBs, &remResume, &intent)
 	if e != nil {
 		return e
 	}
-	if remDomains != 0 || remOwners != 0 || remDBs != 0 || remResume != 0 || remLifecycle != 0 {
+	if remDomains != 0 || remOwners != 0 || remDBs != 0 || remResume != 0 || intent != 1 {
 		return ErrAccountConflict
+	}
+	if _, e = tx.ExecContext(ctx, `UPDATE hosting_account_lifecycle SET termination_pending=0 WHERE user_id=? AND termination_pending=1`, id); e != nil {
+		return e
 	}
 	res, e := tx.ExecContext(ctx, `DELETE FROM hosting_accounts WHERE user_id=?`, id)
 	if e != nil {

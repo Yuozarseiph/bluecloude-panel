@@ -162,7 +162,7 @@ func (s *Store) HostingInventory(ctx context.Context, d [32]byte, admin bool, no
 	if e != nil {
 		return out, e
 	}
-	rows, e := tx.QueryContext(ctx, `SELECT u.id,u.login_name,u.enabled,h.max_sites,COALESCE(h.package_name,''),h.cpu_quota_percent,h.memory_max_mb,h.tasks_max,h.disk_quota_mb,h.inode_quota,h.max_databases,h.io_bandwidth_mbps,h.io_iops_max,(SELECT count(*) FROM hosting_site_owners o WHERE o.user_id=u.id),(SELECT count(*) FROM hosting_databases db WHERE db.user_id=u.id),COALESCE(l.phase,'active'),COALESCE(l.revision,0),
+	rows, e := tx.QueryContext(ctx, `SELECT u.id,u.login_name,u.enabled,h.max_sites,COALESCE(h.package_name,''),h.cpu_quota_percent,h.memory_max_mb,h.tasks_max,h.disk_quota_mb,h.inode_quota,h.max_databases,h.io_bandwidth_mbps,h.io_iops_max,(SELECT count(*) FROM hosting_site_owners o WHERE o.user_id=u.id),(SELECT count(*) FROM hosting_databases db WHERE db.user_id=u.id),CASE WHEN l.termination_pending=1 THEN 'terminating' ELSE COALESCE(l.phase,'active') END,COALESCE(l.revision,0),
     (SELECT count(*) FROM hosting_account_resume_domains r JOIN hosting_managed_domains m ON m.domain=r.domain WHERE r.user_id=u.id AND m.state='failed') + COALESCE(l.db_sync_pending, 0),
     (u.enabled=1 AND u.role='user' AND NOT EXISTS(SELECT 1 FROM role_assignments WHERE user_id=u.id)
      AND (EXISTS(SELECT 1 FROM hosting_managed_domains WHERE user_id=u.id) OR EXISTS(SELECT 1 FROM hosting_databases WHERE user_id=u.id))
@@ -279,7 +279,11 @@ func (s *Store) PutHostingAccountPackageLimits(ctx context.Context, d [32]byte, 
 		}
 		selected = packageName
 	}
-	if !enabled && max != 0 {
+	phase, _, e := lifecycleState(ctx, tx, id)
+	if e != nil {
+		return e
+	}
+	if phase != "active" || (!enabled && max != 0) {
 		return ErrAccountConflict
 	}
 	var used, count, exists, usedDBs int

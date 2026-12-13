@@ -234,23 +234,9 @@ def main() -> int:
         )
     finally:
         if not terminated:
-            if db_name:
-                api_req(port, ctx, "POST", "/api/v1/admin/hosting/databases/delete", cookie, csrf, {"db_name": db_name})
-            st_d, doms_res, _ = api_req(port, ctx, "GET", "/api/v1/admin/hosting/domains", cookie)
-            if st_d == 200:
-                for d_row in doms_res.get("domains", []):
-                    if d_row.get("user_id") == uid:
-                        api_req(port, ctx, "POST", "/api/v1/admin/hosting/domains", cookie, csrf, {"action": "delete", "domain": d_row["domain"], "generation": d_row["generation"]})
-            api_req(port, ctx, "POST", "/api/v1/admin/hosting/account", cookie, csrf, {"login": qa_login, "max_sites": 0})
-            subprocess.run(["userdel", linux_user], check=False, capture_output=True)
-            subprocess.run(["groupdel", linux_user], check=False, capture_output=True)
-            if home_dir.is_dir() and not home_dir.is_symlink():
-                subprocess.run(["rm", "-rf", "--", str(home_dir)], check=False)
-            reg = pathlib.Path("/var/lib/hosting-panel-homes") / f"{uid}.json"
-            if reg.exists():
-                reg.unlink()
-        api_req(port, ctx, "POST", "/api/v1/admin/hosting/package/delete", cookie, csrf, {"name": pkg_name})
-        api_req(port, ctx, "POST", "/api/v1/admin/users/update", cookie, csrf, {"id": uid, "role": "user", "enabled": False})
+            print(f"QA account {qa_login} retained for inspection; no direct OS deletion performed.", file=sys.stderr)
+        else:
+            api_req(port, ctx, "POST", "/api/v1/admin/hosting/package/delete", cookie, csrf, {"name": pkg_name})
     return 0
 
 

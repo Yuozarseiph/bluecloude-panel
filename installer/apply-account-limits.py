@@ -2,6 +2,7 @@
 """Apply and verify a real systemd cgroup v2 slice for a hosting account."""
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 import pathlib
@@ -69,8 +70,8 @@ def read_account_extra_limits(db_path: pathlib.Path, account_id: int) -> tuple[i
     return io_mbps, io_iops, disk_mb, inode_quota
 
 
-def _home_quota_mount() -> tuple[str, bool]:
-    res = subprocess.run(["findmnt", "-no", "TARGET,OPTIONS", "-T", str(HOMES_ROOT)], check=False, capture_output=True, text=True)
+def _home_quota_mount(path: pathlib.Path = HOMES_ROOT) -> tuple[str, bool]:
+    res = subprocess.run(["findmnt", "-no", "TARGET,OPTIONS", "-T", str(path)], check=False, capture_output=True, text=True, timeout=5)
     if res.returncode != 0 or not res.stdout.strip():
         return "", False
     parts = res.stdout.strip().split(None, 1)
@@ -81,8 +82,8 @@ def _home_quota_mount() -> tuple[str, bool]:
     quotaon = shutil.which("quotaon") or ("/usr/sbin/quotaon" if pathlib.Path("/usr/sbin/quotaon").is_file() else "")
     if not quotaon:
         return target, False
-    qcheck = subprocess.run([quotaon, "-pu", target], check=False, capture_output=True, text=True)
-    return target, (qcheck.returncode == 0 or "is on" in (qcheck.stdout + qcheck.stderr))
+    qcheck = subprocess.run([quotaon, "-pu", target], check=False, capture_output=True, text=True, timeout=5, env={**os.environ, "LC_ALL": "C"})
+    return target, ("is on" in qcheck.stdout and "is off" not in qcheck.stdout)
 
 
 def apply_filesystem_quota(account_id: int, disk_mb: int, inode_quota: int) -> bool:
@@ -94,9 +95,9 @@ def apply_filesystem_quota(account_id: int, disk_mb: int, inode_quota: int) -> b
         pw = pwd.getpwnam(acct)
     except KeyError:
         return False
-    if pw.pw_uid < 1000:
+    if not (64 <= disk_mb <= 1048576 and 500 <= inode_quota <= 10000000) or pw.pw_uid < 1000 or pw.pw_dir != str(home) or pw.pw_gecos != f"BlueCloude managed account {account_id}" or home.stat().st_uid != 0 or home.stat().st_gid != pw.pw_gid:
         return False
-    target, active = _home_quota_mount()
+    target, active = _home_quota_mount(home)
     if not active or not target:
         return False
     setquota = shutil.which("setquota") or ("/usr/sbin/setquota" if pathlib.Path("/usr/sbin/setquota").is_file() else "")
@@ -104,8 +105,32 @@ def apply_filesystem_quota(account_id: int, disk_mb: int, inode_quota: int) -> b
         return False
     kb = str(disk_mb * 1024)
     inodes = str(inode_quota)
-    res = subprocess.run([setquota, "-u", acct, kb, kb, inodes, inodes, target], check=False, capture_output=True, text=True)
-    return res.returncode == 0
+    res = subprocess.run([setquota, "-u", acct, kb, kb, inodes, inodes, target], check=False, capture_output=True, text=True, timeout=15)
+    if res.returncode != 0:
+        return False
+    return verify_filesystem_quota(home, account_id, disk_mb, inode_quota)
+
+
+def verify_filesystem_quota(home, account_id, disk_mb, inode_quota):
+    spec = importlib.util.spec_from_file_location("storage_quota_readback", pathlib.Path(__file__).with_name("check-account-storage.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.verify_kernel_user_quota(home, account_id, disk_mb, inode_quota)
+
+
+def filesystem_quota_state(db_path, account_id):
+    """Report unverified filesystems without treating unsupported mounts as drift."""
+    home = HOMES_ROOT / f"bcacct-{account_id}"
+    if not home.is_dir() or home.is_symlink():
+        return "unavailable"
+    try:
+        _, active = _home_quota_mount(home)
+        if not active:
+            return "unavailable"
+        _, _, disk_mb, inodes = read_account_extra_limits(db_path, account_id)
+        return "verified" if verify_filesystem_quota(home, account_id, disk_mb, inodes) else "drift"
+    except (OSError, ValueError, subprocess.SubprocessError, SystemExit):
+        return "unavailable"
 
 
 def reset_kernel_io_max_if_unlimited(unit: str, io_mbps: int, io_iops: int) -> None:
@@ -295,16 +320,13 @@ def verify_slice_config(unit: str, cpu: int, mem_mb: int, tasks: int, io_mbps: i
             rows = parse_io_max(io_max_path.read_text(encoding="utf-8"))
             if not rows:
                 die("Kernel io.max has no configured block device limits")
-            if io_mbps > 0:
-                if not any(row["rbps"] != "max" and row["wbps"] != "max" and int(row["rbps"]) == expected_io_bps and int(row["wbps"]) == expected_io_bps for row in rows):
-                    die("Kernel io.max bandwidth mismatch")
-            elif any(row["rbps"] != "max" or row["wbps"] != "max" for row in rows):
-                die("Kernel io.max bandwidth expected unlimited")
-            if io_iops > 0:
-                if not any(row["riops"] != "max" and row["wiops"] != "max" and int(row["riops"]) == io_iops and int(row["wiops"]) == io_iops for row in rows):
-                    die("Kernel io.max IOPS mismatch")
-            elif any(row["riops"] != "max" or row["wiops"] != "max" for row in rows):
-                die("Kernel io.max IOPS expected unlimited")
+            expected = {"rbps": str(expected_io_bps) if io_mbps else "max",
+                        "wbps": str(expected_io_bps) if io_mbps else "max",
+                        "riops": str(io_iops) if io_iops else "max",
+                        "wiops": str(io_iops) if io_iops else "max"}
+            configured = [row for row in rows if any(v != "max" for v in row.values())]
+            if not configured or any(row != expected for row in configured):
+                die("Kernel io.max device limits mismatch")
         elif io_max_path.is_file() and not io_max_path.is_symlink():
             for row in parse_io_max(io_max_path.read_text(encoding="utf-8")):
                 if any(row[k] != "max" for k in ("rbps", "wbps", "riops", "wiops")):
@@ -387,7 +409,10 @@ def main() -> int:
     attached = attach_php_units(unit, read_owned_php_units(args.db, args.account_id))
     verified = verify_slice_config(unit, cpu, mem_mb, tasks, io_mbps, io_iops)
     verified["attached_php_units"] = attached
-    verified["kernel_quota_enforced"] = apply_filesystem_quota(args.account_id, disk_mb, inode_quota)
+    try:
+        verified["kernel_quota_enforced"] = apply_filesystem_quota(args.account_id, disk_mb, inode_quota)
+    except (OSError, subprocess.SubprocessError):
+        verified["kernel_quota_enforced"] = False
     print(json.dumps(verified))
     return 0
 

@@ -261,6 +261,8 @@
   "hosting_lifecycle_state_suspending": "Suspending hosting",
   "hosting_lifecycle_state_suspended": "Hosting suspended",
   "hosting_lifecycle_state_resuming": "Resuming hosting",
+  "hosting_lifecycle_state_terminating": "Termination pending — login blocked",
+  "hosting_terminate_retry": "Retry termination",
   "hosting_lifecycle_failed": "{count} failed routes",
   "hosting_lifecycle_queued": "Hosting operation accepted. Status updates while the routes are processed.",
   "hosting_lifecycle_unavailable": "This account contains unsupported resources or has no eligible native routes.",
@@ -281,7 +283,7 @@
   "hosting_choose": "Choose a website",
   "hosting_packages": "Hosting packages",
   "hosting_package": "Hosting package",
-  "hosting_package_scope": "Reusable website limits. Updating a package updates every linked account. File Manager checks disk and inode quotas; kernel-wide disk/inode and traffic enforcement are not available in this preview.",
+  "hosting_package_scope": "Reusable website limits. Updating a package updates every linked account. File Manager checks disk and inode quotas. Kernel user quotas require supported, active filesystem quotas; network traffic limits are not configured.",
   "hosting_package_name": "Package name",
   "hosting_package_name_help": "Use 3–32 lowercase letters, digits or hyphens; start and end with a letter or digit.",
   "hosting_package_limit": "Package website limit",
@@ -316,7 +318,7 @@
   "runtime_account": "Hosting account",
   "runtime_io": "Accounted block I/O (read + write)",
   "runtime_iops": "Accounted IOPS",
-  "runtime_io_unavailable": "Block I/O accounting unavailable. No I/O quota is configured by the panel.",
+  "runtime_io_unavailable": "Block I/O accounting unavailable; actual enforcement requires kernel readback.",
   "static_title": "Static website files",
   "static_scope": "Publish and edit static website files. Administrator access includes all managed websites and their previous snapshots. PHP pilot routes remain independent.",
   "static_domain": "Website to publish",
@@ -588,7 +590,7 @@
   "db_pma_unavailable": "Unavailable",
   "storage_usage_title": "Account home storage",
   "storage_usage_measure": "Measure usage",
-  "storage_usage_scope": "Home files including Trash only; excludes database and backup storage. Best-effort measurement, not an atomic snapshot. Kernel-wide quota enforcement is unavailable.",
+  "storage_usage_scope": "Home files including Trash only; excludes database and backup storage. Best-effort measurement, not an atomic snapshot. Kernel user quota status is reported separately for the home filesystem.",
   "storage_usage_logical": "Logical disk usage",
   "storage_usage_inodes": "Inodes used",
   "storage_usage_allocated": "Allocated disk space",
@@ -611,5 +613,5 @@
   "databases_page_scope": "Manage isolated MariaDB databases and phpMyAdmin access for your hosting accounts.",
   "backups_page_scope": "Create, download, restore, and remove per-account file and database backups.",
   "storage_quota_kernel_enforced": "Filesystem user quota enforcement active in kernel.",
-  "storage_quota_kernel_advisory": "Advisory quota enforcement only; filesystem lacks active usrquota mount."
+  "storage_quota_kernel_advisory": "Kernel user quota not verified; File Manager checks still apply."
 }

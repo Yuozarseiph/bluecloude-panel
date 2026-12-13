@@ -78,16 +78,15 @@ func (m *Manager) serveBackups(w http.ResponseWriter, r *http.Request, s storage
 		authStatus(w, 400, "invalid_request")
 		return true
 	}
-	if action == "backup_download" {
-		streamAccountBackupDownload(ctx, accountID, body.BackupID, w)
-		return true
-	}
-
 	lock := beginHostingMutation(w)
 	if lock == nil {
 		return true
 	}
 	defer lock.Close()
+	if action == "backup_download" {
+		streamAccountBackupDownload(ctx, accountID, body.BackupID, w)
+		return true
+	}
 
 	payload := map[string]any{"action": action, "account_id": accountID}
 	if action != "backup_create" {

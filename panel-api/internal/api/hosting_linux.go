@@ -137,7 +137,7 @@ func (m *Manager) serveHosting(w http.ResponseWriter, r *http.Request, s storage
 			return fail(storage.ErrHostingInput)
 		}
 		confirmLogin, e := auth.NormalizeLogin(x.ConfirmLogin)
-		if e != nil {
+		if e != nil || confirmLogin != x.ConfirmLogin {
 			return fail(storage.ErrHostingInput)
 		}
 		if info, err := os.Lstat(accountWorkerSocket); err != nil || info.Mode()&os.ModeSocket == 0 {

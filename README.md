@@ -253,3 +253,7 @@ For locally hosted applications, newly created/rotated MariaDB credentials adver
 
 
 Aggregate development QA (`bluecloude test all` or `bluecloude test hosting`) now prompts for panel administrator credentials once per invocation. The verification login uses the real local TLS API and is logged out before the independent live tests. A private one-shot socket handoff avoids repeated prompts without persistent password caching or disabling login throttling. Linux sudo/dependency confirmations are separate. See DEVELOPMENT.md and ADR 0032; full account backup live acceptance is still open.
+
+
+### Hosting-core acceptance candidate (schema 13)
+The development release marker remains 0.7.0. Schema 13 records pending termination durably, and storage statistics verify kernel user quotas against the configured account values. Unsupported or unverified quotas are reported explicitly. Review PLAN.md and DEVELOPMENT.md, take an independent snapshot before updating, and run `bluecloude update` and `bluecloude test all` separately on a disposable environment. This is not a production release.

@@ -134,7 +134,7 @@ def main() -> int:
         assert (hello_stat.st_mode & 0o777) == 0o640
         st, usage, _ = api_req(port, ctx, "GET", "/api/v1/account/home-files/usage", user_cookie)
         assert st == 200 and usage["account_id"] == uid_a and usage["logical_bytes"] >= hello_stat.st_size, usage
-        assert usage["disk_quota_bytes"] == 64 * 1048576 and usage["inode_quota"] == 500 and usage["kernel_quota_enforced"] is False, usage
+        assert usage["disk_quota_bytes"] == 64 * 1048576 and usage["inode_quota"] == 500 and isinstance(usage["kernel_quota_enforced"], bool), usage
         st, admin_usage, _ = api_req(port, ctx, "GET", f"/api/v1/admin/hosting/home-files/usage?account_id={uid_a}", admin_cookie)
         assert st == 200 and admin_usage == usage, admin_usage
         st, _, _ = api_req(port, ctx, "GET", f"/api/v1/admin/hosting/home-files/usage?account_id={uid_b}", user_cookie)

@@ -1,3 +1,18 @@
+# Current development handoff — 2026-12-13
+
+Baseline: owner-supplied source export `90534af`. This combined hosting-core acceptance candidate retains version 0.7.0 and adds schema 13 over schema 12. The previous workflow is preserved below for history; this checkpoint takes precedence over older schema numbers and test instructions. No production release approval.
+
+- Review and extract the root-relative source patch, commit to `main`, and push through the owner's normal Git workflow. Keep history and unrelated changes.
+- Before schema migration or destructive QA, take an independent offline snapshot/export of the disposable Ubuntu 24.04 WSL distribution. Preserve the old database and homes/backups; do not downgrade a migrated DB using an old binary.
+- On the existing disposable installation run `bluecloude update`, followed separately by `bluecloude test all`. Enter the panel administrator credentials once per aggregate run; the sudo prompt and dependency approval are separate. Return the final private QA summary and redacted relevant failure sections only. No tests run implicitly during build/update.
+- Require matching source, active and provisioned commits, schema 13, full runnable QA pass, and review of MANUAL/skipped items. Real account termination, including interrupted cleanup/retry, and full backup/restore must be verified on actual systemd. Kernel user quotas need a supported Linux filesystem with active user quotas and quota tooling, actual EDQUOT and I/O-device enforcement tests. Do not remount or change Windows networking or databases automatically. Unsupported storage quota is not a pass.
+- Independent clean install, upgrade, reboot, recovery and security acceptance remain mandatory. Public domain/DNS/ACME, SSH/SFTP, cron, mail, MFA, transfer and remote backup are not completed by this change. Do not label it v1.0 or production-ready.
+- RULE.md and DEVELOPMENT.md were missing from the source export. The latter is restored using the previous delivered workflow below; RULE.md is not invented.
+
+---
+
+## Historical handoff (older schema and checkpoint values)
+
 # BlueCloude — Development workflow and AI handoff
 
 Last handoff: 2026-12-12, WSL2 operator maintenance increment on reconstructed owner checkpoint `79c9275`. This document records the established workflow and current development checkpoint; it does not authorize a production release. The prior handoff was absent from the new export, so the owner-approved commands were recovered from the previously delivered documentation. Review any newer local copy before replacement.

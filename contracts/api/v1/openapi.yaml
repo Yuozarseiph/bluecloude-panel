@@ -1803,7 +1803,7 @@ components:
               max_sites: {type: integer, minimum: 0, maximum: 100}
               used_sites: {type: integer, minimum: 0, maximum: 100}
               package_name: {type: string, description: Empty for custom quotas}
-              lifecycle_state: {type: string, enum: [active, suspending, suspended, resuming]}
+              lifecycle_state: {type: string, enum: [active, suspending, suspended, resuming, terminating]}
               lifecycle_revision: {type: integer, minimum: 0}
               lifecycle_failed: {type: integer, minimum: 0}
               lifecycle_eligible: {type: boolean, description: Eligible to start a new suspension; server validates again on mutation}

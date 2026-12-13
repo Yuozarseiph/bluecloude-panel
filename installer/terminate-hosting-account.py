@@ -6,6 +6,8 @@ import argparse
 import contextlib
 import fcntl
 import grp
+import re
+import importlib.util
 import json
 import os
 import pathlib
@@ -81,10 +83,10 @@ def verify_termination_db_state(account_id: int, db_path: pathlib.Path = DATABAS
     info = db_path.lstat()
     if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600:
         raise ValueError("Unsafe hosting database")
-    with sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True) as db:
-        row = db.execute("SELECT role, enabled FROM users WHERE id=?", (account_id,)).fetchone()
-        if not row or row[0] != "user" or row[1] != 0:
-            raise ValueError("Disabled user account required before termination")
+    with contextlib.closing(sqlite3.connect(db_path.resolve().as_uri() + "?mode=ro", uri=True)) as db:
+        row = db.execute("SELECT u.role,u.enabled,l.phase,l.termination_pending FROM users u JOIN hosting_accounts h ON h.user_id=u.id JOIN hosting_account_lifecycle l ON l.user_id=u.id WHERE u.id=?", (account_id,)).fetchone()
+        if row != ("user", 0, "suspended", 1):
+            raise ValueError("Durable termination intent required before OS cleanup")
         for tbl in ("hosting_managed_domains", "hosting_site_owners", "hosting_databases"):
             cnt = db.execute(f"SELECT count(*) FROM {tbl} WHERE user_id=?", (account_id,)).fetchone()[0]
             if cnt != 0:
@@ -104,34 +106,95 @@ def remove_root_tree(path: pathlib.Path) -> None:
     path.rmdir()
 
 
+def verify_managed_identity(account_id: int):
+    """Never delete a same-named external account or a changed UID/GID.
+
+    A missing user after a partial userdel is allowed only with an intact
+    matching reservation and no foreign principal using the reserved IDs.
+    """
+    acct = f"bcacct-{account_id}"
+    home = HOMES / acct
+    reg = REGISTRY / f"{account_id}.json"
+    try:
+        pw = pwd.getpwnam(acct)
+    except KeyError:
+        pw = None
+    try:
+        group = grp.getgrnam(acct)
+    except KeyError:
+        group = None
+    if not os.path.lexists(reg):
+        if pw is not None or group is not None or os.path.lexists(home):
+            raise ValueError("Unmanaged identity/home; refusing termination")
+        return None, None
+    checked_dir(REGISTRY, 0o700)
+    checked_file(reg, 0o600)
+    state = json.loads(reg.read_text(encoding="ascii"))
+    if state == {"user_id": account_id} and pw is None and group is None and not os.path.lexists(home):
+        return None, None
+    if not isinstance(state, dict) or set(state) != {"user_id", "uid", "gid"} or state["user_id"] != account_id:
+        raise ValueError("Missing or invalid identity reservation")
+    uid, gid = state["uid"], state["gid"]
+    if type(uid) is not int or type(gid) is not int or uid < 1000 or gid < 1000:
+        raise ValueError("Unsafe reserved UID/GID")
+    if pw is not None and (pw.pw_uid, pw.pw_gid, pw.pw_dir, pw.pw_shell, pw.pw_gecos) != (uid, gid, str(home), "/usr/sbin/nologin", f"BlueCloude managed account {account_id}"):
+        raise ValueError("Linux identity differs from reservation")
+    if group is not None and (group.gr_gid != gid or any(member != acct for member in group.gr_mem)):
+        raise ValueError("Linux group differs from reservation")
+    if any(other.pw_name != acct and (other.pw_uid == uid or other.pw_gid == gid) for other in pwd.getpwall()):
+        raise ValueError("Reserved UID/GID now belongs to another user")
+    if any(other.gr_name != acct and other.gr_gid == gid for other in grp.getgrall()):
+        raise ValueError("Reserved GID now belongs to another group")
+    if os.path.lexists(home):
+        if pw is None or group is None or checked_dir(home, 0o750).st_gid != gid:
+            raise ValueError("Home identity differs from reservation")
+    return pw, group
+
+
+def require_no_mounts(path: pathlib.Path) -> None:
+    # st_dev alone cannot detect same-device bind mounts. Check the actual
+    # mount namespace before recursion; tenants cannot create new mounts.
+    target = str(path)
+    for line in pathlib.Path("/proc/self/mountinfo").read_text(encoding="utf-8", errors="surrogateescape").splitlines():
+        fields = line.split()
+        if len(fields) < 6:
+            raise ValueError("Malformed mountinfo")
+        mount = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), fields[4])
+        if mount == target or mount.startswith(target + "/"):
+            raise ValueError("Mounted path inside cleanup boundary")
+
+
 def kill_uid_processes(uid: int) -> None:
-    if uid < 1000:
-        raise ValueError("Refusing to terminate system UID processes")
+    if uid < 1000 or not hasattr(os, "pidfd_open") or not hasattr(signal, "pidfd_send_signal"):
+        raise ValueError("Safe UID process cleanup unavailable")
     deadline = time.monotonic() + 3.0
     while True:
-        pids: list[int] = []
+        found = False
         for entry in os.listdir("/proc"):
-            if not entry.isdigit():
+            if not entry.isdigit() or int(entry) == os.getpid():
                 continue
             pid = int(entry)
-            if pid == os.getpid():
+            try:
+                # Pin the process before reading its UID. A recycled PID must
+                # not cause a signal to reach an unrelated process.
+                fd = os.pidfd_open(pid)
+            except ProcessLookupError:
                 continue
             try:
-                status = pathlib.Path(f"/proc/{pid}/status").read_text(encoding="ascii", errors="replace")
-            except OSError:
-                continue
-            for line in status.splitlines():
-                if line.startswith("Uid:"):
-                    if any(part.isdigit() and int(part) == uid for part in line.split()[1:5]):
-                        pids.append(pid)
-                    break
-        if not pids:
+                try:
+                    status = pathlib.Path(f"/proc/{pid}/status").read_text(encoding="ascii", errors="replace")
+                except FileNotFoundError:
+                    continue
+                if any(line.startswith("Uid:") and str(uid) in line.split()[1:5] for line in status.splitlines()):
+                    found = True
+                    try:
+                        signal.pidfd_send_signal(fd, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+            finally:
+                os.close(fd)
+        if not found:
             return
-        for pid in pids:
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except OSError:
-                pass
         if time.monotonic() >= deadline:
             raise RuntimeError(f"Processes still active for UID {uid}")
         time.sleep(0.1)
@@ -140,19 +203,30 @@ def kill_uid_processes(uid: int) -> None:
 def clear_quota_if_active(acct: str) -> None:
     setquota = shutil.which("setquota") or ("/usr/sbin/setquota" if pathlib.Path("/usr/sbin/setquota").is_file() else "")
     quotaon = shutil.which("quotaon") or ("/usr/sbin/quotaon" if pathlib.Path("/usr/sbin/quotaon").is_file() else "")
-    if not setquota or not quotaon:
-        return
-    res = subprocess.run(["findmnt", "-no", "TARGET,OPTIONS", "-T", str(HOMES)], check=False, capture_output=True, text=True)
-    if res.returncode != 0 or not res.stdout.strip():
-        return
+    path = HOMES / acct
+    if not path.is_dir():
+        path = HOMES
+    res = subprocess.run(["findmnt", "-no", "TARGET,OPTIONS", "-T", str(path)], check=False, capture_output=True, text=True, timeout=5)
+    if res.returncode != 0 or len(res.stdout.splitlines()) != 1 or not res.stdout.strip():
+        raise ValueError("Cannot verify filesystem before quota cleanup")
     parts = res.stdout.strip().split(None, 1)
     target = parts[0]
     opts = {o.split("=")[0].strip() for o in (parts[1] if len(parts) > 1 else "").split(",") if o.strip()}
     if not (opts & {"usrquota", "usrjquota", "quota"}):
         return
-    qcheck = subprocess.run([quotaon, "-pu", target], check=False, capture_output=True, text=True)
-    if qcheck.returncode == 0 or "is on" in (qcheck.stdout + qcheck.stderr):
-        subprocess.run([setquota, "-u", acct, "0", "0", "0", "0", target], check=False, capture_output=True, text=True)
+    if not setquota or not quotaon:
+        raise ValueError("Quota tools unavailable; preserve UID until cleanup is verified")
+    qcheck = subprocess.run([quotaon, "-pu", target], check=False, capture_output=True, text=True, timeout=5, env={**os.environ, "LC_ALL": "C"})
+    # Do not silently release a UID while its old quota may be inherited.
+    if "is on" not in qcheck.stdout or "is off" in qcheck.stdout:
+        raise ValueError("Cannot verify active user quota before cleanup")
+    run([setquota, "-u", acct, "0", "0", "0", "0", target])
+    spec = importlib.util.spec_from_file_location("storage_quota_readback", HERE / "check-account-storage.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    q = mod.kernel_quota_record(path, pwd.getpwnam(acct).pw_uid)
+    if q.valid & 5 != 5 or any((q.bhard, q.bsoft, q.ihard, q.isoft)):
+        raise ValueError("Kernel quota cleanup could not be verified")
 
 
 def clear_dir_fd(dir_fd: int, expected_dev: int, depth: int = 0) -> None:
@@ -180,6 +254,7 @@ def clear_dir_fd(dir_fd: int, expected_dev: int, depth: int = 0) -> None:
 def remove_home_safe(home: pathlib.Path) -> None:
     if not os.path.lexists(home):
         return
+    require_no_mounts(home)
     home_base_dev = checked_dir(HOMES).st_dev
     fd = os.open(home, DIR_FLAGS)
     try:
@@ -197,12 +272,24 @@ def remove_backup_dir(bdir: pathlib.Path) -> None:
         return
     checked_dir(BACKUP_BASE, 0o700)
     checked_dir(bdir, 0o700)
-    for child in list(bdir.iterdir()):
-        info = child.lstat()
+    fd = os.open(bdir / ".lock", os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK, 0o600)
+    try:
+        info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_gid != 0 or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600:
-            raise ValueError(f"Unsafe backup object in {bdir}")
-        child.unlink()
-    bdir.rmdir()
+            raise ValueError("Unsafe backup lock")
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        children = list(bdir.iterdir())
+        for child in children:
+            info = child.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or info.st_gid != 0 or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o600:
+                raise ValueError(f"Unsafe backup object in {bdir}")
+        for child in children:
+            if child.name != ".lock":
+                child.unlink()
+        (bdir / ".lock").unlink()
+        bdir.rmdir()
+    finally:
+        os.close(fd)
 
 
 def terminate_account(account_id: int) -> dict:
@@ -211,13 +298,16 @@ def terminate_account(account_id: int) -> dict:
     acct = f"bcacct-{account_id}"
     with hosting_lock():
         verify_termination_db_state(account_id)
+        pw, group = verify_managed_identity(account_id)
+        for path in (HOMES / acct, MOUNT_BASE / acct, PHP_CONF_BASE / acct, BACKUP_BASE / acct):
+            require_no_mounts(path)
 
         svc = f"bluecloude-php-account@{acct}.service"
-        subprocess.run(["systemctl", "disable", "--now", svc], check=False, capture_output=True)
-        for _ in range(25):
-            if subprocess.run(["systemctl", "is-active", "--quiet", svc], check=False).returncode != 0:
-                break
-            time.sleep(0.2)
+        run(["systemctl", "disable", "--now", svc])
+        status = run(["systemctl", "show", "-p", "ActiveState", "-p", "UnitFileState", svc]).stdout
+        props = dict(line.split("=", 1) for line in status.splitlines() if "=" in line)
+        if props.get("ActiveState") != "inactive" or props.get("UnitFileState") not in ("disabled", "static", ""):
+            raise ValueError("PHP runtime stop/disable could not be verified")
 
         unit_reloaded = False
         svc_drop = SYSTEMD_DIR / f"{svc}.d"
@@ -258,14 +348,7 @@ def terminate_account(account_id: int) -> dict:
         run([sys.executable, "-I", str(HERE / "apply-account-limits.py"), str(account_id), "--remove"])
 
         home = HOMES / acct
-        pw = None
-        try:
-            pw = pwd.getpwnam(acct)
-        except KeyError:
-            pass
         if pw is not None:
-            if pw.pw_uid < 1000 or pw.pw_dir != str(home):
-                raise ValueError("Linux identity outside managed hosting bounds")
             kill_uid_processes(pw.pw_uid)
             clear_quota_if_active(acct)
 
@@ -292,13 +375,12 @@ def terminate_account(account_id: int) -> dict:
             else:
                 raise RuntimeError("Linux group still exists after groupdel")
 
+        remove_backup_dir(BACKUP_BASE / acct)
         reg = REGISTRY / f"{account_id}.json"
         if os.path.lexists(reg):
             checked_dir(REGISTRY, 0o700)
             checked_file(reg, 0o600)
             reg.unlink()
-
-        remove_backup_dir(BACKUP_BASE / acct)
 
     return {"account_id": account_id, "terminated": True}
 

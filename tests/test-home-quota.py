@@ -56,6 +56,29 @@ class StorageAccountingTest(unittest.TestCase):
                 scan.measure_tree(self.root)
 
 
+class KernelQuotaReadbackTest(unittest.TestCase):
+    def test_exact_limits_only(self):
+        from types import SimpleNamespace
+        import subprocess
+        with tempfile.TemporaryDirectory() as tmp:
+            home=pathlib.Path(tmp)/'bcacct-42';home.mkdir()
+            pw=SimpleNamespace(pw_uid=12345,pw_gid=home.stat().st_gid,pw_dir=str(home),pw_gecos='BlueCloude managed account 42')
+            quota=scan.QuotaRecord();quota.valid=5
+            quota.bhard=quota.bsoft=64*1024;quota.ihard=quota.isoft=500
+            mount=subprocess.CompletedProcess([],0,'/home rw,usrquota\n','')
+            active=subprocess.CompletedProcess([],0,'user quota on /home is on\n','')
+            with patch.object(scan.pathlib.Path,'lstat',return_value=SimpleNamespace(st_mode=0o40750,st_uid=0,st_gid=pw.pw_gid)),patch.object(scan.pwd,'getpwnam',return_value=pw),patch.object(scan.subprocess,'run',side_effect=[mount,active]*4),patch.object(scan,'kernel_quota_record',return_value=quota):
+                self.assertTrue(scan.verify_kernel_user_quota(home,42,64,500))
+                quota.ihard=499
+                self.assertFalse(scan.verify_kernel_user_quota(home,42,64,500))
+                quota.ihard=500;quota.bsoft=0
+                self.assertFalse(scan.verify_kernel_user_quota(home,42,64,500))
+                quota.bsoft=64*1024;quota.valid=1
+                self.assertFalse(scan.verify_kernel_user_quota(home,42,64,500))
+            with patch.object(scan.pathlib.Path,'lstat',return_value=SimpleNamespace(st_mode=0o40750,st_uid=0,st_gid=pw.pw_gid)),patch.object(scan.pwd,'getpwnam',return_value=pw),patch.object(scan.subprocess,'run',side_effect=[mount,subprocess.CompletedProcess([],0,'user quota on /home is off\n','')]),patch.object(scan,'kernel_quota_record') as read:
+                self.assertFalse(scan.verify_kernel_user_quota(home,42,64,500));read.assert_not_called()
+
+
 class PMAAndQuotaFilesTest(unittest.TestCase):
     def test_phpmyadmin_files_exist(self):
         self.assertTrue((ROOT / "installer" / "provision-phpmyadmin.sh").is_file())

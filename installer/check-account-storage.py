@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Measure real allocated/logical disk bytes and inodes for a hosting account home."""
 import argparse
+import ctypes
+import platform
+import pwd
 import json
 import os
 import pathlib
@@ -54,37 +57,61 @@ def detect_fs_quota_support(path: pathlib.Path) -> bool:
     return bool(opts & {"usrquota", "usrjquota", "grpquota", "prjquota", "quota"})
 
 
-def verify_kernel_user_quota(path: pathlib.Path, account_id: int) -> bool:
-    res = subprocess.run(
-        ["findmnt", "-no", "TARGET,OPTIONS", "-T", str(path)],
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    if res.returncode != 0 or not res.stdout.strip():
+class QuotaRecord(ctypes.Structure):
+    # Linux UAPI struct if_dqblk, quota block units are 1024 bytes.
+    _fields_ = [(name, ctypes.c_uint64) for name in (
+        "bhard", "bsoft", "space", "ihard", "isoft", "inodes", "btime", "itime"
+    )] + [("valid", ctypes.c_uint32)]
+
+
+def kernel_quota_record(path: pathlib.Path, uid: int) -> QuotaRecord:
+    # quotactl_fd addresses the filesystem containing an open directory; no
+    # device node needs exposing to a PrivateDevices systemd worker.
+    # Limit support to the reviewed 64-bit Linux ABIs; fail closed elsewhere.
+    if platform.system() != "Linux" or platform.machine() not in ("x86_64", "aarch64") or ctypes.sizeof(ctypes.c_void_p) != 8:
+        raise OSError("Unsupported quota readback ABI")
+    libc = ctypes.CDLL(None, use_errno=True)
+    syscall = libc.syscall
+    syscall.restype = ctypes.c_long
+    record = QuotaRecord()
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        # __NR_quotactl_fd=443, QCMD(Q_GETQUOTA, USRQUOTA)=0x80000700.
+        if syscall(ctypes.c_long(443), ctypes.c_uint(fd), ctypes.c_uint(0x80000700), ctypes.c_uint(uid), ctypes.byref(record)) != 0:
+            err = ctypes.get_errno()
+            raise OSError(err, "Kernel quota readback failed")
+        return record
+    finally:
+        os.close(fd)
+
+
+def verify_kernel_user_quota(path: pathlib.Path, account_id: int, disk_mb: int, inode_quota: int) -> bool:
+    if not (64 <= disk_mb <= 1048576 and 500 <= inode_quota <= 10000000):
         return False
-    parts = res.stdout.strip().split(None, 1)
-    target = parts[0]
-    opts = {o.split("=")[0].strip() for o in (parts[1] if len(parts) > 1 else "").split(",") if o.strip()}
-    if not (opts & {"usrquota", "usrjquota", "quota"}):
+    try:
+        acct = f"bcacct-{account_id}"
+        pw = pwd.getpwnam(acct)
+        info = path.lstat()
+        if (pw.pw_uid < 1000 or pw.pw_dir != str(path) or pw.pw_gecos != f"BlueCloude managed account {account_id}"
+                or not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_gid != pw.pw_gid):
+            return False
+        res = subprocess.run(["findmnt", "-no", "TARGET,OPTIONS", "-T", str(path)], check=False,
+                             capture_output=True, text=True, timeout=5)
+        if res.returncode != 0 or len(res.stdout.splitlines()) != 1:
+            return False
+        parts = res.stdout.strip().split(None, 1)
+        if len(parts) != 2 or not ({o.split("=")[0] for o in parts[1].split(",")} & {"usrquota", "usrjquota", "quota"}):
+            return False
+        quotaon = shutil.which("quotaon") or "/usr/sbin/quotaon"
+        status = subprocess.run([quotaon, "-pu", parts[0]], check=False, capture_output=True,
+                                text=True, timeout=5, env={**os.environ, "LC_ALL": "C"})
+        if "is on" not in status.stdout or "is off" in status.stdout:
+            return False
+        q = kernel_quota_record(path, pw.pw_uid)
+        return (q.valid & 5 == 5 and q.bhard == q.bsoft == disk_mb * 1024
+                and q.ihard == q.isoft == inode_quota)
+    except (OSError, KeyError, ValueError, subprocess.SubprocessError):
         return False
-    quotaon = shutil.which("quotaon") or ("/usr/sbin/quotaon" if pathlib.Path("/usr/sbin/quotaon").is_file() else "")
-    if not quotaon:
-        return False
-    qcheck = subprocess.run([quotaon, "-pu", target], check=False, capture_output=True, text=True)
-    if qcheck.returncode != 0 and "is on" not in (qcheck.stdout + qcheck.stderr):
-        return False
-    repquota = shutil.which("repquota") or ("/usr/sbin/repquota" if pathlib.Path("/usr/sbin/repquota").is_file() else "")
-    if not repquota:
-        return False
-    rep = subprocess.run([repquota, "-u", "-O", "csv", target], check=False, capture_output=True, text=True)
-    if rep.returncode == 0 and f"bcacct-{account_id}" in rep.stdout:
-        return True
-    quota_cmd = shutil.which("quota") or ("/usr/bin/quota" if pathlib.Path("/usr/bin/quota").is_file() else "")
-    if quota_cmd:
-        q = subprocess.run([quota_cmd, "-u", f"bcacct-{account_id}"], check=False, capture_output=True, text=True)
-        return q.returncode in (0, 1) and target in q.stdout
-    return False
 
 
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
@@ -194,7 +221,7 @@ def main() -> int:
                 "over_disk_quota": allocated > disk_quota_bytes,
                 "over_inode_quota": inodes > inode_quota,
                 "filesystem_quota_option_present": detect_fs_quota_support(home),
-                "kernel_quota_enforced": verify_kernel_user_quota(home, args.account_id),
+                "kernel_quota_enforced": verify_kernel_user_quota(home, args.account_id, disk_mb, inode_quota),
             }
         )
     )

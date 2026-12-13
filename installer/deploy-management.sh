@@ -76,7 +76,7 @@ for f in go.mod go.sum package-lock.json; do install -m 0644 "$build/$f" "$stage
 install -m 0644 "$unit" "$stage/build-manifest/previous-api.service"
 install -m 0644 "$unit_source" "$stage/build-manifest/api.service"
 printf '%s\n' "$commit" > "$stage/build-manifest/git-commit"
-printf '12\n' > "$stage/build-manifest/schema-version"
+printf '13\n' > "$stage/build-manifest/schema-version"
 # Do not run newly built programs as root, even for version checks.
 [[ $(runuser -u hosting-panel-api -- "$stage/bin/panel-api" --version) == 0.7.0 ]] || fail 'Wrong API version.'
 [[ $(runuser -u hosting-panel-api -- "$stage/bin/panel-cli" version) == 0.7.0 ]] || fail 'Wrong CLI version.'
@@ -118,7 +118,7 @@ done
 [[ $(stat -c '%U:%G:%a' "$state/panel.sqlite3") == hosting-panel-api:hosting-panel-api:600 ]] || fail 'Invalid state file permissions.'
 [[ $(curl --noproxy '*' --cacert "$cert" -sS --max-time 8 -o /dev/null -w '%{http_code}' "$url/api/v1/admin/users") == 401 ]] || fail 'Anonymous management access is not denied.'
 [[ $(curl --noproxy '*' --cacert "$cert" -sS --max-time 8 -o /dev/null -w '%{http_code}' "$url/api/v1/admin/preview-sites") == 401 ]] || fail 'Anonymous preview inventory access is not denied.'
-# Verify the v12 migration, not just HTTP startup.
-runuser -u hosting-panel-api -- python3 -c 'import sqlite3; c=sqlite3.connect("file:/var/lib/hosting-panel/panel.sqlite3?mode=ro",uri=True); assert c.execute("select max(version) from schema_migrations").fetchone()==(12,)'
+# Verify the v13 migration, not just HTTP startup.
+runuser -u hosting-panel-api -- python3 -c 'import sqlite3; c=sqlite3.connect("file:/var/lib/hosting-panel/panel.sqlite3?mode=ro",uri=True); assert c.execute("select max(version) from schema_migrations").fetchone()==(13,)'
 metadata 0.7.0
 printf '[deploy] Active v0.7.0; v%s retained. Agent stays on 0.2.0.\n' "$previous"

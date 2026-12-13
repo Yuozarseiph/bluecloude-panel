@@ -60,6 +60,23 @@ class ReconcileTest(unittest.TestCase):
         self.assertEqual(report["failed"][0]["account_id"], 5)
         self.assertIn("pids.max", report["failed"][0]["error"])
 
+    def test_quota_drift_reapplied_and_unavailable_reported(self):
+        calls = []
+        applier = FakeApplier({f"bluecloude-acct-{i}.slice" for i in (1, 2, 5)})
+        states = {1: "verified", 2: "drift", 5: "unavailable"}
+        applier.filesystem_quota_state = lambda db, aid: states[aid]
+        def apply(aid):
+            calls.append(aid)
+            states[aid] = "verified"
+            return subprocess.CompletedProcess([], 0, "", "")
+        report = rec.reconcile(self.db, applier, apply)
+        self.assertEqual(calls, [2])
+        self.assertEqual(report["reapplied"], [2])
+        self.assertEqual(report["quota_unverified"], [5])
+        states[2] = "drift"
+        report = rec.reconcile(self.db, applier, lambda aid: subprocess.CompletedProcess([], 0, "", ""))
+        self.assertEqual(report["failed"][0]["account_id"], 2)
+
     def test_pre_lifecycle_schema(self):
         with sqlite3.connect(self.db) as c:
             c.execute("DROP TABLE hosting_account_lifecycle")

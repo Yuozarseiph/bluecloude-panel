@@ -97,12 +97,12 @@ def measure_usage(home: pathlib.Path, *, deduplicate=True) -> tuple[int, int]:
         fail("storage_usage_unavailable")
 
 
-def op_usage(home: pathlib.Path) -> None:
+def op_usage(home: pathlib.Path, kernel_quota_enforced: bool = False) -> None:
     try:
         allocated, logical, inodes = _usage.measure_tree(home, reject_mounts=True)
     except (OSError, ValueError):
         fail("storage_usage_unavailable")
-    respond({"status": "ok", "allocated_bytes": allocated, "logical_bytes": logical, "inodes_used": inodes})
+    respond({"status": "ok", "allocated_bytes": allocated, "logical_bytes": logical, "inodes_used": inodes, "kernel_quota_enforced": kernel_quota_enforced})
 
 
 def enforce_quota(home: pathlib.Path, disk_quota_mb: int, inode_quota: int, add_bytes: int = 0, add_inodes: int = 0) -> None:
@@ -695,10 +695,15 @@ def main() -> None:
     home = pathlib.Path(f"/home/{acct}")
     if not home.is_dir() or home.is_symlink():
         fail("account_not_provisioned")
+    kernel_quota = False
+    if action == "usage":
+        # Read desired values from the authoritative DB, not the request.
+        disk_mb, inode_q = _usage.read_storage_quotas(_usage.DEFAULT_DB, account_id)
+        kernel_quota = _usage.verify_kernel_user_quota(home, account_id, disk_mb, inode_q)
     home, home_lock_fd = enter_account_home(home, pw.pw_uid, pw.pw_gid, prepare=action != "usage")
 
     if action == "usage":
-        op_usage(home)
+        op_usage(home, kernel_quota)
     elif action == "list":
         op_list(home, req)
     elif action == "mkdir":

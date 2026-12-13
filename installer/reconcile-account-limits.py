@@ -78,10 +78,17 @@ def try_lock():
 def reconcile(db_path: pathlib.Path, applier, apply_cmd, lock_fn=None) -> dict:
     if lock_fn is None:
         lock_fn = contextlib.nullcontext
-    report = {"checked": 0, "in_sync": [], "reapplied": [], "busy": [], "failed": []}
+    report = {"checked": 0, "in_sync": [], "reapplied": [], "busy": [], "failed": [], "quota_unverified": []}
+    def quota_state(account_id):
+        check = getattr(applier, "filesystem_quota_state", None)
+        return check(db_path, account_id) if check else "unavailable"
+
     for account_id, *limits in active_accounts(db_path):
         report["checked"] += 1
-        if in_sync(applier, account_id, *limits):
+        quota = quota_state(account_id)
+        if in_sync(applier, account_id, *limits) and quota != "drift":
+            if quota != "verified":
+                report["quota_unverified"].append(account_id)
             report["in_sync"].append(account_id)
             continue
         try:
@@ -89,14 +96,22 @@ def reconcile(db_path: pathlib.Path, applier, apply_cmd, lock_fn=None) -> dict:
                 current = {a[0]: a[1:] for a in active_accounts(db_path)}
                 if account_id not in current:
                     continue
-                if in_sync(applier, account_id, *current[account_id]):
+                quota = quota_state(account_id)
+                if in_sync(applier, account_id, *current[account_id]) and quota != "drift":
+                    if quota != "verified":
+                        report["quota_unverified"].append(account_id)
                     report["in_sync"].append(account_id)
                     continue
                 res = apply_cmd(account_id)
+                after = quota_state(account_id)
         except BlockingIOError:
             report["busy"].append(account_id)
             continue
-        if res.returncode == 0:
+        if res.returncode == 0 and after == "drift":
+            report["failed"].append({"account_id": account_id, "error": "Kernel user quota does not match desired limits"})
+        elif res.returncode == 0:
+            if after != "verified":
+                report["quota_unverified"].append(account_id)
             report["reapplied"].append(account_id)
         else:
             report["failed"].append({"account_id": account_id, "error": (res.stderr or res.stdout).strip()[-300:]})

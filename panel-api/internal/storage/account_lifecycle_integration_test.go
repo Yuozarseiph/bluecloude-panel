@@ -220,6 +220,24 @@ func TestAccountDatabaseOnlyLifecycleAndTermination(t *testing.T) {
 		t.Fatalf("unexpected termination plan: doms=%+v dbs=%+v", doms, dbs)
 	}
 	check(s.FinalizeAccountTermination(ctx, admin, id, now), ErrAccountConflict)
+	// A failed/abandoned teardown is durable and cannot be reopened by a
+	// generic user update, quota removal, resume, or direct cascade.
+	invPending, e := s.HostingInventory(ctx, admin, true, now)
+	check(e, nil)
+	if len(invPending.Accounts) != 1 || invPending.Accounts[0].LifecycleState != "terminating" || invPending.Accounts[0].Enabled {
+		t.Fatal(invPending)
+	}
+	check(s.ChangeAccount(ctx, admin, id, "user", true, "", false, now), ErrAccountConflict)
+	check(s.PutHostingAccount(ctx, admin, "db-term-tenant", 0, now), ErrAccountConflict)
+	check(s.BeginAccountLifecycle(ctx, admin, id, invPending.Accounts[0].LifecycleRevision, "resume", now), ErrAccountConflict)
+	if _, err := s.db.ExecContext(ctx, `DELETE FROM hosting_accounts WHERE user_id=?`, id); err == nil {
+		t.Fatal("termination intent removed by cascade")
+	}
+	_, retryDBs, e := s.PrepareAccountTermination(ctx, admin, id, "db-term-tenant", now)
+	check(e, nil)
+	if len(retryDBs) != 1 || retryDBs[0].DBName != ident {
+		t.Fatal(retryDBs)
+	}
 	_, e = s.DeleteHostingDatabase(ctx, admin, true, ident, now)
 	check(e, nil)
 	check(s.FinalizeAccountTermination(ctx, admin, id, now), nil)
@@ -242,7 +260,7 @@ func TestAccountLifecycleMigrationPreservesNativeRoute(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if e = s.PutHostingAccount(ctx, admin, "historical-native", 2, now); e != nil {
+	if _, e = s.db.ExecContext(ctx, `INSERT INTO hosting_accounts(user_id,max_sites,updated_at) VALUES(?,2,?)`, id, now.Unix()); e != nil {
 		t.Fatal(e)
 	}
 	if _, e = s.db.ExecContext(ctx, `INSERT INTO hosting_site_owners(domain,user_id,updated_at) VALUES('historical.test',?,?)`, id, now.Unix()); e != nil {
