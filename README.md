@@ -2,7 +2,7 @@
 
 A lightweight, self-hosted web hosting control panel built with Go and React.
 
-**Current development checkpoint:** v0.7.0, SQLite schema v11, independent agent 0.2.0. The supplied `85e042a` export includes native domains, account lifecycle, account resource readback/reconciliation, PHP settings, MariaDB management, loopback-only phpMyAdmin and scheduled account backups. PLAN.md records earlier Ubuntu acceptance at v0.7.0; this is not production release sign-off. Owner WSL acceptance at `79c9275` confirmed provisioning, backend and native lifecycle; Chromium dependencies and backup creation remain open. The next operator maintenance increment requires matching live acceptance. See [DEVELOPMENT.md](DEVELOPMENT.md) for the current operator workflow and [ADR 0026](docs/adr/0026-backup-and-sql-client-confinement.md) for the backup safety and recovery boundaries.
+**Current checkpoint:** v0.7.0, SQLite schema 13, independent agent 0.2.0. Server and disposable development installations now use separate explicit deployment profiles. The owner reported 42 runnable suites passing at `04c2961`, then 5 PASS, 0 FAIL, 1 BLOCKED in focused storage acceptance at `8c043eb`. Real filesystem quota enforcement and clean independent Ubuntu acceptance remain open. The server profile is a local-access release candidate, not an approved public production release. See [DEVELOPMENT.md](DEVELOPMENT.md) and [ADR 0036](docs/adr/0036-server-deployment-profile.md).
 
 The unprivileged Go HTTPS API embeds a React interface and communicates with a separate privileged Go agent using a Unix socket. SQLite stores identity state outside the release directory. No PHP, Laravel, Composer, Nginx or Apache is required for the panel itself.
 
@@ -17,9 +17,54 @@ The preview implements first-administrator setup, Argon2id passwords, login/logo
 - Internet access for dependencies; a clean VM checkpoint or backup before deployment
 - Reviewed `panel-ui/package-lock.json` in the committed checkout
 
+## Install on a dedicated Ubuntu server (server profile)
+
+Use a clean independent Ubuntu 24.04 LTS system with systemd, cgroup v2 controllers cpu/memory/pids/io, and an ext4 filesystem supporting active user quota for `/home`. WSL stays a development environment. The installer will not format, mount or activate quotas, change SSH/network/firewall settings, or take ownership of an existing hosting stack. Prepare storage separately. Keep the system private and take an independent backup before adding customer data.
+
+As the regular SSH user, install prerequisites and clone the canonical source. Review the intended commit on your workstation; enter its full 40-character hash, not a floating branch name. Do not pipe downloaded scripts into a root shell.
+
+```bash
+sudo apt-get install -y git curl ca-certificates quota python3
+git clone --branch main https://github.com/Yuozarseiph/bluecloude-panel.git ~/hosting-panel
+cd ~/hosting-panel
+git log -1 --oneline
+git status --short
+sudo bash installer/server-preflight.sh
+read -r -p 'Reviewed 40-character commit: ' reviewed
+sudo bash installer/install.sh --server "$reviewed"
+```
+
+Type `INSTALL`, create your administrator locally, and choose the management `.test` hostname. No demonstration site/runtime is created. The existing installer uses pinned Go/Node source builds; signed prebuilt releases are not yet available. Server mode does not imply public DNS, ACME or public web listeners. After successful provisioning:
+
+```bash
+bluecloude profile
+bluecloude doctor
+bluecloude urls
+sudo bash installer/server-preflight.sh
+```
+
+Use an SSH forward of the configured HTTPS port (default 8443) to the same local port and access `https://localhost:8443/`. Verify the self-signed certificate fingerprint locally before trusting it. Sign in, create your own package/account/local domain, and verify ordinary non-destructive operations. Do not run QA scripts on this installation. The existing `test` commands are blocked by the CLI in server mode, not a sandbox against root running scripts manually. Actual EDQUOT testing belongs on a separate disposable independent Ubuntu environment with equivalent storage.
+
+### Server updates
+
+Keep `/etc/hosting-panel/deployment-profile` root-owned and unchanged. Never change profile by editing the marker. In a maintenance window, preserve independent backups of the entire server and account data, then as the regular user review the target revision and fast-forward explicitly:
+
+```bash
+cd ~/hosting-panel
+git fetch origin main
+read -r -p 'Reviewed 40-character commit: ' reviewed
+# Inspect the target, and require it to be on the canonical main history.
+git show --stat "$reviewed"
+git merge-base --is-ancestor "$reviewed" origin/main && git merge --ff-only "$reviewed" && bluecloude update "$reviewed"
+```
+
+The CLI asks for `UPDATE`, not `DEV`, and does not fetch or pull automatically. It requires the exact clean checked-out commit and reruns the read-only server storage preflight before quiescing workers. `bluecloude reconcile` requires the matching installed revision. Failed partial provisioning retains panel/data; use `doctor`, `logs` and the matching `reconcile` path after addressing the specific failure. Do not blindly downgrade a migrated SQLite database; restore an independently verified backup or follow reviewed recovery. Signed release channels and full public production approval are still pending.
+
+The following earlier DEV instructions are for disposable development environments only. Server installations must use the server commands above.
+
 ## Operator control center
 
-On the reviewed development checkout, `bash ./bluecloude install` starts installation. Once installed, run `bluecloude` for the numbered Go CLI menu or use `bluecloude doctor`, `bluecloude reconcile`, `bluecloude update` and `bluecloude test backend`. The extended menu includes fixed Linux service management, local administrator reset, backup list/create/restore/delete, read-only account IDs, browser preflight, private reports and scoped logs. Use `bluecloude test all` (menu 23) for the full reviewed development QA manifest, with a private combined terminal/log report and per-suite PASS/FAIL/BLOCKED/MANUAL summary. Independent suites continue after failures; only run in a disposable development environment, not as production sign-off. Recovery guidance and uninstall inventory do not mutate data. Source updates and live QA remain separate and development-only. See [DEVELOPMENT.md](DEVELOPMENT.md) and [ADR 0027](docs/adr/0027-operator-control-center.md) for the WSL workflow, safety limits, bootstrap and remaining acceptance gates; see also [ADR 0028](docs/adr/0028-operator-maintenance-and-backup-diagnostics.md).
+On the reviewed development checkout, `bash ./bluecloude install` starts installation. Once installed, run `bluecloude` for the numbered Go CLI menu or use `bluecloude doctor`, `bluecloude reconcile`, `bluecloude update` and `bluecloude test backend`. The extended menu includes fixed Linux service management, local administrator reset, backup list/create/restore/delete, read-only account IDs, browser preflight, private reports and scoped logs. Use `bluecloude test all` (menu 23) for the full reviewed development QA manifest, with a private combined terminal/log report and per-suite PASS/FAIL/BLOCKED/MANUAL summary. Independent suites continue after failures; only run in a disposable development environment, not as production sign-off. Recovery guidance and uninstall inventory do not mutate data. Development updates and live QA remain separate; server updates use the reviewed-commit workflow above. See [DEVELOPMENT.md](DEVELOPMENT.md) and [ADR 0027](docs/adr/0027-operator-control-center.md) for the WSL workflow, safety limits, bootstrap and remaining acceptance gates; see also [ADR 0028](docs/adr/0028-operator-maintenance-and-backup-diagnostics.md).
 
 ## Fresh installation (disposable Ubuntu 24.04 VM only)
 
@@ -29,7 +74,7 @@ Use a clean committed development checkout; do not install on the working VM.
 sudo env BLUECLOUDE_DEVELOPMENT_VM=1 bash installer/install.sh
 ```
 
-The installer builds unprivileged with pinned Go 1.27.5 and Node v22.24.0, initializes SQLite schema v11 and asks for the first administrator username and password. Choose a password at least 15 characters long and no more than 256 UTF-8 bytes. The default HTTPS port is 8443. Keep the panel loopback-only.
+The installer builds unprivileged with pinned Go 1.27.5 and Node v22.24.0, initializes SQLite schema 13 and asks for the first administrator username and password. Choose a password at least 15 characters long and no more than 256 UTF-8 bytes. The default HTTPS port is 8443. Keep the panel loopback-only.
 
 ## Upgrade from v0.5.27 or v0.6.0; refresh v0.7.0 (disposable clone only)
 
@@ -39,7 +84,7 @@ Retain a disposable WordPress fixture and take an independent backup/checkpoint 
 BLUECLOUDE_DEVELOPMENT_VM=1 bash installer/update.sh
 ```
 
-This path builds the exact commit, verifies artifacts before stopping workers, and takes a cold SQLite snapshot before activating the reviewed schema-v11 ledger. A running v0.7.0 rebuilds and deploys a different committed revision without a version bump; the identical revision only reconciles hosting. Refresh retains the previous artifact directory and a cold database backup; use a disposable VM checkpoint before updating. Never overwrite an installed database with an old snapshot as an automatic downgrade. Use the current commands in DEVELOPMENT.md; the historical v0.6.0 runbook documents earlier acceptance fixtures.
+This path builds the exact commit, verifies artifacts before stopping workers, and takes a cold SQLite snapshot before activating the reviewed schema-13 ledger. A running v0.7.0 rebuilds and deploys a different committed revision without a version bump; the identical revision only reconciles hosting. Refresh retains the previous artifact directory and a cold database backup; use a disposable VM checkpoint before updating. Never overwrite an installed database with an old snapshot as an automatic downgrade. Use the current commands in DEVELOPMENT.md; the historical v0.6.0 runbook documents earlier acceptance fixtures.
 
 ## Access
 

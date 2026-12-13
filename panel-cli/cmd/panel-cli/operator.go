@@ -67,6 +67,11 @@ func doctor() error {
 		}
 	}
 	fmt.Println("BlueCloude diagnostics (read-only)")
+	profile, profileErr := deploymentProfile()
+	check("Deployment profile", profileErr)
+	if profileErr == nil {
+		fmt.Printf("Mode: %s\n", profile)
+	}
 	fmt.Printf("Version: %s | Schema: %s\n", readTrim("/etc/hosting-panel/phase0-installed"), readTrim("/opt/hosting-panel/current/build-manifest/schema-version"))
 	if strings.Contains(strings.ToLower(readTrim("/proc/sys/kernel/osrelease")), "microsoft") {
 		fmt.Println("Environment: WSL. Use localhost (Linux MariaDB Unix socket) for hosted applications; never change the Windows database.")
@@ -101,10 +106,10 @@ func doctor() error {
 			check("cgroup "+want, errors.New("controller missing"))
 		}
 	}
-	if _, err := exec.LookPath("gcc"); err != nil {
+	if _, err := exec.LookPath("gcc"); profile == "development" && err != nil {
 		fmt.Println("[WARN] Test dependency gcc missing. Install build-essential only when running development tests.")
 	}
-	if libs, err := bounded("/sbin/ldconfig", "-p"); err != nil || !strings.Contains(libs, "libnspr4.so") {
+	if libs, err := bounded("/sbin/ldconfig", "-p"); profile == "development" && (err != nil || !strings.Contains(libs, "libnspr4.so")) {
 		fmt.Println("[WARN] Chromium runtime library libnspr4 missing or unverified. Run bluecloude test browser before live QA.")
 	}
 	check("HTTPS API", status())
@@ -180,10 +185,42 @@ func confirm(reader *bufio.Scanner, prompt, word string) bool {
 	fmt.Printf("%s Type %s to continue: ", prompt, word)
 	return reader.Scan() && strings.TrimSpace(reader.Text()) == word
 }
-func update(reader *bufio.Scanner, pull bool) error {
+func update(reader *bufio.Scanner, pull bool, requested ...string) error {
+	profile, err := deploymentProfile()
+	if err != nil {
+		return err
+	}
 	root, e := repo()
 	if e != nil {
 		return e
+	}
+	if profile == "server" {
+		head, err := bounded("/usr/bin/git", "-C", root, "rev-parse", "HEAD")
+		if err != nil {
+			return err
+		}
+		var target string
+		if !pull {
+			target = readTrim("/opt/hosting-panel/current/build-manifest/git-commit")
+		} else if len(requested) == 1 {
+			target = requested[0]
+		} else {
+			fmt.Print("Full reviewed commit (already fast-forwarded locally): ")
+			if !reader.Scan() {
+				return errors.New("cancelled")
+			}
+			target = strings.TrimSpace(reader.Text())
+		}
+		if err := reviewedRevision(head, target); err != nil {
+			return err
+		}
+		if !confirm(reader, "Server maintenance may restart services. Verify independent backups and maintenance window.", "UPDATE") {
+			return errors.New("cancelled")
+		}
+		return runInteractive(root, "/usr/bin/env", "-u", "BLUECLOUDE_DEVELOPMENT_VM", "/bin/bash", "installer/update.sh", "--commit", target)
+	}
+	if len(requested) != 0 {
+		return errors.New("explicit commit updates are for server installations")
 	}
 	if !confirm(reader, "Development update (may restart panel services). Use a disposable environment.", "DEV") {
 		return errors.New("cancelled")
@@ -201,12 +238,18 @@ func update(reader *bufio.Scanner, pull bool) error {
 	return runInteractive(root, "/usr/bin/env", "BLUECLOUDE_DEVELOPMENT_VM=1", "/bin/bash", "installer/update.sh")
 }
 func test(reader *bufio.Scanner, kind string) error {
+	if err := requireDevelopment(); err != nil {
+		return err
+	}
 	if kind == "all" || kind == "hosting" || kind == "storage" {
 		return testAll(reader, kind)
 	}
 	return runTest(reader, kind, false)
 }
 func runTest(reader *bufio.Scanner, kind string, confirmed bool) error {
+	if err := requireDevelopment(); err != nil {
+		return err
+	}
 	root, e := repo()
 	if e != nil {
 		return e
@@ -273,6 +316,9 @@ func dispatch(args []string) error {
 	if len(args) == 2 && args[0] == "repair" && args[1] == "services" {
 		return repairServices(reader)
 	}
+	if len(args) == 2 && args[0] == "update" {
+		return update(reader, true, args[1])
+	}
 	if len(args) == 2 && args[0] == "test" {
 		return test(reader, args[1])
 	}
@@ -281,8 +327,13 @@ func dispatch(args []string) error {
 	}
 	switch args[0] {
 	case "help", "--help", "-h":
-		fmt.Println("bluecloude: interactive operator menu\nstatus | doctor | services | repair [services] | update | reconcile | logs [all|backup|account|php|database|api] | restart-api | urls | version | test backend|browser|live|native|backup|storage|hosting|all\nservice [start|stop|restart ALIAS] | reset-admin LOGIN | backup list|create ACCOUNT_ID | backup restore|delete ACCOUNT_ID BACKUP_ID | accounts | report | recovery | uninstall-plan")
+		fmt.Println("bluecloude: interactive operator menu\nstatus | doctor | profile | services | repair [services] | update [REVIEWED_COMMIT] | reconcile | logs [all|backup|account|php|database|api] | restart-api | urls | version\nservice [start|stop|restart ALIAS] | reset-admin LOGIN | backup list|create ACCOUNT_ID | backup restore|delete ACCOUNT_ID BACKUP_ID | accounts | report | recovery | uninstall-plan")
+		if requireDevelopment() == nil {
+			fmt.Println("Development only: test backend|browser|live|native|backup|storage|hosting|all")
+		}
 		return nil
+	case "profile":
+		return showProfile()
 	case "status":
 		return status()
 	case "doctor":
@@ -332,7 +383,12 @@ func menu() error {
 	}
 	reader := bufio.NewScanner(os.Stdin)
 	for {
-		fmt.Print("\n=== BlueCloude Control Center ===\n1) Panel status\n2) Doctor / diagnostics\n3) Safe repair (account registry)\n4) Update from main\n5) Backend tests\n6) Live authentication tests\n7) Native account tests\n8) Backup live tests\n9) Service status\n10) Logs\n11) Restart panel API\n12) Access URLs\n13) Reconcile current installation\n14) Manage services\n15) Reset administrator password\n16) Backup center\n17) Prepare browser tests\n18) Save diagnostic report\n19) Start inactive managed services\n20) Recovery guidance\n21) Uninstall inventory (dry-run only)\n22) Targeted logs\n23) All development tests + report\n24) Account ID inventory\n25) Storage acceptance tests\n0) Exit\nSelect: ")
+		profile, err := deploymentProfile()
+		if err != nil {
+			return err
+		}
+		fmt.Printf("\nDeployment profile: %s\n", profile)
+		fmt.Print(menuForProfile("\n=== BlueCloude Control Center ===\n1) Panel status\n2) Doctor / diagnostics\n3) Safe repair (account registry)\n4) Update from main\n5) Backend tests\n6) Live authentication tests\n7) Native account tests\n8) Backup live tests\n9) Service status\n10) Logs\n11) Restart panel API\n12) Access URLs\n13) Reconcile current installation\n14) Manage services\n15) Reset administrator password\n16) Backup center\n17) Prepare browser tests\n18) Save diagnostic report\n19) Start inactive managed services\n20) Recovery guidance\n21) Uninstall inventory (dry-run only)\n22) Targeted logs\n23) All development tests + report\n24) Account ID inventory\n25) Storage acceptance tests\n0) Exit\nSelect: ", profile))
 		if !reader.Scan() {
 			return reader.Err()
 		}

@@ -74,4 +74,86 @@ class Provision(unittest.TestCase):
         path=self.base/'var/lib/hosting-panel-homes';path.symlink_to(self.base/'home')
         self.assertNotEqual(self.registry().returncode,0);self.assertTrue(path.is_symlink())
 
+@unittest.skipUnless(os.geteuid() == 0, 'root-owned fixtures only; no host files are changed')
+class DeploymentProfile(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.base = pathlib.Path(self.temp.name)
+        self.etc = self.base / 'etc'
+        self.etc.mkdir(mode=0o755)
+        self.etc.chmod(0o755)
+        self.marker = self.etc / 'deployment-profile'
+        self.helper = ROOT / 'installer/deployment-profile.sh'
+
+    def run_helper(self, operation):
+        return subprocess.run(['bash', '-c', 'set -Eeuo pipefail; source "$1"; '+operation,
+                               'profile-test', str(self.helper), str(self.marker)],
+                              capture_output=True, text=True)
+
+    def test_create_and_refuse_conversion(self):
+        self.assertEqual(self.run_helper('bluecloude_profile "$2"').stdout, 'legacy\n')
+        r=self.run_helper('bluecloude_write_profile server "$2"'); self.assertEqual(r.returncode,0,r.stderr)
+        self.assertEqual(self.run_helper('bluecloude_profile "$2"').stdout,'server\n')
+        self.assertEqual(self.marker.stat().st_mode & 0o777, 0o644)
+        self.assertNotEqual(self.run_helper('bluecloude_write_profile development "$2"').returncode,0)
+        self.assertEqual(self.marker.read_text(),'server\n')
+
+    def test_refuse_malformed_and_unsafe_marker(self):
+        for value in ('server', 'server\n\n', ' server\n', 'unknown\n'):
+            self.marker.write_text(value); self.marker.chmod(0o644)
+            self.assertNotEqual(self.run_helper('bluecloude_profile "$2"').returncode,0)
+        self.marker.write_text('server\n'); self.marker.chmod(0o666)
+        self.assertNotEqual(self.run_helper('bluecloude_profile "$2"').returncode,0)
+        self.marker.chmod(0o644)
+        other=self.etc/'other'; other.hardlink_to(self.marker)
+        self.assertNotEqual(self.run_helper('bluecloude_profile "$2"').returncode,0)
+        other.unlink(); self.marker.rename(other); self.marker.symlink_to(other)
+        self.assertNotEqual(self.run_helper('bluecloude_profile "$2"').returncode,0)
+
+    def test_development_marker(self):
+        r=self.run_helper('bluecloude_write_profile development "$2"'); self.assertEqual(r.returncode,0,r.stderr)
+        self.assertEqual(self.run_helper('bluecloude_profile "$2"').stdout,'development\n')
+
+    def test_preflight_active_quota_and_failure(self):
+        # Execute the real readiness script and existing quota detector on relocated paths.
+        repo=self.base/'repo'; inst=repo/'installer'; inst.mkdir(parents=True)
+        shutil.copyfile(ROOT/'installer/apply-account-limits.py',inst/'apply-account-limits.py')
+        fake=self.base/'bin'; fake.mkdir()
+        home=self.base/'home'; home.mkdir()
+        controllers=self.base/'controllers'; controllers.write_text('cpu memory pids io\n')
+        osrelease=self.base/'os-release'; osrelease.write_text('ID=ubuntu\nVERSION_ID=24.04\n')
+        kernel=self.base/'osrelease'; kernel.write_text('6.8.0-generic\n')
+        systemd=self.base/'systemd'; systemd.mkdir()
+        script=(ROOT/'installer/server-preflight.sh').read_text()
+        for old,new in (('/etc/os-release',osrelease),('/run/systemd/system',systemd),('/proc/sys/kernel/osrelease',kernel),('/sys/fs/cgroup/cgroup.controllers',controllers),('/usr/bin/findmnt',fake/'findmnt'),("'/home'",f"'{home}'")):
+            script=script.replace(old,str(new))
+        path=inst/'server-preflight.sh'; path.write_text(script)
+        for name, body in {
+            'findmnt': '#!/bin/sh\ncase "$2" in TARGET,SOURCE,FSTYPE,OPTIONS) echo "/home /dev/fake ext4 rw,usrquota";; *) echo "/home rw,usrquota";; esac\n',
+            'quotaon': '#!/bin/sh\necho "user quota on /home (/dev/fake) is ${QUOTA_STATE:-off}"\n',
+            'setquota': '#!/bin/sh\nexit 99\n',
+        }.items():
+            tool=fake/name; tool.write_text(body); tool.chmod(0o755)
+        env=dict(os.environ,PATH=str(fake)+':'+os.environ['PATH'])
+        def run(state): return subprocess.run(['bash',str(path)],env=dict(env,QUOTA_STATE=state),capture_output=True,text=True)
+        self.assertNotEqual(run('off').returncode,0)
+        r=run('on'); self.assertEqual(r.returncode,0,r.stdout+r.stderr); self.assertIn('active user quota reported',r.stdout)
+        kernel.write_text('6.8.0-microsoft-standard-WSL2\n')
+        self.assertNotEqual(run('on').returncode,0)
+        kernel.write_text('6.8.0-generic\n'); controllers.write_text('cpu memory pids\n')
+        self.assertNotEqual(run('on').returncode,0)
+
+    def test_empty_server_nginx_templates(self):
+        if not shutil.which('nginx'): self.skipTest('nginx executable unavailable')
+        # Real nginx -t for a fresh empty inventory, no privileged listeners or service mutations.
+        for name in ('sites','tls','runtime'): (self.base/name).mkdir()
+        config=self.base/'nginx.conf'
+        commands='source "$1"; preview_main_config "$2/sites" "$2/runtime" 18080 "$2/tls" > "$2/nginx.conf"; preview_tls_default_config 18444 > "$2/tls/00-default.conf"'
+        subprocess.run(['bash','-ec',commands,'fixture',str(ROOT/'panel-agent/drivers/nginx/preview-config.sh'),str(self.base)],check=True)
+        r=subprocess.run(['nginx','-t','-c',str(config),'-p',str(self.base)+'/'],capture_output=True,text=True)
+        self.assertEqual(r.returncode,0,r.stderr)
+        self.assertEqual(list((self.base/'sites').iterdir()),[])
+        self.assertIn('ssl_reject_handshake on;', (self.base/'tls/00-default.conf').read_text())
+
 if __name__=='__main__': unittest.main(verbosity=2)

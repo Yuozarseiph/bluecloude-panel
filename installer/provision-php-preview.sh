@@ -210,12 +210,16 @@ case ${1:-} in
  setup)
     [[ $# == 1 ]] || fail 'Usage: provision-php-preview.sh setup'
     install_fpm
+    source "$ROOT/installer/deployment-profile.sh"
+    profile=$(bluecloude_profile)
     entries=("$registry"/*)
     if (( ${#entries[@]} )); then
         for f in "${entries[@]}"; do enable_domain "${f##*/}"; done
     elif [[ -e $initialized || -L $initialized ]]; then
         mark_initialized
         echo '[php] All PHP previews are disabled; retaining operator choice.'
+    elif [[ $profile == server ]]; then
+        echo '[php] Server profile: native account runtimes are provisioned on demand; no demonstration runtime.'
     else
         sites=("$configs"/*.conf); (( ${#sites[@]} )) || fail 'No configured static website.'
         preferred=${panel#*.}; default=${sites[0]##*/}; default=${default%.conf}

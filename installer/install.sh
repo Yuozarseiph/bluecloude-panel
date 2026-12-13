@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-[[ ${BLUECLOUDE_DEVELOPMENT_VM:-} == 1 ]] || { echo "Development candidate: use only on a disposable test VM with BLUECLOUDE_DEVELOPMENT_VM=1." >&2; exit 1; }
 umask 022
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 BASE=/opt/hosting-panel
@@ -10,6 +9,16 @@ readonly PANEL_RELEASE_VERSION=0.7.0
 readonly PANEL_NODE_VERSION=v22.24.0
 UNITS=(hosting-panel-agent.socket hosting-panel-agent.service hosting-panel-api.service)
 fail(){ printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+source "$ROOT/installer/deployment-profile.sh"
+profile=development
+if [[ $# == 2 && $1 == --server && $2 =~ ^[0-9a-f]{40}$ ]]; then
+    profile=server
+    [[ ${BLUECLOUDE_DEVELOPMENT_VM:-} != 1 ]] || fail 'Server and development flags cannot be combined.'
+    [[ $(git -c safe.directory="$ROOT" -C "$ROOT" rev-parse HEAD) == "$2" && -z $(git -c safe.directory="$ROOT" -C "$ROOT" status --porcelain --untracked-files=no) ]] || fail 'Use the exact reviewed, clean committed source.'
+    [[ $(git -c safe.directory="$ROOT" -C "$ROOT" branch --show-current) == main ]] || fail 'Use the reviewed main checkout.'
+elif [[ $# != 0 || ${BLUECLOUDE_DEVELOPMENT_VM:-} != 1 ]]; then
+    fail 'Usage: sudo bash installer/install.sh --server REVIEWED_COMMIT (or explicit DEV on a disposable VM).'
+fi
 [[ -t 0 ]] || fail 'Run interactively to initialize the administrator.'
 [[ $EUID == 0 ]] || fail 'Run with sudo on a clean Ubuntu 24.04 VM.'
 . /etc/os-release
@@ -20,7 +29,12 @@ PORT=$((10#$PORT))
 [[ $PORT != 8080 && $PORT != 8444 && $PORT != 8445 ]] || fail "Ports 8080, 8444 and 8445 are reserved for the local web hosting preview."
 exec 9>/run/lock/hosting-panel-install.lock
 flock -n 9 || fail 'Another installer is running.'
+if [[ $profile == server ]]; then
+    bash "$ROOT/installer/server-preflight.sh"
+fi
 if [[ -f $ETC/phase0-installed && -L $BASE/current ]]; then
+    existing_profile=$(bluecloude_profile) || fail 'Invalid installed profile.'
+    [[ $existing_profile == "$profile" || ( $existing_profile == legacy && $profile == development ) ]] || fail 'Installed profile differs; no automatic mode conversion.'
     [[ $(cat "$ETC/phase0-installed") == "$PANEL_RELEASE_VERSION" && $(readlink -f "$BASE/current") == "$BASE/releases/$PANEL_RELEASE_VERSION" ]] || fail 'Existing release needs migration or upgrade; run bash installer/update.sh as your regular user.'
     [[ -z ${PANEL_PORT:-} || $PORT == "$(cat "$ETC/port")" ]] || fail 'Port change not supported.'
     runuser -u hosting-panel-api -- "$BASE/current/bin/panel-cli" status
@@ -28,10 +42,22 @@ if [[ -f $ETC/phase0-installed && -L $BASE/current ]]; then
     if [[ -n $commit ]]; then
         [[ $(git -c safe.directory="$ROOT" -C "$ROOT" rev-parse HEAD) == "$commit" && -z $(git -c safe.directory="$ROOT" -C "$ROOT" status --porcelain --untracked-files=no) ]] || fail 'Use the matching clean source or installer/update.sh.'
     fi
+    if [[ $existing_profile == legacy ]]; then bluecloude_write_profile development; fi
     bash "$ROOT/installer/provision-hosting.sh" "$commit"
     exit 0
 fi
 [[ ! -e $BASE && ! -L $BASE && ! -e $ETC && ! -L $ETC && ! -e /var/lib/hosting-panel && ! -L /var/lib/hosting-panel ]] || fail 'Existing or partial installation detected.'
+if [[ $profile == server ]]; then
+    # A fresh server installation must not reconfigure a separate existing hosting stack.
+    for unit in nginx mariadb mysql apache2 php8.3-fpm; do
+        [[ $(systemctl show -p LoadState --value "$unit.service") == not-found ]] || fail "Existing $unit service; use a clean dedicated server."
+    done
+    for path in /etc/nginx /etc/mysql /etc/apache2 /etc/php/8.3/fpm /var/lib/mysql /var/lib/bluecloude-preview-sites /var/lib/hosting-panel-homes /var/lib/bluecloude-backups; do
+        [[ ! -e $path && ! -L $path ]] || fail "Existing hosting data/configuration: $path"
+    done
+    printf 'Install BlueCloude Server on this dedicated Ubuntu host (local access only)? Type INSTALL: '
+    read -r answer; [[ $answer == INSTALL ]] || fail 'Cancelled.'
+fi
 for unit in "${UNITS[@]}"; do [[ ! -e /etc/systemd/system/$unit && ! -L /etc/systemd/system/$unit ]] || fail "Existing unit: $unit"; done
 for name in hosting-panel-api hosting-panel-build; do
     ! getent passwd "$name" >/dev/null && ! getent group "$name" >/dev/null || fail "Existing account or group: $name"
@@ -75,6 +101,7 @@ done
 created_paths=true
 release=$BASE/releases/$PANEL_RELEASE_VERSION
 install -d -m 0755 "$release/bin" "$release/build-manifest" "$ETC"
+bluecloude_write_profile "$profile" || fail 'Cannot persist deployment profile.'
 stage=$(mktemp -d /var/tmp/hosting-panel.XXXXXXXX)
 chmod 0755 "$stage"
 install -d -o hosting-panel-build -g hosting-panel-build -m 0750 "$stage/work" "$stage/home"
@@ -150,7 +177,7 @@ printf '%s\n' "$PANEL_RELEASE_VERSION" > "$ETC/phase0-installed"
 rm -rf -- "$stage"
 stage=''
 trap - EXIT INT TERM
-printf '\nBlueCloude v0.7.0 installed: https://127.0.0.1:%s\nAdministrator configured. Keep access local.\n' "$PORT"
+printf '\nBlueCloude v0.7.0 (%s) installed: https://127.0.0.1:%s\nAdministrator configured. Keep access local.\n' "$profile" "$PORT"
 
 commit=$(cat "$release/build-manifest/git-commit" 2>/dev/null || true)
 bash "$ROOT/installer/provision-hosting.sh" "$commit"

@@ -30,7 +30,7 @@ for name, pattern in {
     "installer/static-publish-request.py": rf"^RELEASE = '({VERSION})'$",
     "installer/update.sh": rf"^    ({VERSION})\) upgrade=0 ;;$",
     "installer/install-site-worker.sh": rf'\$release == /opt/hosting-panel/releases/({VERSION})\s',
-    "panel-ui/src/locales/en.json": rf'"phaseNote"\s*:\s*"Phase 1 · ({VERSION})"',
+    "panel-ui/src/locales/en.json": rf'"phaseNote"\s*:\s*"Version · ({VERSION})"',
 }.items():
     check(name, capture(name, pattern))
 

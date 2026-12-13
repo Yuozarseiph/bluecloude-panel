@@ -1,12 +1,23 @@
 #!/usr/bin/env bash
-# Development candidate: 0.5.27 -> 0.7.0; 0.7.0 committed development refresh.
+# Reviewed source update: explicit server revision or disposable development workflow.
 set -Eeuo pipefail
-[[ ${BLUECLOUDE_DEVELOPMENT_VM:-} == 1 ]] || { echo "Development candidate: use only on a disposable snapshot with BLUECLOUDE_DEVELOPMENT_VM=1; not a final release." >&2; exit 1; }
 [[ $EUID != 0 ]] || { echo 'Run as your regular SSH user, without sudo.' >&2; exit 1; }
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd "$ROOT"
-[[ $# == 0 && -z $(git status --porcelain --untracked-files=no) ]] || { echo 'Use a clean committed checkout.' >&2; exit 1; }
+[[ -z $(git status --porcelain --untracked-files=no) ]] || { echo 'Use a clean committed checkout.' >&2; exit 1; }
 commit=$(git rev-parse HEAD)
+source "$ROOT/installer/deployment-profile.sh"
+profile=$(bluecloude_profile)
+case $profile in
+    server)
+        [[ ${BLUECLOUDE_DEVELOPMENT_VM:-} != 1 && $# == 2 && $1 == --commit && $2 =~ ^[0-9a-f]{40}$ && $2 == "$commit" ]] || { echo 'Server update requires --commit REVIEWED_COMMIT matching clean HEAD; no DEV override.' >&2; exit 1; }
+        [[ $(git branch --show-current) == main ]] || { echo 'Use the reviewed main checkout.' >&2; exit 1; }
+        sudo bash installer/server-preflight.sh
+        ;;
+    development|legacy)
+        [[ $# == 0 && ${BLUECLOUDE_DEVELOPMENT_VM:-} == 1 ]] || { echo 'Legacy/development update requires explicit disposable DEV opt-in.' >&2; exit 1; }
+        ;;
+esac
 installed=$(cat /etc/hosting-panel/phase0-installed)
 case $installed in
     0.5.27) upgrade=1 ;;
@@ -75,5 +86,8 @@ else
     echo '[update] Exact commit already deployed; reconciling hosting without rebuilding.'
 fi
 [[ $(cat /opt/hosting-panel/current/build-manifest/git-commit) == "$commit" ]] || { echo '[update] Deployed commit mismatch.' >&2; exit 1; }
+if [[ $profile == legacy ]]; then
+    sudo bash installer/deployment-profile.sh adopt-legacy-development
+fi
 sudo bash installer/provision-hosting.sh "$commit"
-printf '\n[update] v0.7.0 active. Existing accounts retained. Open the existing SSH-forwarded HTTPS URL; run tests/test-auth-live.sh separately.\n'
+printf '\n[update] v0.7.0 active. Existing accounts retained. Open the existing SSH-forwarded HTTPS URL; run bluecloude doctor.\n'

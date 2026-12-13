@@ -50,4 +50,4 @@ if [[ -n $commit ]]; then
     mv -Tf -- "$marker" /etc/hosting-panel/hosting-provision-commit
     trap - EXIT
 fi
-printf '[provision] Hosting provisioning complete. Run bluecloude doctor and tests separately.\n'
+printf '[provision] Hosting provisioning complete. Run bluecloude doctor. Development QA is separate and must not run on a server.\n'

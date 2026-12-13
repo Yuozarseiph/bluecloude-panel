@@ -58,7 +58,11 @@ publish_config(){
     if [[ -e $target || -L $target ]]; then root_file "$target" && cmp -s "$src" "$target" || fail "Unexpected TLS configuration: $target"; else install -m 0644 "$src" "$target"; created+=("$target"); fi
 }
 shopt -s nullglob
-entries=("$configs"/*.conf); (( ${#entries[@]} > 0 && ${#entries[@]} <= 100 )) || fail 'Expected 1–100 configured preview sites.'
+source "$ROOT/installer/deployment-profile.sh"
+profile=$(bluecloude_profile)
+entries=("$configs"/*.conf)
+(( ${#entries[@]} <= 100 )) || fail 'Expected at most 100 configured preview sites.'
+[[ $profile == server || ${#entries[@]} -gt 0 ]] || fail 'Development profile requires an initial preview site.'
 # Validate the complete inventory before publishing any TLS configurations.
 for f in "${entries[@]}"; do
     domain=${f##*/}; domain=${domain%.conf}; preview_domain_valid "$domain" || fail 'Invalid inventory domain.'

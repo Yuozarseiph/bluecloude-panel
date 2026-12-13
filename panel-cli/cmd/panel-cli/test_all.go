@@ -262,6 +262,9 @@ func storageQA(suites []qaSuite) []qaSuite {
 }
 
 func testAll(reader *bufio.Scanner, kind string) error {
+	if err := requireDevelopment(); err != nil {
+		return err
+	}
 	root, err := repo()
 	if err != nil {
 		return err
