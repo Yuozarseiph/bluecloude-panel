@@ -6,3 +6,5 @@
 *.socket text eol=lf
 *.bat text eol=crlf
 bluecloude text eol=lf
+*.sql text eol=lf
+

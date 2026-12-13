@@ -21,3 +21,6 @@ README.txt
 *.db-wal
 *.sqlite
 *.sqlite3
+__pycache__/
+*.py[cod]
+

@@ -3,8 +3,6 @@ Description=BlueCloude restricted account provisioning and resource limit reques
 
 [Service]
 Type=simple
-User=root
-Group=root
 ExecStart=/usr/bin/python3 -I /opt/hosting-panel/current/hosting-tools/installer/account-request.py
 StandardInput=socket
 StandardOutput=socket
